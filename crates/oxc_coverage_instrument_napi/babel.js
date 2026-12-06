@@ -126,7 +126,7 @@ const DEFAULT_EXCLUDE = [
 // config sets options explicitly.
 const LOCATION_ONLY_OPTIONS = new Set(['cwd', 'nycrcPath']);
 // Options that the Babel config can set on this plugin only.
-const OWN_OPTIONS = new Set(['compat', 'onlyWithIstanbul']);
+const OWN_OPTIONS = new Set(['compat', 'onlyWithIstanbul', 'wallTime']);
 
 /**
  * Returns the real path of a file, or the path itself when it does not exist.
@@ -220,6 +220,7 @@ const normalizeOptions = (config) => {
   if (config.onlyWithIstanbul !== undefined && typeof config.onlyWithIstanbul !== 'boolean') {
     throw new TypeError(`${PLUGIN_NAME}/babel: option "onlyWithIstanbul" must be a boolean`);
   }
+  const wallTime = normalizeWallTimeOption(config.wallTime);
   // The native instrumenter always finds the global object through
   // `globalThis`. Reject a different scope, so that coverage does not go to an
   // unexpected object without a message.
@@ -241,7 +242,42 @@ const normalizeOptions = (config) => {
     exclude: config.exclude,
     extension: config.extension,
     excludeNodeModules: config.excludeNodeModules,
+    wallTime,
   };
+};
+
+const normalizeWallTimeOption = (value) => {
+  if (value === undefined || value === false) return undefined;
+  if (value === true) return true;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TypeError(
+      `${PLUGIN_NAME}/babel: option "wallTime" must be a boolean or { sampleRate?: number }`,
+    );
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== 'sampleRate') {
+      throw new TypeError(`${PLUGIN_NAME}/babel: unknown "wallTime" option "${key}"`);
+    }
+  }
+  if (value.sampleRate !== undefined) {
+    if (
+      typeof value.sampleRate !== 'number' ||
+      !Number.isFinite(value.sampleRate) ||
+      value.sampleRate <= 0 ||
+      value.sampleRate > 1
+    ) {
+      throw new TypeError(
+        `${PLUGIN_NAME}/babel: option "wallTime.sampleRate" must be a finite number in (0, 1]`,
+      );
+    }
+    const stride = Math.round(1 / value.sampleRate);
+    if (!Number.isFinite(stride) || stride < 1 || stride > 2147483647) {
+      throw new TypeError(
+        `${PLUGIN_NAME}/babel: option "wallTime.sampleRate" stride must not exceed 2147483647`,
+      );
+    }
+  }
+  return value.sampleRate === undefined ? {} : { sampleRate: value.sampleRate };
 };
 
 // ---------------------------------------------------------------------------
@@ -598,9 +634,10 @@ const findDeclarator = (statements, name) => {
 
 /**
  * Finds the `hash` and `coverageData` declarators in the coverage function of
- * an instrumented program.
+ * an instrumented program, plus the `hash` declarator of the wall-time store
+ * initializer when present.
  */
-const findCoverageDeclarators = (program, coverageFn) => {
+const findCoverageDeclarators = (program, coverageFn, nativeFn) => {
   const factory = program.body.find(
     (statement) => statement.type === 'FunctionDeclaration' && statement.id && statement.id.name === coverageFn,
   );
@@ -610,7 +647,16 @@ const findCoverageDeclarators = (program, coverageFn) => {
   if (!hash || !data) {
     throw new Error(`${PLUGIN_NAME}/babel: cannot find the coverage object in the instrumented program`);
   }
-  return { hash, data };
+  const wallTimeVar = findDeclarator(program.body, `${nativeFn}_wt`);
+  const wallTimeBody =
+    wallTimeVar &&
+    wallTimeVar.init &&
+    wallTimeVar.init.type === 'CallExpression' &&
+    wallTimeVar.init.callee &&
+    wallTimeVar.init.callee.type === 'FunctionExpression' &&
+    wallTimeVar.init.callee.body.body;
+  const wallTimeHash = wallTimeBody ? findDeclarator(wallTimeBody, 'hash') : undefined;
+  return { hash, data, wallTimeHash };
 };
 
 /**
@@ -621,8 +667,12 @@ const findCoverageDeclarators = (program, coverageFn) => {
  * identifier.
  */
 const writeCoverageObject = (t, declarators, fileCoverage) => {
+  const hash = istanbulHash(fileCoverage);
   declarators.data.init = t.valueToNode({ ...fileCoverage, [MAGIC_KEY]: MAGIC_VALUE });
-  declarators.hash.init = t.stringLiteral(istanbulHash(fileCoverage));
+  declarators.hash.init = t.stringLiteral(hash);
+  if (declarators.wallTimeHash) {
+    declarators.wallTimeHash.init = t.stringLiteral(hash);
+  }
 };
 
 // ---------------------------------------------------------------------------
@@ -696,6 +746,7 @@ const instrumentToAst = (t, code, filename, options, parse, parserOpts) => {
     coverageVariable: options.coverageVariable,
     ignoreClassMethods: options.ignoreClassMethods,
     reportLogic: options.reportLogic,
+    wallTime: options.wallTime,
     sourceMap: true,
     sourceType: nativeSourceType(filename, parserOpts),
   });
@@ -715,7 +766,7 @@ const instrumentToAst = (t, code, filename, options, parse, parserOpts) => {
     nativeFn[1],
     coverageFn,
   );
-  const declarators = findCoverageDeclarators(ast.program, coverageFn);
+  const declarators = findCoverageDeclarators(ast.program, coverageFn, nativeFn[1]);
   return { ast, fileCoverage, declarators };
 };
 

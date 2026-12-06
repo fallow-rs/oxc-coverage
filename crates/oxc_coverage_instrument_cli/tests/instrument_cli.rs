@@ -121,6 +121,32 @@ fn coverage_map_only_outputs_valid_json_with_expected_keys() {
 }
 
 #[test]
+fn wall_time_flags_emit_timing_helpers_and_validate_sample_rate() {
+    let src = write_temp("wall_time_cli.js", "function add(a, b) { return a + b; }");
+
+    let out = cli().arg(&src).arg("--wall-time").output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("__fallow_wall_time__"));
+    assert!(stdout.contains("sampleEvery: 100"));
+
+    let custom = cli().arg(&src).arg("--wall-time-sample-rate").arg("0.5").output().unwrap();
+    assert!(custom.status.success(), "stderr: {}", String::from_utf8_lossy(&custom.stderr));
+    let custom_out = String::from_utf8_lossy(&custom.stdout);
+    assert!(custom_out.contains("sampleEvery: 2"));
+
+    let bad = cli().arg(&src).arg("--wall-time-sample-rate").arg("0").output().unwrap();
+    assert!(!bad.status.success());
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("--wall-time-sample-rate"), "got: {stderr}");
+
+    let tiny = cli().arg(&src).arg("--wall-time-sample-rate").arg("1e-12").output().unwrap();
+    assert!(!tiny.status.success());
+    let tiny_stderr = String::from_utf8_lossy(&tiny.stderr);
+    assert!(tiny_stderr.contains("--wall-time-sample-rate"), "got: {tiny_stderr}");
+}
+
+#[test]
 fn coverage_map_only_rejects_discarded_output_options() {
     let src = write_temp("coverage_map_invalid_options.js", "const x = 1;");
 

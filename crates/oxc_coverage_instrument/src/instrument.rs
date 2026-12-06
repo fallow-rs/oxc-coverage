@@ -25,8 +25,9 @@ use crate::arrow_body::{PreExpandedArrows, pre_expand_concise_arrow_bodies};
 use crate::coverage_builder::{CoverageMaps, build_file_coverage, build_function_identity_map};
 use crate::pragma::PragmaMap;
 use crate::transform::{
-    CoverageState, CoverageTransform, PreambleInputs, TransformInit, djb31_hex,
-    generate_cov_fn_name, generate_preamble_source,
+    CoverageState, CoverageTransform, PreambleInputs, TransformInit, WALL_TIME_BINDING_SUFFIXES,
+    WallTimePreambleInputs, append_wall_time_helpers, djb31_hex, generate_cov_fn_name,
+    generate_preamble_source,
 };
 
 /// Parser source type supplied explicitly by an embedding host.
@@ -182,6 +183,67 @@ pub struct InstrumentOptions {
     /// The strict Istanbul profile ignores this option. Defaults to `false`,
     /// which keeps the `istanbul-lib-instrument` shape.
     pub if_consequent_location: bool,
+    /// Opt-in per-function wall-time instrumentation. When set, eligible
+    /// function bodies are wrapped to sample total wall time and self time
+    /// into `globalThis.__fallow_wall_time__[path]`.
+    ///
+    /// Defaults to `None`, which emits no timing wrapper or helper.
+    pub wall_time: Option<WallTimeOptions>,
+}
+
+/// Global variable name used to store per-file wall-time aggregates.
+pub const WALL_TIME_VARIABLE: &str = "__fallow_wall_time__";
+
+/// Options for opt-in per-function wall-time instrumentation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallTimeOptions {
+    /// Fraction of calls sampled per function, in `(0.0, 1.0]`.
+    ///
+    /// Defaults to `0.01` (1 in 100 calls). Set to `1.0` to sample every call.
+    pub sample_rate: f64,
+}
+
+impl WallTimeOptions {
+    /// Default sampling rate (1 in 100 calls).
+    pub const DEFAULT_SAMPLE_RATE: f64 = 0.01;
+
+    /// Create wall-time options with an explicit per-call sample rate.
+    #[must_use]
+    pub const fn new(sample_rate: f64) -> Self {
+        Self { sample_rate }
+    }
+
+    /// Validate `sample_rate` and convert it to an integer stride in
+    /// `1..=i32::MAX`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InstrumentError::InvalidWallTimeSampleRate`] when
+    /// `sample_rate` is not finite, outside `(0.0, 1.0]`, or smaller than
+    /// `1 / i32::MAX`.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "stride is validated finite and within 1.0..=f64::from(i32::MAX)"
+    )]
+    pub(crate) fn validated_sample_every(self) -> Result<u32, InstrumentError> {
+        let rate = self.sample_rate;
+        if !rate.is_finite() || rate <= 0.0 || rate > 1.0 {
+            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
+        }
+        let max_stride = f64::from(i32::MAX);
+        let stride = (1.0 / rate).round();
+        if !stride.is_finite() || stride < 1.0 || stride > max_stride {
+            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
+        }
+        Ok(stride as u32)
+    }
+}
+
+impl Default for WallTimeOptions {
+    fn default() -> Self {
+        Self { sample_rate: Self::DEFAULT_SAMPLE_RATE }
+    }
 }
 
 /// How `strip_typescript` handles decorator syntax.
@@ -260,6 +322,7 @@ impl Default for InstrumentOptions {
             function_identity_overlay: false,
             name_callback_arguments: false,
             if_consequent_location: false,
+            wall_time: None,
         }
     }
 }
@@ -384,6 +447,13 @@ impl InstrumentOptions {
         self.if_consequent_location = if_consequent_location;
         self
     }
+
+    /// Set [`InstrumentOptions::wall_time`].
+    #[must_use]
+    pub const fn with_wall_time(mut self, wall_time: Option<WallTimeOptions>) -> Self {
+        self.wall_time = wall_time;
+        self
+    }
 }
 
 /// Result of instrumenting a source file.
@@ -482,6 +552,9 @@ fn serialize_coverage_map(coverage_map: &FileCoverage) -> String {
 /// - [`InstrumentError::InvalidCoverageVariable`] if
 ///   [`InstrumentOptions::coverage_variable`] is not a safe standalone
 ///   JavaScript identifier
+/// - [`InstrumentError::InvalidWallTimeSampleRate`] if
+///   [`InstrumentOptions::wall_time`] has a non-finite rate, a rate outside
+///   `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
 /// - [`InstrumentError::ParseError`] if `source` cannot be parsed
 /// - [`InstrumentError::TransformError`] if
 ///   [`InstrumentOptions::strip_typescript`] is set and the strip pass reports
@@ -507,6 +580,7 @@ pub fn instrument(
     options: &InstrumentOptions,
 ) -> Result<InstrumentResult, InstrumentError> {
     validate_coverage_variable(options)?;
+    validate_wall_time_options(options)?;
     let allocator = Allocator::default();
     let mut parsed = parse_program(&allocator, source, filename, options.source_type)?;
     let prepared_input_source_map = prepare_input_source_map(options);
@@ -644,6 +718,7 @@ fn instrument_program_with_pragmas(
         prepared_input_source_map,
     } = input;
     validate_coverage_variable(options)?;
+    validate_wall_time_options(options)?;
     if pragmas.ignore_file {
         // This return skips the traverse, and the traverse is what turns a
         // wrapped concise arrow body back into a `return`. Any caller that
@@ -666,7 +741,7 @@ fn instrument_program_with_pragmas(
     }
 
     let cov_fn_base = generate_cov_fn_name(filename);
-    let cov_fn_name = resolve_cov_fn_name(&cov_fn_base, &scoping);
+    let cov_fn_name = resolve_cov_fn_name(&cov_fn_base, &scoping, options.wall_time.is_some());
     let (transform, scoping) = run_coverage_transform(CoverageTransformRun {
         allocator,
         program,
@@ -682,6 +757,7 @@ fn instrument_program_with_pragmas(
             .flatten(),
     });
     let needs_optional_chain_helper = transform.used_optional_chain_helper;
+    let transform_fn_count = transform.fn_map.len();
     let coverage_map =
         finalize_coverage_map(filename, transform, options, prepared_input_source_map);
     let (coverage_map_json, preamble) = build_instrument_preamble(
@@ -689,7 +765,8 @@ fn instrument_program_with_pragmas(
         options,
         &cov_fn_name,
         needs_optional_chain_helper,
-    );
+        transform_fn_count,
+    )?;
 
     Ok(InstrumentProgramResult {
         scoping,
@@ -716,8 +793,10 @@ fn instrument_program_with_pragmas(
 ///
 /// # Errors
 ///
-/// Returns [`InstrumentError::InvalidCoverageVariable`] when the configured
-/// coverage variable is not a safe standalone JavaScript identifier.
+/// - [`InstrumentError::InvalidCoverageVariable`] when the configured
+///   coverage variable is not a safe standalone JavaScript identifier
+/// - [`InstrumentError::InvalidWallTimeSampleRate`] when
+///   [`InstrumentOptions::wall_time`] has an invalid sample rate
 ///
 /// # Example
 ///
@@ -780,35 +859,39 @@ pub fn instrument_program<'arena>(
 
 const COVERAGE_BINDING_SUFFIXES: [&str; 4] = ["", "_bt", "_oc", "_temp"];
 
-fn resolve_cov_fn_name(base: &str, scoping: &Scoping) -> String {
-    if coverage_binding_is_available(base, scoping) {
+fn resolve_cov_fn_name(base: &str, scoping: &Scoping, wall_time: bool) -> String {
+    if coverage_binding_is_available(base, scoping, wall_time) {
         return base.to_string();
     }
 
     let mut suffix = 1_u32;
     loop {
         let candidate = format!("{base}_{suffix}");
-        if coverage_binding_is_available(&candidate, scoping) {
+        if coverage_binding_is_available(&candidate, scoping, wall_time) {
             return candidate;
         }
         suffix = suffix.checked_add(1).expect("coverage binding suffix space exhausted");
     }
 }
 
-fn coverage_binding_is_available(candidate: &str, scoping: &Scoping) -> bool {
-    let declared_names_available = scoping.iter_bindings().all(|(_, bindings)| {
-        bindings.keys().all(|symbol| {
-            COVERAGE_BINDING_SUFFIXES
-                .iter()
-                .all(|suffix| !symbol_is_coverage_binding(symbol.as_str(), candidate, suffix))
-        })
-    });
+fn coverage_binding_is_available(candidate: &str, scoping: &Scoping, wall_time: bool) -> bool {
+    let symbol_conflicts = |symbol: &str| {
+        COVERAGE_BINDING_SUFFIXES
+            .iter()
+            .any(|suffix| symbol_is_coverage_binding(symbol, candidate, suffix))
+            || (wall_time
+                && WALL_TIME_BINDING_SUFFIXES
+                    .iter()
+                    .any(|suffix| symbol_is_coverage_binding(symbol, candidate, suffix)))
+    };
+    let declared_names_available = scoping
+        .iter_bindings()
+        .all(|(_, bindings)| bindings.keys().all(|symbol| !symbol_conflicts(symbol.as_str())));
     declared_names_available
-        && scoping.root_unresolved_references().keys().all(|symbol| {
-            COVERAGE_BINDING_SUFFIXES
-                .iter()
-                .all(|suffix| !symbol_is_coverage_binding(symbol.as_str(), candidate, suffix))
-        })
+        && scoping
+            .root_unresolved_references()
+            .keys()
+            .all(|symbol| !symbol_conflicts(symbol.as_str()))
 }
 
 fn symbol_is_coverage_binding(symbol: &str, candidate: &str, suffix: &str) -> bool {
@@ -822,6 +905,13 @@ fn validate_coverage_variable(options: &InstrumentOptions) -> Result<(), Instrum
         return Ok(());
     }
     Err(InstrumentError::InvalidCoverageVariable(options.coverage_variable.clone()))
+}
+
+fn validate_wall_time_options(options: &InstrumentOptions) -> Result<(), InstrumentError> {
+    if let Some(wall_time) = options.wall_time {
+        let _ = wall_time.validated_sample_every()?;
+    }
+    Ok(())
 }
 
 fn prepare_scoping<'arena>(
@@ -885,6 +975,7 @@ fn run_coverage_transform<'src, 'arena>(
         record_private_methods: false,
         pre_expanded_arrows,
         eager_remapper,
+        wall_time: options.wall_time.is_some(),
     });
     let state = CoverageState { pragmas };
     let scoping = traverse_mut(&mut transform, allocator, program, scoping, state);
@@ -898,12 +989,13 @@ fn build_instrument_preamble(
     // Whether the transform wrapped any optional-chain link, so the preamble
     // declares the `cov_fn_oc` helper.
     needs_optional_chain_helper: bool,
-) -> (String, String) {
+    transform_fn_count: usize,
+) -> Result<(String, String), InstrumentError> {
     // Serialize once and reuse it for both the hash guard and the coverageData
     // literal.
     let coverage_json = serialize_coverage_map(coverage_map);
     let coverage_hash = djb31_hex(&coverage_json);
-    let preamble = generate_preamble_source(&PreambleInputs {
+    let mut preamble = generate_preamble_source(&PreambleInputs {
         coverage: coverage_map,
         coverage_json: &coverage_json,
         coverage_hash: &coverage_hash,
@@ -912,7 +1004,20 @@ fn build_instrument_preamble(
         report_logic: options.report_logic,
         needs_optional_chain_helper,
     });
-    (coverage_json, preamble)
+    if let Some(wall_time) = options.wall_time {
+        let sample_every = wall_time.validated_sample_every()?;
+        append_wall_time_helpers(
+            &mut preamble,
+            &WallTimePreambleInputs {
+                path: &coverage_map.path,
+                coverage_hash: &coverage_hash,
+                cov_fn_name,
+                function_count: transform_fn_count.max(coverage_map.fn_map.len()),
+                sample_every,
+            },
+        );
+    }
+    Ok((coverage_json, preamble))
 }
 
 /// Run `oxc_transformer`'s TypeScript-strip pass on the parsed program in
@@ -1137,6 +1242,8 @@ pub fn collect_for_v8_to_istanbul(
         pre_expanded_arrows: PreExpandedArrows::default(),
         // V8-collect never composes an input source map; gate is a no-op.
         eager_remapper: None,
+        // V8-collect emits no code, so it adds no wall-time wrapper.
+        wall_time: false,
     });
     let state = CoverageState { pragmas };
     let _scoping = traverse_mut(&mut transform, &allocator, &mut parsed.program, scoping, state);
@@ -1345,6 +1452,9 @@ pub enum InstrumentError {
     PreambleError(String),
     /// The coverage variable is not a standalone safe JavaScript identifier.
     InvalidCoverageVariable(String),
+    /// The wall-time sample rate is outside `(0.0, 1.0]` or below the minimum
+    /// representable stride (`1 / i32::MAX`).
+    InvalidWallTimeSampleRate(f64),
     /// The TypeScript strip pass produced diagnostics. Only emitted when
     /// `InstrumentOptions::strip_typescript` is enabled. The vector
     /// contains one entry per transformer diagnostic so callers can
@@ -1363,6 +1473,13 @@ impl std::fmt::Display for InstrumentError {
                 write!(
                     f,
                     "invalid coverage variable: {name:?} must be a standalone JavaScript identifier that is not inherited from Object.prototype"
+                )
+            }
+            Self::InvalidWallTimeSampleRate(rate) => {
+                write!(
+                    f,
+                    "invalid wall-time sample rate: {rate} must be a finite number in (0, 1] with stride at most {}",
+                    i32::MAX
                 )
             }
         }
