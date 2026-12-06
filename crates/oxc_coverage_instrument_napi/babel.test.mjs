@@ -452,4 +452,33 @@ test('a user binding with the name of the coverage function keeps coverage', () 
   assert.match(ours.result.code, new RegExp(`var ${native} = \\(\\+\\+cov_[0-9a-z]+\\(\\)\\.s\\[0\\], 5\\);`), 'the user binding should stay');
 });
 
+test('wallTime option records per-function timings without changing Babel coverage', () => {
+  const filename = join(project, 'src', 'wall-time.js');
+  const code = 'function compute(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }\nmodule.exports = { compute };\n';
+  const plain = coverageOf(oxc({}), code, { filename });
+  const timed = coverageOf(oxc({ wallTime: { sampleRate: 1 } }), code, { filename });
+  assert.equal(JSON.stringify(timed.fileCoverage), JSON.stringify(plain.fileCoverage));
+  const context = { module: { exports: {} } };
+  vm.runInNewContext(`${timed.result.code}\nmodule.exports.compute(100);`, context);
+  const wt = context.__fallow_wall_time__[filename];
+  assert.ok(wt, 'wall-time store must be populated');
+  assert.equal(wt.hash, context.__coverage__[filename].hash, 'wall-time hash must match coverage hash');
+  assert.equal(wt.sampleRate, 1);
+  assert.equal(wt.f['0'].samples, 1);
+  assert.ok(wt.f['0'].totalMs >= 0);
+  assert.ok(wt.f['0'].selfMs <= wt.f['0'].totalMs);
+  assert.throws(
+    () => coverageOf(oxc({ wallTime: { sampleRate: 0 } }), code, { filename }),
+    TypeError,
+  );
+  assert.throws(
+    () => coverageOf(oxc({ wallTime: { sampleRate: 1e-12 } }), code, { filename }),
+    TypeError,
+  );
+  assert.throws(
+    () => coverageOf(oxc({ wallTime: { extra: 1 } }), code, { filename }),
+    TypeError,
+  );
+});
+
 console.log(`\nAll ${passed} oxc-coverage-instrument/babel tests passed (Babel ${babel.version}).`);

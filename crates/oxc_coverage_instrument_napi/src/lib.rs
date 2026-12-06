@@ -20,10 +20,12 @@ pub mod report;
 
 use std::{collections::HashMap, fmt};
 
+use napi::bindgen_prelude::Either;
 use napi_derive::napi;
 use oxc_coverage_instrument::{
     CompatProfile as CoreCompatProfile, DecoratorMode,
     InstrumentSourceType as CoreInstrumentSourceType, RemapOptions as CoreRemapOptions,
+    WallTimeOptions as CoreWallTimeOptions,
 };
 
 /// Compatibility preset for the generated coverage shape.
@@ -209,6 +211,80 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `false`.
     pub if_consequent_location: Option<bool>,
+    /// Opt-in per-function wall-time instrumentation.
+    ///
+    /// Pass `true` to enable with the default sample rate (`0.01`, 1 in 100
+    /// calls), `{ sampleRate }` to configure the per-call sampling rate in
+    /// `(0, 1]`, or `false` / unset to disable.
+    ///
+    /// Sampled timings are recorded on `globalThis.__fallow_wall_time__[path]`
+    /// keyed by the same file path and `fnMap` ids as `globalThis.__coverage__`.
+    ///
+    /// Defaults to unset (disabled).
+    #[serde(default, deserialize_with = "deserialize_wall_time_option")]
+    pub wall_time: Option<Either<bool, WallTimeOptions>>,
+}
+
+/// Options for opt-in per-function wall-time instrumentation.
+#[napi(object)]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WallTimeOptions {
+    /// Fraction of calls sampled per function, in `(0, 1]`.
+    ///
+    /// Defaults to `0.01` (1 in 100 calls). Set to `1` to sample every call.
+    pub sample_rate: Option<f64>,
+}
+
+/// Per-function monotonic wall-time aggregates stored at
+/// `globalThis.__fallow_wall_time__[path].f[fnId]`.
+#[napi(object)]
+#[derive(Debug, Clone, Copy)]
+pub struct FunctionWallTime {
+    /// Monotonic count of sampled calls that completed.
+    pub samples: f64,
+    /// Monotonic sum of sampled total wall time in milliseconds.
+    pub total_ms: f64,
+    /// Monotonic sum of sampled self time in milliseconds.
+    pub self_ms: f64,
+    /// Maximum single-call total wall time observed in milliseconds.
+    pub max_total_ms: f64,
+}
+
+/// Per-file wall-time entry stored at `globalThis.__fallow_wall_time__[path]`.
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct FileWallTime {
+    /// File path matching `globalThis.__coverage__[path].path`.
+    pub path: String,
+    /// Coverage map hash matching `globalThis.__coverage__[path].hash`.
+    pub hash: String,
+    /// Effective sampling rate in `(0, 1]`, equal to `1 / sampleEvery`.
+    pub sample_rate: f64,
+    /// Integer sampling stride (`1` samples every call, `100` samples 1 in 100).
+    pub sample_every: u32,
+    /// Per-function wall-time aggregates keyed by Istanbul `fnMap` id.
+    pub f: HashMap<String, FunctionWallTime>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum WallTimeOptionRaw {
+    Bool(bool),
+    Options(WallTimeOptions),
+}
+
+fn deserialize_wall_time_option<'de, D>(
+    deserializer: D,
+) -> Result<Option<Either<bool, WallTimeOptions>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Option<WallTimeOptionRaw> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(raw.map(|value| match value {
+        WallTimeOptionRaw::Bool(enabled) => Either::A(enabled),
+        WallTimeOptionRaw::Options(opts) => Either::B(opts),
+    }))
 }
 
 /// Options for `remapCoverageMap` and `remapCoverageMapWithLoader`.
@@ -267,6 +343,7 @@ pub struct InstrumentResult {
 /// Returns an error if:
 ///   * `emitDecoratorMetadata` is `true` while `experimentalDecorators` is not
 ///   * `coverageVariable` is not a safe standalone JavaScript identifier
+///   * `wallTime.sampleRate` is not finite, outside `(0, 1]`, or has stride above `2147483647`
 ///   * `source` fails to parse
 ///   * the TypeScript-strip pass reports a diagnostic
 ///   * generated output cannot place the coverage setup after directives
@@ -588,7 +665,36 @@ fn core_instrument_options_from(
         function_identity_overlay: options.function_identity_overlay.unwrap_or(false),
         name_callback_arguments: options.name_callback_arguments.unwrap_or(false),
         if_consequent_location: options.if_consequent_location.unwrap_or(false),
+        wall_time: wall_time_options_from(options.wall_time)?,
     })
+}
+
+fn wall_time_options_from(
+    option: Option<Either<bool, WallTimeOptions>>,
+) -> napi::Result<Option<CoreWallTimeOptions>> {
+    let Some(option) = option else {
+        return Ok(None);
+    };
+    let rate = match option {
+        Either::A(false) => return Ok(None),
+        Either::A(true) => CoreWallTimeOptions::DEFAULT_SAMPLE_RATE,
+        Either::B(opts) => opts.sample_rate.unwrap_or(CoreWallTimeOptions::DEFAULT_SAMPLE_RATE),
+    };
+    let max_stride = f64::from(i32::MAX);
+    if !rate.is_finite() || rate <= 0.0 || rate > 1.0 {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            format!("wallTime.sampleRate must be a finite number in (0, 1], got {rate}"),
+        ));
+    }
+    let stride = (1.0 / rate).round();
+    if !stride.is_finite() || stride < 1.0 || stride > max_stride {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            format!("wallTime.sampleRate stride exceeds {}, got {rate}", i32::MAX),
+        ));
+    }
+    Ok(Some(CoreWallTimeOptions::new(rate)))
 }
 
 #[cfg(test)]
@@ -642,12 +748,49 @@ mod tests {
             function_identity_overlay: None,
             name_callback_arguments: None,
             if_consequent_location: None,
+            wall_time: None,
         }
     }
 
     #[test]
     fn detects_single_file_coverage() {
         assert!(looks_like_single_file_coverage(SINGLE_FC));
+    }
+
+    #[test]
+    fn deserializes_and_validates_wall_time_option_shapes() {
+        let off: InstrumentOptions = serde_json::from_str(r#"{"wallTime":false}"#).unwrap();
+        assert!(core_instrument_options_from(Some(off)).unwrap().wall_time.is_none());
+
+        let on: InstrumentOptions = serde_json::from_str(r#"{"wallTime":true}"#).unwrap();
+        assert_eq!(
+            core_instrument_options_from(Some(on)).unwrap().wall_time.unwrap().sample_rate,
+            0.01
+        );
+
+        let default_obj: InstrumentOptions = serde_json::from_str(r#"{"wallTime":{}}"#).unwrap();
+        assert_eq!(
+            core_instrument_options_from(Some(default_obj)).unwrap().wall_time.unwrap().sample_rate,
+            0.01
+        );
+
+        let custom: InstrumentOptions =
+            serde_json::from_str(r#"{"wallTime":{"sampleRate":0.25}}"#).unwrap();
+        assert_eq!(
+            core_instrument_options_from(Some(custom)).unwrap().wall_time.unwrap().sample_rate,
+            0.25
+        );
+
+        let zero: InstrumentOptions =
+            serde_json::from_str(r#"{"wallTime":{"sampleRate":0}}"#).unwrap();
+        assert!(core_instrument_options_from(Some(zero)).is_err());
+
+        let too_high: InstrumentOptions =
+            serde_json::from_str(r#"{"wallTime":{"sampleRate":2}}"#).unwrap();
+        assert!(core_instrument_options_from(Some(too_high)).is_err());
+
+        assert!(serde_json::from_str::<InstrumentOptions>(r#"{"wallTime":{"bogus":1}}"#).is_err());
+        assert!(serde_json::from_str::<InstrumentOptions>(r#"{"wallTime":"yes"}"#).is_err());
     }
 
     #[test]

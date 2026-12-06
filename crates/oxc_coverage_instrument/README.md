@@ -385,5 +385,34 @@ profile ignores the option.
 
 Pinned by `if_consequent_location.rs`.
 
+### 10. Per-function wall-time instrumentation (off by default)
+
+Set `wall_time: Some(WallTimeOptions::default())` (npm: `wallTime: true` or
+`wallTime: { sampleRate: 0.01 }`) to enable build-time wall-time sampling.
+When unset or `false`, the instrumenter emits identical code and coverage maps.
+
+- Unsampled calls check an inline `Int32Array` countdown. They do not read a
+  clock or allocate an object.
+- Sampled calls write monotonic totals to
+  `globalThis.__fallow_wall_time__[path]`. Each entry holds `{ path, hash,
+  sampleRate, sampleEvery, f }`. Each `f[id]` holds `{ samples, totalMs,
+  selfMs, maxTotalMs }` under the `fnMap` id from `globalThis.__coverage__`.
+- Nested synchronous calls subtract child time from the parent `selfMs`. This
+  works inside one file and across files.
+- An `async` function measures `totalMs` until settlement (fulfilled or
+  rejected) and excludes awaited idle time from `selfMs`. It preserves return
+  values, rejection reasons, and unhandled-rejection events.
+- A non-async function that returns a native `Promise` measures `totalMs`
+  until settlement and preserves unhandled rejections. It does not call `.then`
+  on custom thenables or Promise subclasses.
+- The instrumenter skips generators (`function*`, `async function*`) and
+  ignored functions. It also skips bodies whose top-level function declarations
+  collide with a parameter, a `var`, another function declaration, or a direct
+  `eval` call.
+- An `async` function that uses `for await` or `await using` records `totalMs`
+  and `0` `selfMs`.
+
+Pinned by `wall_time.rs`.
+
 This crate is the entry point of the oxc-coverage suite; the source-map,
 V8, and reporting layers live in sibling crates.

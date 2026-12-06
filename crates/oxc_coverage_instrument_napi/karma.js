@@ -39,6 +39,7 @@ const FORWARDED_OPTIONS = [
   'functionIdentityOverlay',
   'nameCallbackArguments',
   'ifConsequentLocation',
+  'wallTime',
   'stripTypescript',
   'experimentalDecorators',
   'emitDecoratorMetadata',

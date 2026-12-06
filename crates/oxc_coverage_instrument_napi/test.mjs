@@ -2943,6 +2943,68 @@ globalThis.__result = {
   console.log('  [PASS] vitest adapter embeds the input map only where Vitest needs it');
 }
 
+// Test: Opt-in per-function wall-time instrumentation across NAPI, Vitest, and Karma
+{
+  const source = [
+    'function leaf(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }',
+    'function parent(n) { return leaf(n) + 1; }',
+    'async function delayed(ms) { await new Promise((r) => setTimeout(r, ms)); return ms; }',
+  ].join('\n');
+
+  const off = instrument(source, 'wt.js');
+  const explicitFalse = instrument(source, 'wt.js', { wallTime: false });
+  assert.equal(off.code, explicitFalse.code, 'wallTime: false must match default output');
+  assert(!off.code.includes('__fallow_wall_time__'), 'default output must omit wall-time store');
+
+  const onDefault = instrument(source, 'wt.js', { wallTime: true });
+  assert(onDefault.code.includes('__fallow_wall_time__'), 'wallTime: true enables timing');
+  assert.equal(onDefault.coverageMap, off.coverageMap, 'wallTime must not alter Istanbul coverageMap');
+
+  const onEvery = instrument(source, 'wt.js', { wallTime: { sampleRate: 1 } });
+  const sharedGlobal = {};
+  const runner = new Function(
+    'globalThis',
+    `${onEvery.code}\nreturn (async () => { const a = parent(1000); const b = await delayed(20); return [a, b]; })();`,
+  );
+  const [a, b] = await runner(sharedGlobal);
+  assert.equal(a, 499501);
+  assert.equal(b, 20);
+  const cov = sharedGlobal.__coverage__['wt.js'];
+  const wt = sharedGlobal.__fallow_wall_time__['wt.js'];
+  assert.equal(wt.path, cov.path);
+  assert.equal(wt.hash, cov.hash);
+  assert.equal(wt.sampleRate, 1);
+  assert.equal(wt.sampleEvery, 1);
+  assert.equal(wt.f['0'].samples, 1);
+  assert.equal(wt.f['1'].samples, 1);
+  assert.equal(wt.f['2'].samples, 1);
+  assert(wt.f['2'].totalMs >= 15, `expected async totalMs >= 15, got ${wt.f['2'].totalMs}`);
+  assert(wt.f['2'].selfMs < wt.f['2'].totalMs, 'async selfMs must exclude awaited idle time');
+  assert.deepEqual(Object.keys(sharedGlobal.__fallow_wall_time__), ['wt.js']);
+
+  // Validation rejects out-of-range sample rates and unknown keys
+  assert.throws(() => instrument(source, 'wt.js', { wallTime: { sampleRate: 0 } }));
+  assert.throws(() => instrument(source, 'wt.js', { wallTime: { sampleRate: 1.5 } }));
+  assert.throws(() => instrument(source, 'wt.js', { wallTime: { unknown: true } }));
+
+  // Vitest adapter forwards and validates wallTime
+  const vitestInst = createOxcInstrumenter({ wallTime: { sampleRate: 1 } });
+  const vitestCode = vitestInst.instrumentSync(source, 'vitest-wt.js');
+  assert(vitestCode.includes('__fallow_wall_time__'), 'vitest adapter forwards wallTime');
+  assert.throws(() => createOxcInstrumenter({ wallTime: 'yes' }), TypeError);
+  assert.throws(() => createOxcInstrumenter({ wallTime: { sampleRate: 0 } }), TypeError);
+  assert.throws(() => createOxcInstrumenter({ wallTime: { sampleRate: 1e-12 } }), TypeError);
+  assert.throws(() => createOxcInstrumenter({ wallTime: { bogus: 1 } }), TypeError);
+
+  // Karma adapter forwards wallTime
+  const karmaInst = createKarmaInstrumenter({ wallTime: { sampleRate: 0.5 } });
+  const karmaCode = karmaInst.instrumentSync(source, 'karma-wt.js');
+  assert(karmaCode.includes('__fallow_wall_time__'), 'karma adapter forwards wallTime');
+  assert(karmaCode.includes('sampleEvery: 2'), 'karma adapter preserves sampleRate');
+
+  console.log('  [PASS] wallTime option works across NAPI, Vitest, and Karma adapters');
+}
+
 // The Babel plugin has its own file; it runs here so that every runner of
 // test.mjs also runs it.
 console.log('');

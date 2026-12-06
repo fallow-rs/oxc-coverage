@@ -28,7 +28,7 @@ use std::{
     process::ExitCode,
 };
 
-use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, instrument};
+use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, WallTimeOptions, instrument};
 use oxc_coverage_report::{CoverageMap, ReportNode, summarize};
 use oxc_coverage_reports::Format;
 use oxc_coverage_types::parse_coverage_map_validated;
@@ -52,6 +52,7 @@ struct InstrumentArgs {
     coverage_map_only: bool,
     source_map: bool,
     coverage_variable: String,
+    wall_time: Option<WallTimeOptions>,
 }
 
 impl InstrumentArgs {
@@ -62,6 +63,7 @@ impl InstrumentArgs {
             coverage_map_only: false,
             source_map: false,
             coverage_variable: DEFAULT_COVERAGE_VARIABLE.to_string(),
+            wall_time: None,
         }
     }
 
@@ -293,6 +295,16 @@ fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
             "--coverage-variable" => {
                 cli.coverage_variable = take_value(args, &mut i, "--coverage-variable")?;
             }
+            "--wall-time" => {
+                if cli.wall_time.is_none() {
+                    cli.wall_time = Some(WallTimeOptions::default());
+                }
+            }
+            "--wall-time-sample-rate" => {
+                let raw = take_value(args, &mut i, "--wall-time-sample-rate")?;
+                let rate = parse_sample_rate(&raw)?;
+                cli.wall_time = Some(WallTimeOptions::new(rate));
+            }
             "--version" | "-V" => {
                 print_version();
                 return Err(ExitCode::SUCCESS);
@@ -391,6 +403,25 @@ fn parse_percentage(value: &str, flag: &str) -> Result<f64, ExitCode> {
     Ok(parsed)
 }
 
+fn parse_sample_rate(value: &str) -> Result<f64, ExitCode> {
+    let parsed = value.parse::<f64>().map_err(|_| {
+        eprintln!("error: --wall-time-sample-rate must be a number in (0, 1], got '{value}'");
+        ExitCode::FAILURE
+    })?;
+    if !parsed.is_finite() || parsed <= 0.0 || parsed > 1.0 {
+        eprintln!(
+            "error: --wall-time-sample-rate must be a finite number in (0, 1], got '{value}'"
+        );
+        return Err(ExitCode::FAILURE);
+    }
+    let stride = (1.0 / parsed).round();
+    if !stride.is_finite() || stride < 1.0 || stride > f64::from(i32::MAX) {
+        eprintln!("error: --wall-time-sample-rate stride exceeds {}, got '{value}'", i32::MAX);
+        return Err(ExitCode::FAILURE);
+    }
+    Ok(parsed)
+}
+
 fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
     let source = match fs::read_to_string(&cli.filename) {
         Ok(s) => s,
@@ -411,6 +442,7 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
     let opts = InstrumentOptions {
         coverage_variable: cli.coverage_variable.clone(),
         source_map: cli.source_map,
+        wall_time: cli.wall_time,
         ..InstrumentOptions::default()
     };
 
@@ -609,6 +641,8 @@ INSTRUMENT OPTIONS:
     --coverage-map               Print only the coverage map JSON
     --source-map                 Generate source map
     --coverage-variable <name>   Coverage variable name (default: __coverage__)
+    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
+    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]
 
 REPORT OPTIONS:
     -f, --format <fmt>           Output format: text (default), text-summary, json-summary, lcov, cobertura, html
@@ -643,6 +677,8 @@ OPTIONS:
     --coverage-map               Print only the coverage map JSON
     --source-map                 Generate source map
     --coverage-variable <name>   Coverage variable name (default: __coverage__)
+    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
+    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]
     -V, --version                Print version
     -h, --help                   Print this help"
     );

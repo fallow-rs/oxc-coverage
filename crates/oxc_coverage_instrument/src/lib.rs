@@ -135,6 +135,29 @@
 //! no counter and no other entry of the coverage map. The strict Istanbul
 //! profile ignores it.
 //!
+//! ### Wall-time instrumentation
+//!
+//! [`InstrumentOptions::wall_time`] turns on per-function wall-time sampling.
+//! When unset, the instrumenter emits identical code and coverage maps.
+//!
+//! Each wrapped function checks an inline `Int32Array` countdown. Unsampled
+//! calls do not read a clock or allocate an object. Sampled calls update
+//! `globalThis.__fallow_wall_time__[path]` with monotonic totals keyed by the
+//! `fnMap` ids from `globalThis.__coverage__`:
+//! `{ path, hash, sampleRate, sampleEvery, f: { [id]: { samples, totalMs, selfMs, maxTotalMs } } }`.
+//!
+//! - **Total time (`totalMs`)**: measures elapsed wall time from entry to
+//!   return or throw. For `async` functions and non-async functions that
+//!   return a native `Promise`, measurement continues until settlement.
+//! - **Self time (`selfMs`)**: measures active synchronous time. It excludes
+//!   nested sampled calls (including cross-file calls) and awaited idle time.
+//!   An `async` function with `for await` or `await using` records `totalMs`
+//!   and `0` `selfMs` to keep the sync stack balanced.
+//! - **Skipped functions**: the instrumenter skips generators (`function*`,
+//!   `async function*`) and pragma-ignored functions. It also skips bodies
+//!   whose top-level function declarations collide with a parameter, a `var`,
+//!   another function declaration, or a direct `eval` call.
+//!
 //! ## References
 //!
 //! - <https://github.com/istanbuljs/istanbuljs/tree/istanbul-lib-instrument-v6.0.3/packages/istanbul-lib-instrument>
@@ -149,7 +172,7 @@ mod v8_to_istanbul;
 
 pub use instrument::{
     CompatProfile, DecoratorMode, InstrumentError, InstrumentOptions, InstrumentResult,
-    InstrumentSourceType, instrument,
+    InstrumentSourceType, WALL_TIME_VARIABLE, WallTimeOptions, instrument,
 };
 #[cfg(feature = "ast-api")]
 pub use instrument::{InstrumentProgramResult, instrument_program};
