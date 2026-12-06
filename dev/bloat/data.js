@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796544724633,
+  "lastUpdate": 1796545142171,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "1416c9a223a6fbcecf1ad724690bad254cfd3411",
-          "message": "chore(clippy): resolve rust 1.95 workspace lints\n\n`cargo clippy --workspace --all-targets -- -D warnings` was red under the\npinned 1.95 toolchain on lints that predate this toolchain bump:\n\n- needless_pass_by_value: `SourceMapStore::add_map` now takes\n  `&serde_json::Value` (it only serializes the value, never stores it).\n  All callers updated to pass a reference. Minor public API change.\n- format_push_string: `push_str(&format!(..))` -> `writeln!` in the v8 and\n  reports benches.\n- type_complexity: extracted a `BranchFixture` type alias in the v8 bench.\n- if-bool-to-int and manual loop counter: `u32::from(..)` and `.enumerate()`\n  in the reports bench.\n\nNo behavior change; full test suite, fmt, and napi runtime tests stay green.",
-          "timestamp": "2026-06-04T09:55:35+02:00",
-          "tree_id": "c730539e7baa713c87643a8ba0959b8b1111102f",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/1416c9a223a6fbcecf1ad724690bad254cfd3411"
-        },
-        "date": 1780559843171,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86433512,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,35 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 105996048,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bartwaardenburg@gmail.com",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "481bd546020b494b0556f7b15b5928684fc182b7",
+          "message": "Merge pull request #378 from fallow-rs/chore/release-v0.22.0\n\nchore: release v0.22.0",
+          "timestamp": "2026-12-06T09:16:55+01:00",
+          "tree_id": "24087476e1112f101ba9620eabf7cb60e5853650",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/481bd546020b494b0556f7b15b5928684fc182b7"
+        },
+        "date": 1796545141127,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 105994976,
             "unit": "bytes"
           }
         ]
