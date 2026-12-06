@@ -432,7 +432,7 @@ needs:
 
 ```toml
 [dependencies]
-oxc_coverage_instrument = "0.21"
+oxc_coverage_instrument = "0.22"
 ```
 
 ```rust
