@@ -50,8 +50,16 @@ fn fn_id(source: &str, filename: &str, options: &InstrumentOptions, name: &str) 
 
 const PRINT_STORE: &str = "console.log(JSON.stringify({ wt: globalThis.__fallow_wall_time__?.['wall_time.js'] ?? null, cov: globalThis.__coverage__?.['wall_time.js'] ?? null, keys: globalThis.__fallow_wall_time__ ? Object.keys(globalThis.__fallow_wall_time__) : [] }));";
 
-const BUSY_HELPER: &str =
-    "function busy(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }";
+const FAKE_CLOCK_HELPER: &str = "\
+let __fakeNow = 1000;
+globalThis.performance = { now() { return __fakeNow; } };
+function busy(ms) { __fakeNow += ms; }
+function wait(ms, value) { return new Promise((resolve) => setTimeout(() => { __fakeNow += ms; resolve(value); }, 1)); }
+function waitReject(ms, err) { return new Promise((_, reject) => setTimeout(() => { __fakeNow += ms; reject(err); }, 1)); }";
+
+fn assert_approx(actual: f64, expected: f64, label: &str) {
+    assert!((actual - expected).abs() < 1e-9, "{label}: expected {expected}, got {actual}");
+}
 
 #[test]
 fn off_by_default_emits_no_wall_time_code() {
@@ -113,23 +121,17 @@ function outer() { busy(10); const v = inner(); busy(10); return v + 1; }";
     let options = wall_time(1.0);
     let inner_id = fn_id(source, "wall_time.js", &options, "inner");
     let outer_id = fn_id(source, "wall_time.js", &options, "outer");
-    let code = format!("{BUSY_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data =
         run_node(&code, &format!("if (outer() !== 2) throw new Error('ret'); {PRINT_STORE}"));
     let inner = &data["wt"]["f"][&inner_id];
     let outer = &data["wt"]["f"][&outer_id];
     assert_eq!(inner["samples"], 1);
     assert_eq!(outer["samples"], 1);
-    let inner_total = inner["totalMs"].as_f64().unwrap();
-    let outer_total = outer["totalMs"].as_f64().unwrap();
-    let outer_self = outer["selfMs"].as_f64().unwrap();
-    assert!(inner_total >= 20.0, "inner total {inner_total}");
-    assert!(outer_total >= 40.0, "outer total {outer_total}");
-    assert!(
-        outer_total - outer_self >= 20.0,
-        "outer self ({outer_self}) must exclude inner ({inner_total}) from outer total ({outer_total})"
-    );
-    assert!(outer_self >= 15.0 && outer_self <= outer_total, "outer self {outer_self}");
+    assert_approx(inner["totalMs"].as_f64().unwrap(), 25.0, "inner total");
+    assert_approx(inner["selfMs"].as_f64().unwrap(), 25.0, "inner self");
+    assert_approx(outer["totalMs"].as_f64().unwrap(), 45.0, "outer total");
+    assert_approx(outer["selfMs"].as_f64().unwrap(), 20.0, "outer self");
 }
 
 #[test]
@@ -140,7 +142,7 @@ fn cross_file_nested_calls_subtract_child_time_across_modules() {
     let child_id = fn_id(file_b, "fileB.js", &options, "childWork");
     let parent_id = fn_id(file_a, "fileA.js", &options, "parentWork");
     let code = format!(
-        "{BUSY_HELPER}\n{}\n{}",
+        "{FAKE_CLOCK_HELPER}\n{}\n{}",
         instrumented(file_b, "fileB.js", &options),
         instrumented(file_a, "fileA.js", &options),
     );
@@ -149,15 +151,9 @@ fn cross_file_nested_calls_subtract_child_time_across_modules() {
         "if (parentWork() !== 8) throw new Error('ret'); console.log(JSON.stringify({ keys: Object.keys(globalThis.__fallow_wall_time__).sort(), a: globalThis.__fallow_wall_time__['fileA.js'], b: globalThis.__fallow_wall_time__['fileB.js'] }));",
     );
     assert_eq!(data["keys"], serde_json::json!(["fileA.js", "fileB.js"]));
-    let parent_total = data["a"]["f"][&parent_id]["totalMs"].as_f64().unwrap();
-    let parent_self = data["a"]["f"][&parent_id]["selfMs"].as_f64().unwrap();
-    let child_total = data["b"]["f"][&child_id]["totalMs"].as_f64().unwrap();
-    assert!(child_total >= 20.0, "child total {child_total}");
-    assert!(parent_total >= 30.0, "parent total {parent_total}");
-    assert!(
-        parent_total - parent_self >= 20.0,
-        "cross-file child ({child_total}) must be subtracted from parent self ({parent_self} vs {parent_total})"
-    );
+    assert_approx(data["b"]["f"][&child_id]["totalMs"].as_f64().unwrap(), 25.0, "child total");
+    assert_approx(data["a"]["f"][&parent_id]["totalMs"].as_f64().unwrap(), 35.0, "parent total");
+    assert_approx(data["a"]["f"][&parent_id]["selfMs"].as_f64().unwrap(), 10.0, "parent self");
 }
 
 #[test]
@@ -170,7 +166,7 @@ function after() { busy(15); return 42; }";
     let boom_id = fn_id(source, "wall_time.js", &options, "boom");
     let caller_id = fn_id(source, "wall_time.js", &options, "caller");
     let after_id = fn_id(source, "wall_time.js", &options, "after");
-    let code = format!("{BUSY_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
         &code,
         &format!(
@@ -183,12 +179,10 @@ function after() { busy(15); return 42; }";
     assert_eq!(boom["samples"], 1);
     assert_eq!(caller["samples"], 1);
     assert_eq!(after["samples"], 1);
-    assert!(boom["totalMs"].as_f64().unwrap() >= 10.0);
-    let caller_total = caller["totalMs"].as_f64().unwrap();
-    let caller_self = caller["selfMs"].as_f64().unwrap();
-    assert!(caller_total - caller_self >= 10.0, "caller total {caller_total} self {caller_self}");
-    let after_self = after["selfMs"].as_f64().unwrap();
-    assert!(after_self >= 10.0, "after self {after_self} should be unaffected by prior throw");
+    assert_approx(boom["totalMs"].as_f64().unwrap(), 15.0, "boom total");
+    assert_approx(caller["totalMs"].as_f64().unwrap(), 25.0, "caller total");
+    assert_approx(caller["selfMs"].as_f64().unwrap(), 10.0, "caller self");
+    assert_approx(after["selfMs"].as_f64().unwrap(), 15.0, "after self");
 }
 
 #[test]
@@ -196,27 +190,21 @@ fn async_await_measures_total_wall_time_and_excludes_awaited_idle_from_self_time
     let source = "\
 async function work() {
   busy(10);
-  await new Promise((r) => setTimeout(r, 40));
+  await wait(40);
   busy(10);
   return 'done';
 }";
     let options = wall_time(1.0);
     let id = fn_id(source, "wall_time.js", &options, "work");
-    let code = format!("{BUSY_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
         &code,
         &format!("const v = await work(); if (v !== 'done') throw new Error(v); {PRINT_STORE}"),
     );
     let entry = &data["wt"]["f"][&id];
     assert_eq!(entry["samples"], 1);
-    let total = entry["totalMs"].as_f64().unwrap();
-    let self_ms = entry["selfMs"].as_f64().unwrap();
-    assert!(total >= 50.0, "async total must include await + busy, got {total}");
-    assert!(self_ms >= 15.0, "async self must include both sync turns, got {self_ms}");
-    assert!(
-        total - self_ms >= 30.0,
-        "awaited idle time must be excluded from self ({self_ms}) vs total ({total})"
-    );
+    assert_approx(entry["totalMs"].as_f64().unwrap(), 60.0, "async total");
+    assert_approx(entry["selfMs"].as_f64().unwrap(), 20.0, "async self");
 }
 
 #[test]
@@ -226,7 +214,7 @@ function beforeChild() { busy(20); return 1; }
 function afterChild() { busy(20); return 2; }
 async function asyncFlow() {
   const a = beforeChild();
-  await new Promise((r) => setTimeout(r, 30));
+  await wait(30);
   const b = afterChild();
   return a + b;
 }
@@ -237,62 +225,67 @@ function syncCaller() {
     let options = wall_time(1.0);
     let flow_id = fn_id(source, "wall_time.js", &options, "asyncFlow");
     let caller_id = fn_id(source, "wall_time.js", &options, "syncCaller");
-    let code = format!("{BUSY_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
         &code,
         &format!("const v = await syncCaller(); if (v !== 3) throw new Error(v); {PRINT_STORE}"),
     );
     let flow = &data["wt"]["f"][&flow_id];
     let caller = &data["wt"]["f"][&caller_id];
-    let flow_total = flow["totalMs"].as_f64().unwrap();
-    let flow_self = flow["selfMs"].as_f64().unwrap();
-    let caller_total = caller["totalMs"].as_f64().unwrap();
-    let caller_self = caller["selfMs"].as_f64().unwrap();
-    assert!(flow_total >= 60.0, "flow total {flow_total}");
-    assert!(flow_self < 20.0, "flow self ({flow_self}) must exclude sync children and await");
-    assert!(
-        caller_total >= 60.0,
-        "sync caller returning Promise measures until settlement ({caller_total})"
-    );
-    assert!(
-        (5.0..20.0).contains(&caller_self),
-        "sync caller self ({caller_self}) must exclude beforeChild and async wait"
-    );
+    assert_approx(flow["totalMs"].as_f64().unwrap(), 70.0, "flow total");
+    assert_approx(flow["selfMs"].as_f64().unwrap(), 0.0, "flow self");
+    assert_approx(caller["totalMs"].as_f64().unwrap(), 80.0, "sync caller total");
+    assert_approx(caller["selfMs"].as_f64().unwrap(), 10.0, "sync caller self");
 }
 
 #[test]
 fn concurrent_async_calls_do_not_interfere() {
     let source = "\
-async function delay(ms) {
-  await new Promise((r) => setTimeout(r, ms));
+async function delay(ms, gate) {
+  await gate;
   return ms;
 }";
     let options = wall_time(1.0);
     let id = fn_id(source, "wall_time.js", &options, "delay");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &code,
         &format!(
-            "const res = await Promise.all([delay(45), delay(15)]); if (res[0] !== 45 || res[1] !== 15) throw new Error('res'); {PRINT_STORE}"
+            "\
+let r1, r2;
+const p1 = new Promise((r) => {{ r1 = r; }});
+const p2 = new Promise((r) => {{ r2 = r; }});
+const d1 = delay(45, p1);
+const d2 = delay(15, p2);
+__fakeNow += 15;
+r2();
+await d2;
+__fakeNow += 30;
+r1();
+const res = await Promise.all([d1, d2]);
+if (res[0] !== 45 || res[1] !== 15) throw new Error('res');
+{PRINT_STORE}"
         ),
     );
     let entry = &data["wt"]["f"][&id];
     assert_eq!(entry["samples"], 2);
-    assert!(entry["maxTotalMs"].as_f64().unwrap() >= 35.0, "{entry}");
-    assert!(entry["totalMs"].as_f64().unwrap() >= 50.0, "{entry}");
-    assert!(entry["selfMs"].as_f64().unwrap() < 20.0, "{entry}");
+    assert_approx(entry["maxTotalMs"].as_f64().unwrap(), 45.0, "concurrent maxTotalMs");
+    assert_approx(entry["totalMs"].as_f64().unwrap(), 60.0, "concurrent totalMs");
+    assert_approx(entry["selfMs"].as_f64().unwrap(), 0.0, "concurrent selfMs");
 }
 
 #[test]
 fn async_rejections_preserve_reason_and_unhandled_rejection_semantics() {
     let source = "\
-const failLater = (err) => new Promise((_, reject) => setTimeout(() => reject(err), 20));
+const failLater = (err) => waitReject(20, err);
 async function awaitReject(err) { await failLater(err); }
 async function relayReject(err) { return failLater(err); }";
     let options = wall_time(1.0);
     let await_id = fn_id(source, "wall_time.js", &options, "awaitReject");
     let relay_id = fn_id(source, "wall_time.js", &options, "relayReject");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &code,
         &format!(
             "\
 const seen = [];
@@ -304,8 +297,9 @@ try {{ await relayReject(e2); throw new Error('must reject'); }} catch (e) {{ if
 const e3 = new Error('unhandled-await');
 const e4 = new Error('unhandled-relay');
 awaitReject(e3);
+await new Promise((r) => setTimeout(r, 15));
 relayReject(e4);
-await new Promise((r) => setTimeout(r, 50));
+await new Promise((r) => setTimeout(r, 15));
 console.log(JSON.stringify({{ seen: seen.sort(), wt: globalThis.__fallow_wall_time__['wall_time.js'] }}));",
             seen = "seen"
         ),
@@ -315,14 +309,14 @@ console.log(JSON.stringify({{ seen: seen.sort(), wt: globalThis.__fallow_wall_ti
     let relay_entry = &data["wt"]["f"][&relay_id];
     assert_eq!(await_entry["samples"], 2);
     assert_eq!(relay_entry["samples"], 2);
-    assert!(await_entry["totalMs"].as_f64().unwrap() >= 30.0, "{await_entry}");
-    assert!(relay_entry["totalMs"].as_f64().unwrap() >= 30.0, "{relay_entry}");
+    assert_approx(await_entry["totalMs"].as_f64().unwrap(), 40.0, "awaitReject totalMs");
+    assert_approx(relay_entry["totalMs"].as_f64().unwrap(), 40.0, "relayReject totalMs");
 }
 
 #[test]
 fn async_try_catch_and_return_inside_try_preserve_js_semantics() {
     let source = "\
-const failLater = () => new Promise((_, reject) => setTimeout(() => reject(new Error('nope')), 20));
+const failLater = () => waitReject(20, new Error('nope'));
 async function caughtAwait() {
   try {
     await failLater();
@@ -341,7 +335,7 @@ async function uncaughtReturnInTry() {
     let options = wall_time(1.0);
     let caught_id = fn_id(source, "wall_time.js", &options, "caughtAwait");
     let try_ret_id = fn_id(source, "wall_time.js", &options, "uncaughtReturnInTry");
-    let code = format!("{BUSY_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
         &code,
         &format!(
@@ -356,24 +350,20 @@ if (!rejected) throw new Error('return inside try must not be caught locally');
     );
     let caught = &data["wt"]["f"][&caught_id];
     assert_eq!(caught["samples"], 1);
-    let caught_total = caught["totalMs"].as_f64().unwrap();
-    let caught_self = caught["selfMs"].as_f64().unwrap();
-    assert!(caught_total >= 30.0, "caught total {caught_total}");
-    assert!(
-        caught_self >= 10.0 && caught_total - caught_self >= 15.0,
-        "caught self {caught_self} total {caught_total}"
-    );
+    assert_approx(caught["totalMs"].as_f64().unwrap(), 35.0, "caught total");
+    assert_approx(caught["selfMs"].as_f64().unwrap(), 15.0, "caught self");
 
     let try_ret = &data["wt"]["f"][&try_ret_id];
     assert_eq!(try_ret["samples"], 1);
-    assert!(try_ret["totalMs"].as_f64().unwrap() >= 15.0, "{try_ret}");
+    assert_approx(try_ret["totalMs"].as_f64().unwrap(), 20.0, "try_ret total");
+    assert_approx(try_ret["selfMs"].as_f64().unwrap(), 0.0, "try_ret self");
 }
 
 #[test]
 fn non_async_promise_return_measures_settlement_and_ignores_lazy_thenables_and_shadowed_promise() {
     let source = "\
 function returnsPromise() {
-  return new Promise((r) => setTimeout(() => r(99), 25));
+  return wait(25, 99);
 }
 function returnsLazyThenable() {
   let invoked = 0;
@@ -389,8 +379,9 @@ function shadowsPromise(Promise) {
     let promise_id = fn_id(source, "wall_time.js", &options, "returnsPromise");
     let lazy_id = fn_id(source, "wall_time.js", &options, "returnsLazyThenable");
     let shadow_id = fn_id(source, "wall_time.js", &options, "shadowsPromise");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &code,
         &format!(
             "\
 const p = returnsPromise();
@@ -404,8 +395,8 @@ if (shadowsPromise(41) !== 42) throw new Error('shadowed Promise');
     );
     let p_entry = &data["wt"]["f"][&promise_id];
     assert_eq!(p_entry["samples"], 1);
-    assert!(p_entry["totalMs"].as_f64().unwrap() >= 20.0, "{p_entry}");
-    assert!(p_entry["selfMs"].as_f64().unwrap() < 15.0, "{p_entry}");
+    assert_approx(p_entry["totalMs"].as_f64().unwrap(), 25.0, "returnsPromise total");
+    assert_approx(p_entry["selfMs"].as_f64().unwrap(), 0.0, "returnsPromise self");
     assert_eq!(data["wt"]["f"][&lazy_id]["samples"], 1);
     assert_eq!(data["wt"]["f"][&shadow_id]["samples"], 1);
 }
@@ -426,13 +417,14 @@ class Sub extends Base {
 const exprFn = function namedExpr(x) { 'use strict'; return x + 1; };
 const concise = (x) => x * 3;
 const blockArrow = (x) => { return x + 4; };
-const asyncConcise = async () => new Promise((r) => setTimeout(() => r(7), 20));
+const asyncConcise = async () => new Promise((r) => setTimeout(() => { __fakeNow += 20; r(7); }, 1));
 function argCount() { return arguments.length; }
 function strictDirective() { 'use strict'; return this; }";
     let options = wall_time(1.0);
     let async_concise_id = fn_id(source, "wall_time.js", &options, "asyncConcise");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &code,
         &format!(
             "\
 const s = new Sub(5);
@@ -452,7 +444,7 @@ if (strictDirective() !== undefined) throw new Error('function-level use strict 
     );
     let async_entry = &data["wt"]["f"][&async_concise_id];
     assert_eq!(async_entry["samples"], 1);
-    assert!(async_entry["totalMs"].as_f64().unwrap() >= 15.0, "{async_entry}");
+    assert_approx(async_entry["totalMs"].as_f64().unwrap(), 20.0, "asyncConcise total");
     let total_samples: u64 =
         data["wt"]["f"].as_object().unwrap().values().map(|v| v["samples"].as_u64().unwrap()).sum();
     // Base ctor(1) + describe(1) + Sub ctor(1) + getter(2) + setter(1) + fact(5) +
@@ -478,9 +470,9 @@ fn for_await_records_total_time_without_corrupting_sync_stack() {
 function processChunk(x) { busy(10); return x * 2; }
 async function consume() {
   async function* src() {
-    await new Promise((r) => setTimeout(r, 15));
+    await wait(15);
     yield 1;
-    await new Promise((r) => setTimeout(r, 15));
+    await wait(15);
     yield 2;
   }
   let sum = 0;
@@ -494,7 +486,7 @@ function checkAfter() { busy(15); return 1; }";
     let consume_id = fn_id(source, "wall_time.js", &options, "consume");
     let chunk_id = fn_id(source, "wall_time.js", &options, "processChunk");
     let after_id = fn_id(source, "wall_time.js", &options, "checkAfter");
-    let code = format!("{BUSY_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
         &code,
         &format!("if (await consume() !== 6) throw new Error('sum'); checkAfter(); {PRINT_STORE}"),
@@ -503,12 +495,12 @@ function checkAfter() { busy(15); return 1; }";
     let chunk = &data["wt"]["f"][&chunk_id];
     let after = &data["wt"]["f"][&after_id];
     assert_eq!(consume["samples"], 1);
-    assert!(consume["totalMs"].as_f64().unwrap() >= 40.0, "{consume}");
-    assert_eq!(consume["selfMs"], 0.0, "for-await function keeps selfMs at 0 to protect stack");
+    assert_approx(consume["totalMs"].as_f64().unwrap(), 50.0, "consume total");
+    assert_approx(consume["selfMs"].as_f64().unwrap(), 0.0, "consume self");
     assert_eq!(chunk["samples"], 2);
-    assert!(chunk["selfMs"].as_f64().unwrap() >= 15.0, "{chunk}");
+    assert_approx(chunk["selfMs"].as_f64().unwrap(), 20.0, "chunk self");
     assert_eq!(after["samples"], 1);
-    assert!(after["selfMs"].as_f64().unwrap() >= 10.0, "{after}");
+    assert_approx(after["selfMs"].as_f64().unwrap(), 15.0, "after self");
 }
 
 #[test]
@@ -682,30 +674,31 @@ class CustomPromise extends Promise {
   tag() { return 'custom'; }
 }
 function rejectNative(err) {
-  return new Promise((_, reject) => setTimeout(() => reject(err), 15));
+  return waitReject(15, err);
 }
 function returnSubclass() {
-  return new CustomPromise((resolve) => setTimeout(() => resolve(7), 10));
+  return new CustomPromise((resolve) => setTimeout(() => { __fakeNow += 10; resolve(7); }, 1));
 }";
     let options = wall_time(1.0);
     let reject_id = fn_id(source, "wall_time.js", &options, "rejectNative");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &code,
         "\
 const unhandled = [];
 process.on('unhandledRejection', (reason) => unhandled.push(reason.message));
-rejectNative(new Error('sync-unhandled'));
 const sub = returnSubclass();
 if (!(sub instanceof CustomPromise) || sub.tag() !== 'custom') throw new Error('subclass lost');
 const val = await sub;
 if (val !== 7) throw new Error('sub val');
-await new Promise((r) => setTimeout(r, 40));
+rejectNative(new Error('sync-unhandled'));
+await new Promise((r) => setTimeout(r, 15));
 console.log(JSON.stringify({ unhandled, wt: globalThis.__fallow_wall_time__['wall_time.js'] }));",
     );
     assert_eq!(data["unhandled"], serde_json::json!(["sync-unhandled"]));
     let entry = &data["wt"]["f"][&reject_id];
     assert_eq!(entry["samples"], 1);
-    assert!(entry["totalMs"].as_f64().unwrap() >= 10.0, "{entry}");
+    assert_approx(entry["totalMs"].as_f64().unwrap(), 15.0, "rejectNative total");
 }
 
 #[test]
@@ -758,7 +751,7 @@ console.log(JSON.stringify({ out, inside, getterErr }));",
 #[test]
 fn await_in_class_extends_and_computed_key_pauses_async_frame() {
     let source = "\
-const sleep = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+const sleep = (ms, v) => wait(ms, v);
 async function makeClass() {
   const C = class extends (await sleep(25, class Base {})) {
     [await sleep(25, 'm')]() { return 1; }
@@ -767,22 +760,21 @@ async function makeClass() {
 }";
     let options = wall_time(1.0);
     let id = fn_id(source, "wall_time.js", &options, "makeClass");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
-        &instrumented(source, "wall_time.js", &options),
+        &code,
         &format!("if (await makeClass() !== 1) throw new Error('res'); {PRINT_STORE}"),
     );
     let entry = &data["wt"]["f"][&id];
     assert_eq!(entry["samples"], 1);
-    let total = entry["totalMs"].as_f64().unwrap();
-    let self_ms = entry["selfMs"].as_f64().unwrap();
-    assert!(total >= 40.0, "total must include both awaits: {total}");
-    assert!(self_ms < 20.0, "self ({self_ms}) must exclude awaited class header delays ({total})");
+    assert_approx(entry["totalMs"].as_f64().unwrap(), 50.0, "makeClass total");
+    assert_approx(entry["selfMs"].as_f64().unwrap(), 0.0, "makeClass self");
 }
 
 #[test]
 fn return_inside_try_finally_includes_finally_work_and_respects_overrides() {
     let source = "\
-const sleep = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+const sleep = (ms, v) => wait(ms, v);
 function syncWithFinally(x) {
   try {
     return x;
@@ -808,7 +800,7 @@ async function asyncFinallyOverride() {
     let sync_id = fn_id(source, "wall_time.js", &options, "syncWithFinally");
     let async_id = fn_id(source, "wall_time.js", &options, "asyncWithFinallyAwait");
     let override_id = fn_id(source, "wall_time.js", &options, "asyncFinallyOverride");
-    let code = format!("{BUSY_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
     let data = run_node(
         &code,
         &format!(
@@ -816,22 +808,19 @@ async function asyncFinallyOverride() {
 if (syncWithFinally(1) !== 1) throw new Error('sync');
 if (await asyncWithFinallyAwait(2) !== 2) throw new Error('async');
 if (await asyncFinallyOverride() !== 'override') throw new Error('override');
-await sleep(60, 0);
+await new Promise((r) => setTimeout(r, 15));
 {PRINT_STORE}"
         ),
     );
     let sync_entry = &data["wt"]["f"][&sync_id];
-    assert!(sync_entry["totalMs"].as_f64().unwrap() >= 20.0, "{sync_entry}");
-    assert!(sync_entry["selfMs"].as_f64().unwrap() >= 20.0, "{sync_entry}");
+    assert_approx(sync_entry["totalMs"].as_f64().unwrap(), 25.0, "syncWithFinally total");
+    assert_approx(sync_entry["selfMs"].as_f64().unwrap(), 25.0, "syncWithFinally self");
 
     let async_entry = &data["wt"]["f"][&async_id];
-    assert!(async_entry["totalMs"].as_f64().unwrap() >= 25.0, "{async_entry}");
-    assert!(async_entry["selfMs"].as_f64().unwrap() < 15.0, "{async_entry}");
+    assert_approx(async_entry["totalMs"].as_f64().unwrap(), 30.0, "asyncWithFinallyAwait total");
+    assert_approx(async_entry["selfMs"].as_f64().unwrap(), 0.0, "asyncWithFinallyAwait self");
 
     let override_entry = &data["wt"]["f"][&override_id];
     assert_eq!(override_entry["samples"], 1);
-    assert!(
-        override_entry["totalMs"].as_f64().unwrap() < 25.0,
-        "overridden return must not wait for discarded 40ms promise: {override_entry}"
-    );
+    assert_approx(override_entry["totalMs"].as_f64().unwrap(), 0.0, "asyncFinallyOverride total");
 }
