@@ -20,7 +20,11 @@ cargo test -p oxc_coverage_instrument --test instrument conformance_suite::c06_i
 ```
 
 Test the public API (`instrument(source, filename, &InstrumentOptions)` then
-assert on `InstrumentResult`); do not reach into internals.
+assert on `InstrumentResult`); do not reach into internals. Follow the
+permanent-test keep bar in [AGENTS.md](../../AGENTS.md#testing-policy): add a
+permanent test only when it guards a distinct invariant or syntax construct,
+and prefer ephemeral fix proof for narrow regressions already covered by the
+suite.
 
 Changes behind the experimental `ast-api` feature have a separate compile,
 test, lint, doctest, and documentation gate:

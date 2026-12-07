@@ -161,10 +161,33 @@ publication behaviour.
 - Signed commits with Conventional Commit subjects. Inspect the staged scope
   before committing and leave unrelated worktree changes alone.
 
-A fix is finished when a minimal reproduction test passes, the fix has been run
-against at least one real project, and the suites for the affected surfaces
-pass. Never copy private project names, sources, output, or credentials into
-fixtures, documentation, commit messages, or release notes.
+## Testing policy
+
+Separate ephemeral fix proof from permanent CI tests.
+
+- **Ephemeral fix proof:** Prove a narrow bug fix locally before you ship it.
+  Run a minimal reproduction, test the fix against at least one real project,
+  and record the evidence in the PR test plan. `Tests kept: none` is valid when
+  existing suites already guard the invariant.
+- **Permanent-test keep bar:** Keep a test in the suite only when it guards a
+  real behavior boundary, public contract, or non-obvious regression. Put the
+  test in the owning crate or module, and keep it fast and deterministic.
+- **High-consequence invariants (keep sole guards):**
+  - Istanbul and Oxc AST instrumentation correctness (statements, branches,
+    functions, JSX/TSX, ESM, and CJS syntax).
+  - Counter placement, coverage-map shape, and source-map remap or compose
+    alignment.
+  - Public API contracts across the Rust crates, CLI, N-API binding, WASM
+    packages, and Vite or Vitest integration.
+  - Ignore-hint (`istanbul ignore` and `c8 ignore`) semantics.
+  - HTML output path safety, escaping, CSP, and asset integrity.
+  - Exact test targets and scripts invoked by `.github/workflows/`.
+- **Do not keep:** Redundant sibling tests on the same code path,
+  duplicate-layer integration tests already covered by owning unit tests,
+  trivial builder or derive boilerplate, cosmetic wording checks, or
+  wall-clock sleep timers where a deterministic test works.
+- **No private data:** Never copy private project names, sources, output, or
+  credentials into fixtures, documentation, commit messages, or release notes.
 
 ## Write for the reader
 

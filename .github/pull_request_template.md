@@ -24,4 +24,10 @@ Closes #
 
 ## Test plan
 
+<!--
+List the commands and checks that prove this change works.
+For a narrow fix covered by existing tests, record the ephemeral reproduction
+here and state `Tests kept: none`. See AGENTS.md#testing-policy.
+-->
+
 - [ ]
