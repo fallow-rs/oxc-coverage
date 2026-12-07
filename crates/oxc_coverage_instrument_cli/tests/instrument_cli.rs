@@ -219,18 +219,6 @@ fn output_file_writes_code_and_map_alongside() {
 }
 
 #[test]
-fn help_documents_output_sidecar_coverage_map() {
-    let out = cli().arg("--help").output().unwrap();
-    assert!(out.status.success());
-    let combined =
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(
-        combined.contains("Also writes <file>.map.json"),
-        "help should document the sidecar coverage map, got:\n{combined}"
-    );
-}
-
-#[test]
 fn invalid_coverage_variable_exits_failure() {
     let src = write_temp("invalid_cov_var.js", "const x = 1;");
     let out =

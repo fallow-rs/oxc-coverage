@@ -93,12 +93,25 @@ fn validated_map_keeps_json_errors_distinct() {
 }
 
 #[test]
-fn null_string_fields_deserialize_as_empty() {
+fn null_and_missing_string_fields_deserialize_as_empty() {
     let coverage = FileCoverage::from_json(NULL_HEAVY).expect("null-heavy coverage parses");
 
     assert_eq!(coverage.path, "");
     assert_eq!(coverage.fn_map["0"].name, "");
     assert_eq!(coverage.branch_map["0"].branch_type, "");
+
+    let missing = r#"{
+        "statementMap": {},
+        "fnMap": {"0": {"line": 1, "decl": {"start": {}, "end": {}}, "loc": {"start": {}, "end": {}}}},
+        "branchMap": {"0": {"loc": {"start": {}, "end": {}}, "line": 1, "locations": []}},
+        "s": {},
+        "f": {"0": 0},
+        "b": {}
+    }"#;
+    let missing_cov = FileCoverage::from_json(missing).expect("missing string fields parse");
+    assert_eq!(missing_cov.path, "");
+    assert_eq!(missing_cov.fn_map["0"].name, "");
+    assert_eq!(missing_cov.branch_map["0"].branch_type, "");
 }
 
 #[test]
@@ -159,10 +172,13 @@ fn present_branch_truthy_map_applies_both_null_coercions() {
         "bT": {"0": null, "1": [null, 2]}
     }"#;
 
-    let b_t = FileCoverage::from_json(json).expect("bT parses").b_t.expect("bT is present");
+    let coverage = FileCoverage::from_json(json).expect("bT parses");
+    let b_t = coverage.b_t.as_ref().expect("bT is present");
 
     assert_eq!(b_t["0"], Vec::<u32>::new());
     assert_eq!(b_t["1"], vec![0, 2]);
+    let serialized = serde_json::to_string(&coverage).expect("coverage serializes");
+    assert!(serialized.contains("\"bT\""), "b_t must serialize under the Istanbul bT key");
 }
 
 #[test]

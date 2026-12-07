@@ -56,7 +56,7 @@ fn remap_coverage_rewrites_fn_and_branch_entries() {
 }
 
 #[test]
-fn loader_fallback_supplies_external_source_map() {
+fn loader_fallback_supplies_external_source_map_and_prefers_embedded() {
     let mut fc = full_shape_file_coverage(None);
     fc.path = "intermediate.js".to_string();
     let map_json = identity_three_line_map(None).to_string();
@@ -67,6 +67,12 @@ fn loader_fallback_supplies_external_source_map() {
     })
     .expect("loader-supplied map should drive a successful remap");
     assert_eq!(remapped.path, SRC_PATH);
+
+    let embedded = full_shape_file_coverage(Some(identity_three_line_map(None)));
+    let from_embedded =
+        remap_coverage_with_loader(&embedded, |_| panic!("loader must not run for embedded map"))
+            .expect("embedded map takes precedence over loader");
+    assert_eq!(from_embedded.path, SRC_PATH);
 }
 
 #[test]
@@ -80,17 +86,31 @@ fn loader_returning_none_falls_back_to_none() {
 }
 
 #[test]
-fn remap_coverage_map_with_loader_preserves_unmapped_entries() {
+fn remap_coverage_map_with_loader_remaps_embedded_and_loader_entries_and_preserves_unmapped() {
     let with_map = full_shape_file_coverage(Some(identity_three_line_map(None)));
+    let mut via_loader = full_shape_file_coverage(None);
+    via_loader.path = "loader-only.js".to_string();
     let without_map = full_shape_file_coverage(None);
+
+    let mut loader_map = identity_three_line_map(None);
+    loader_map["sources"] = serde_json::json!(["src/from-loader.ts"]);
+    let loader_map_json = loader_map.to_string();
 
     let mut coverage_map = BTreeMap::new();
     coverage_map.insert("with-map.js".to_string(), with_map);
+    coverage_map.insert("loader-only.js".to_string(), via_loader);
     coverage_map.insert("no-map.js".to_string(), without_map);
 
-    let out = remap_coverage_map_with_loader(&coverage_map, |_| None);
+    let out = remap_coverage_map_with_loader(&coverage_map, |path| {
+        (path == "loader-only.js").then(|| loader_map_json.clone())
+    });
 
-    assert!(out.contains_key(SRC_PATH), "successfully remapped entry is rekeyed by source path");
+    assert!(out.contains_key(SRC_PATH), "embedded-map entry is rekeyed by source path");
+    assert!(
+        out.contains_key("src/from-loader.ts"),
+        "loader-supplied entry is rekeyed by its original source path",
+    );
+    assert!(!out.contains_key("loader-only.js"), "remapped loader entry drops generated key");
     assert!(
         out.contains_key("no-map.js"),
         "entry without a source map and no loader fallback passes through unchanged",
@@ -99,24 +119,27 @@ fn remap_coverage_map_with_loader_preserves_unmapped_entries() {
 
 #[test]
 fn empty_sources_array_blocks_remap() {
-    let empty_sources: serde_json::Value =
-        serde_json::from_str(r#"{"version":3,"sources":[""],"mappings":"","names":[]}"#).unwrap();
-    let fc = full_shape_file_coverage(Some(empty_sources));
-    assert!(
-        remap_coverage(&fc).is_none(),
-        "empty `sources[0]` should bail rather than invent a path",
-    );
+    for raw in [
+        r#"{"version":3,"sources":[""],"mappings":"","names":[]}"#,
+        r#"{"version":3,"sources":[],"mappings":"","names":[]}"#,
+    ] {
+        let empty_sources: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let fc = full_shape_file_coverage(Some(empty_sources));
+        assert!(
+            remap_coverage(&fc).is_none(),
+            "unusable `sources` ({raw}) should bail rather than invent a path",
+        );
+    }
 }
 
 #[test]
-fn source_root_joins_with_separator_when_missing() {
-    // `sourceRoot` without trailing slash plus a relative first source: the
-    // helper must insert `/` between them so the resulting path matches what
-    // istanbul-lib-source-maps would have produced.
-    let map = identity_three_line_map(Some("dist"));
-    let fc = full_shape_file_coverage(Some(map));
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
-    assert_eq!(remapped.path, format!("dist/{SRC_PATH}"));
+fn source_root_joins_with_and_without_trailing_separator() {
+    for root in ["dist", "dist/"] {
+        let map = identity_three_line_map(Some(root));
+        let fc = full_shape_file_coverage(Some(map));
+        let remapped = remap_coverage(&fc).expect("remap succeeds");
+        assert_eq!(remapped.path, format!("dist/{SRC_PATH}"), "sourceRoot={root:?}");
+    }
 }
 
 #[test]

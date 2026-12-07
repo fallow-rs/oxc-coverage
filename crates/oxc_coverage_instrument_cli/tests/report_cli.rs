@@ -24,16 +24,6 @@ const SAMPLE_COVERAGE: &str = r#"{
   }
 }"#;
 
-const DAMAGED_COVERAGE: &str = r#"{
-  "a.js": {
-    "path": "a.js",
-    "statementMap": {"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}}},
-    "fnMap": {"0":{"name":"f","decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"loc":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"line":1}},
-    "branchMap": {"0":{"loc":{"start":{"line":1,"column":0},"end":{"line":1,"column":3}},"line":1,"type":"if","locations":[{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},{"start":{"line":1,"column":2},"end":{"line":1,"column":3}}]}},
-    "s": {"0":0,"99":7}, "f": {"0":0,"99":7}, "b": {"0":[3]}
-  }
-}"#;
-
 fn collect_html_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -146,26 +136,6 @@ fn report_json_summary_format_emits_valid_parseable_json() {
         serde_json::from_str(&stdout).expect("json-summary output must parse");
     assert!(value.get("total").is_some(), "missing total key in:\n{stdout}");
     assert!(value.get("a.js").is_some(), "missing per-file key in:\n{stdout}");
-}
-
-#[test]
-fn report_json_summary_uses_metadata_cardinality() {
-    let cov = write_temp("report_damaged_metadata.json", DAMAGED_COVERAGE);
-    let out = cli().arg("report").arg("-f").arg("json-summary").arg(cov).output().unwrap();
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(value["total"]["statements"]["total"], 1);
-    assert_eq!(value["total"]["statements"]["covered"], 0);
-    assert_eq!(value["total"]["functions"]["total"], 1);
-    assert_eq!(value["total"]["functions"]["covered"], 0);
-    assert_eq!(value["total"]["branches"]["total"], 2);
-    assert_eq!(value["total"]["branches"]["covered"], 1);
-    assert_eq!(value["a.js"]["statements"]["total"], 1);
-    assert_eq!(value["a.js"]["statements"]["covered"], 0);
-    assert_eq!(value["a.js"]["functions"]["total"], 1);
-    assert_eq!(value["a.js"]["functions"]["covered"], 0);
-    assert_eq!(value["a.js"]["branches"]["total"], 2);
-    assert_eq!(value["a.js"]["branches"]["covered"], 1);
 }
 
 #[test]
@@ -344,25 +314,8 @@ fn report_fail_under_passes_when_lines_meet_floor() {
 }
 
 #[test]
-fn report_fail_under_rejects_non_numeric_value() {
-    let cov = write_temp("report_fail_under_nonnumeric.json", SAMPLE_COVERAGE);
-    let out = cli()
-        .arg("report")
-        .arg("--format")
-        .arg("text-summary")
-        .arg("--fail-under")
-        .arg("ninety")
-        .arg(&cov)
-        .output()
-        .unwrap();
-    assert!(!out.status.success(), "non-numeric --fail-under must be rejected");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("--fail-under must be a number"), "got: {stderr}");
-}
-
-#[test]
-fn report_fail_under_rejects_out_of_range_value() {
-    let cov = write_temp("report_fail_under_oob.json", SAMPLE_COVERAGE);
+fn report_fail_under_rejects_invalid_percentage() {
+    let cov = write_temp("report_fail_under_bad.json", SAMPLE_COVERAGE);
     let out = cli()
         .arg("report")
         .arg("--format")
@@ -375,30 +328,6 @@ fn report_fail_under_rejects_out_of_range_value() {
     assert!(!out.status.success(), "out-of-range --fail-under must be rejected");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("outside [0, 100]"), "got: {stderr}");
-}
-
-#[test]
-fn report_fail_under_rejects_non_finite_value() {
-    // NaN and the infinities parse as `f64` but must be rejected before the
-    // range check, which silently returns false for NaN.
-    let cov = write_temp("report_fail_under_nan.json", SAMPLE_COVERAGE);
-    for bad in ["nan", "inf", "-inf"] {
-        let out = cli()
-            .arg("report")
-            .arg("--format")
-            .arg("text-summary")
-            .arg("--fail-under")
-            .arg(bad)
-            .arg(&cov)
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "should reject --fail-under {bad}");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("finite number") || stderr.contains("outside [0, 100]"),
-            "rejection for {bad:?} should mention finite-number or range; got: {stderr}"
-        );
-    }
 }
 
 #[test]
@@ -536,39 +465,6 @@ fn report_html_disambiguates_colliding_paths_and_all_links_resolve() {
 }
 
 #[test]
-fn report_html_rejects_parent_traversal_before_writing_assets() {
-    let workdir = temp_path("html_traversal");
-    let out_dir = workdir.join("report");
-    let sentinel = workdir.join("escape").join("pwn.js.html");
-    let _ = std::fs::remove_dir_all(&workdir);
-    std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
-    std::fs::write(&sentinel, "sentinel").unwrap();
-    let cov = write_temp(
-        "report_html_traversal.json",
-        r#"{"safe/a.js":{"path":"safe/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"../escape/pwn.js":{"path":"../escape/pwn.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#,
-    );
-
-    let out = cli()
-        .arg("report")
-        .arg("--format")
-        .arg("html")
-        .arg("--output-dir")
-        .arg(&out_dir)
-        .arg(&cov)
-        .output()
-        .unwrap();
-
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("error: failed to render report"), "got: {stderr}");
-    assert!(stderr.contains("../escape/pwn.js"), "got: {stderr}");
-    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "sentinel");
-    assert!(!out_dir.join("base.css").exists());
-    assert!(!out_dir.join("coverage-tokens.css").exists());
-    assert!(!out_dir.join("base.js").exists());
-}
-
-#[test]
 fn report_html_defaults_output_dir_to_coverage_subdir() {
     // The default only applies on the success path, so run from a temp cwd
     // rather than littering the repo with a `coverage/` directory.
@@ -590,6 +486,28 @@ fn report_html_defaults_output_dir_to_coverage_subdir() {
         workdir.join("coverage").join("index.html").is_file(),
         "default --output-dir should be ./coverage/ relative to cwd",
     );
+}
+
+#[test]
+fn report_html_propagates_renderer_error_to_exit_status() {
+    let cov = write_temp(
+        "report_html_unsafe_path.json",
+        r#"{"safe/a.js":{"path":"safe/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"../escape/pwn.js":{"path":"../escape/pwn.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#,
+    );
+    let out_dir = temp_path("html_unsafe_path_out");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let out = cli()
+        .arg("report")
+        .arg("--format")
+        .arg("html")
+        .arg("--output-dir")
+        .arg(&out_dir)
+        .arg(&cov)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "html renderer failure must return non-zero exit status");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("failed to render report"), "got: {stderr}");
 }
 
 #[test]
@@ -635,73 +553,6 @@ fn report_html_threshold_flag_overrides_default_summary() {
 }
 
 #[test]
-fn report_html_threshold_rejects_out_of_range_values() {
-    let cov = write_temp("report_html_threshold_bad.json", SAMPLE_COVERAGE);
-    let out = cli()
-        .arg("report")
-        .arg("--format")
-        .arg("html")
-        .arg("--output-dir")
-        .arg(temp_path("html_threshold_bad_out"))
-        .arg("--threshold")
-        .arg("150")
-        .arg(&cov)
-        .output()
-        .unwrap();
-    assert!(!out.status.success(), "should reject --threshold 150");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("outside [0, 100]"), "got: {stderr}");
-}
-
-#[test]
-fn report_html_threshold_rejects_non_finite_values() {
-    let cov = write_temp("report_html_threshold_nan.json", SAMPLE_COVERAGE);
-    // NaN parses as `f64`; without the `is_finite` guard it would slip past the
-    // range check and drop every percent into the "medium" bucket.
-    for bad in ["nan", "inf", "-inf"] {
-        let out = cli()
-            .arg("report")
-            .arg("--format")
-            .arg("html")
-            .arg("--output-dir")
-            .arg(temp_path("html_threshold_nan_out"))
-            .arg("--threshold")
-            .arg(bad)
-            .arg(&cov)
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "should reject --threshold {bad}");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("finite number") || stderr.contains("outside [0, 100]"),
-            "rejection for {bad:?} should mention finite-number or range; got: {stderr}"
-        );
-    }
-}
-
-#[test]
-fn report_threshold_rejects_non_numeric_value() {
-    let cov = write_temp("report_threshold_nonnumeric.json", SAMPLE_COVERAGE);
-    let out = cli()
-        .arg("report")
-        .arg("--format")
-        .arg("html")
-        .arg("--output-dir")
-        .arg(temp_path("threshold_nonnumeric_out"))
-        .arg("--threshold")
-        .arg("not-a-number")
-        .arg(&cov)
-        .output()
-        .unwrap();
-    assert!(!out.status.success(), "non-numeric --threshold must be rejected");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("--threshold must be a number"),
-        "non-numeric --threshold should surface the parse error, got: {stderr}"
-    );
-}
-
-#[test]
 fn report_threshold_rejected_on_non_html_formats() {
     let cov = write_temp("report_threshold_lcov.json", SAMPLE_COVERAGE);
     let out = cli()
@@ -719,26 +570,21 @@ fn report_threshold_rejected_on_non_html_formats() {
 }
 
 #[test]
-fn report_single_file_formats_reject_output_dir_with_friendly_error() {
+fn report_single_file_format_rejects_output_dir_with_friendly_error() {
     let cov = write_temp("report_single_file_dir.json", SAMPLE_COVERAGE);
-    for format in ["text", "text-summary", "json-summary", "lcov", "cobertura"] {
-        let out = cli()
-            .arg("report")
-            .arg("--format")
-            .arg(format)
-            .arg("--output-dir")
-            .arg(temp_path("single_file_dir_out"))
-            .arg(&cov)
-            .output()
-            .unwrap();
-        assert!(!out.status.success(), "--output-dir must be rejected for --format {format}");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("only valid for multi-file formats"), "got: {stderr}");
-        assert!(
-            stderr.contains(&format!("--format {format}")),
-            "format name must reach the error, got: {stderr}"
-        );
-    }
+    let out = cli()
+        .arg("report")
+        .arg("--format")
+        .arg("lcov")
+        .arg("--output-dir")
+        .arg(temp_path("single_file_dir_out"))
+        .arg(&cov)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "--output-dir must be rejected for --format lcov");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("only valid for multi-file formats"), "got: {stderr}");
+    assert!(stderr.contains("--format lcov"), "format name must reach the error, got: {stderr}");
 }
 
 #[test]

@@ -13,9 +13,9 @@
 //! recorded span is the one the source wrote, including when
 //! `strip_typescript` rewrites the body out from under it.
 
-use std::process::Command;
-
 use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, Location, instrument};
+
+use crate::common::eval_in_node_worker;
 
 fn instrument_js(source: &str) -> InstrumentResult {
     instrument(source, "concise.js", &InstrumentOptions::default()).expect("instrument")
@@ -69,18 +69,16 @@ fn assert_body_span_recorded(result: &InstrumentResult, source: &str, body: &str
     );
 }
 
-/// Run `code` under node and return the last stdout line, which every runtime
-/// fixture here uses to report its results as JSON.
+/// Run `code` in an isolated Node `vm.Context` and return the last stdout line,
+/// which every runtime fixture here uses to report its results as JSON.
 fn run_node(code: &str) -> serde_json::Value {
-    let output =
-        Command::new("node").arg("--eval").arg(code).output().expect("node must be available");
-    assert!(
-        output.status.success(),
-        "instrumented concise arrows failed to run: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let line = stdout.lines().last().unwrap_or_else(|| panic!("no output from node: {stdout}"));
+    let output = eval_in_node_worker(code);
+    assert!(output.ok, "instrumented concise arrows failed to run: {}", output.stderr);
+    let line = output
+        .stdout
+        .lines()
+        .last()
+        .unwrap_or_else(|| panic!("no output from node: {}", output.stdout));
     serde_json::from_str(line).unwrap_or_else(|error| panic!("bad JSON {line:?}: {error}"))
 }
 

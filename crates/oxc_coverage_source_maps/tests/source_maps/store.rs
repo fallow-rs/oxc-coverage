@@ -46,6 +46,12 @@ fn source_map_store_hit_takes_precedence_over_embedded_map() {
     let remapped =
         store.transform_coverage(&fc).expect("store entry must drive a successful remap");
     assert_eq!(remapped.path, SRC_PATH, "store entry must override the embedded inputSourceMap");
+
+    let empty_store = SourceMapStore::new();
+    let fallback = empty_store
+        .transform_coverage(&fc)
+        .expect("unregistered path falls back to embedded inputSourceMap");
+    assert_eq!(fallback.path, "wrong.ts");
 }
 
 #[test]

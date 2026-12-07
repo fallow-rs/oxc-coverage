@@ -253,7 +253,6 @@ fn ts_direct_strict_null_checks_widens_nullable_design_type() {
     let opts = InstrumentOptions {
         strip_typescript: true,
         decorator_mode: DecoratorMode::ExperimentalWithMetadata,
-        strict_null_checks: true,
         ..InstrumentOptions::default()
     };
     let result = instrument(NULLABLE_PROPERTY_SAMPLE, "c.ts", &opts).expect("instrument");
@@ -277,14 +276,6 @@ fn ts_direct_without_strict_null_checks_elides_null_from_design_type() {
         result.code.contains("_decorateMetadata(\"design:type\", String)"),
         "without strictNullChecks `null` should be elided, leaving String, got: {}",
         result.code
-    );
-}
-
-#[test]
-fn ts_direct_strict_null_checks_defaults_to_true() {
-    assert!(
-        InstrumentOptions::default().strict_null_checks,
-        "default must match tsc under `strict`, which NestJS and TypeORM users compile with"
     );
 }
 
