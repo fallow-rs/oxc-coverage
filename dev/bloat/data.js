@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796545142171,
+  "lastUpdate": 1796684102120,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "33e1fbb9294d2325e84c34c52003c81495ab0965",
-          "message": "fix: align emnapi wasm dependency versions",
-          "timestamp": "2026-06-04T10:04:32+02:00",
-          "tree_id": "065c3ca4e32449bb7b4ca90a4c93d2fb1c9c0469",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/33e1fbb9294d2325e84c34c52003c81495ab0965"
-        },
-        "date": 1780560381491,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86433512,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,35 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 105994976,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7f243eb8c7e451a1b208f7197e2b9f1b728ef705",
+          "message": "test: prune low-value tests, speed up test harness, and codify keep bar (#379)\n\n* test: prune redundant tests and speed up test harness\n\nRemove redundant sibling tests, duplicate-layer tests covered by owning\ncrates, trivial option-default assertions, and cosmetic markup checks.\nKeep every sole guard for AST instrumentation, counter placement,\nsource-map remap and compose, public APIs, ignore hints, HTML path\nsafety, CSP, accessibility, and workflow test targets.\n\nRemove test-harness bottlenecks:\n- Share a persistent Node vm worker with a 10-second timeout and crash\n  recovery across `oxc_coverage_instrument` runtime integration tests.\n- Replace wall-clock sleeps in `wall_time` and N-API tests with\n  deterministic `setImmediate` turns and a fake `performance.now` clock.\n- Optimize `miniz_oxide`, `flate2`, `bincode`, and `syntect` in dev and\n  test profiles so grammar loading runs fast in `oxc_coverage_reports`.\n- Cache manifest file lists atomically in `prepare-package-surface.sh`\n  and parallelize isolated fixture checks with `Promise.allSettled`.\n\n* docs: codify permanent-test keep bar and workflow target guard\n\nDocument the permanent-test keep bar across `AGENTS.md`,\n`CONTRIBUTING.md`, `crates/oxc_coverage_instrument/AGENTS.md`, and\n`.github/pull_request_template.md`. Separate ephemeral fix proof\n(`Tests kept: none` is valid for narrow fixes covered by existing\nsuites) from permanent CI tests while keeping real-project validation\nmandatory for bug fixes.\n\nExtend `scripts/release-workflow-policy.test.mjs` to validate every\nNode script, shell script, `check.sh` profile, and Cargo test target or\n`--exact` test referenced by `.github/workflows/*.yml`.\n\n* chore: update serde_json to 1.0.157 for RustSec advisories\n\nBump serde_json from 1.0.154 to 1.0.157 in Cargo.lock to resolve RUSTSEC-2026-0649 and RUSTSEC-2026-0650.",
+          "timestamp": "2026-12-07T23:52:46+01:00",
+          "tree_id": "be681bc12cf7ca3dcd0af6f24bb516984b4d1c5b",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/7f243eb8c7e451a1b208f7197e2b9f1b728ef705"
+        },
+        "date": 1796684101624,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 106053504,
             "unit": "bytes"
           }
         ]
