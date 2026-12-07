@@ -8,12 +8,16 @@ use rustc_hash::FxHashSet;
 
 use oxc_coverage_instrument::{InstrumentOptions, instrument};
 
+use crate::common::{
+    NodeEvalResult, assert_coverage_map_well_formed, assert_reparses, eval_in_node_worker,
+};
+
 fn instrument_js(source: &str) -> oxc_coverage_instrument::InstrumentResult {
     instrument(source, "test.js", &InstrumentOptions::default()).unwrap()
 }
 
-fn run_node_eval(code: &str) -> std::process::Output {
-    Command::new("node").arg("--eval").arg(code).output().expect("node must be available")
+fn run_node_eval(code: &str) -> NodeEvalResult {
+    eval_in_node_worker(code)
 }
 
 /// The `cov_<hash>` function the preamble declares.
@@ -28,22 +32,17 @@ fn base_coverage_binding(filename: &str) -> String {
         .to_string()
 }
 
-fn run_with_statement_counts(code: &str, filename: &str) -> std::process::Output {
+fn run_with_statement_counts(code: &str, filename: &str) -> NodeEvalResult {
     let path = serde_json::to_string(filename).unwrap();
     run_node_eval(&format!(
         "{code}\nconsole.log(JSON.stringify(globalThis.__coverage__[{path}].s));"
     ))
 }
 
-fn assert_runtime_counted(output: &std::process::Output) {
-    assert!(
-        output.status.success(),
-        "instrumented runtime failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
+fn assert_runtime_counted(output: &NodeEvalResult) {
+    assert!(output.ok, "instrumented runtime failed: {}", output.stderr);
     let counts: serde_json::Value =
-        serde_json::from_str(stdout.lines().last().expect("statement counts line")).unwrap();
+        serde_json::from_str(output.stdout.lines().last().expect("statement counts line")).unwrap();
     assert!(
         counts.as_object().unwrap().values().any(|count| count.as_u64().unwrap_or(0) > 0),
         "at least one emitted statement counter must increment"
@@ -69,13 +68,9 @@ fn assert_statement_counter_incremented(code: &str, filename: &str, statement_id
     let output = run_node_eval(&format!(
         "{code}\nconsole.log(globalThis.__coverage__[{path}].s[{statement_id}]);"
     ));
+    assert!(output.ok, "instrumented class field runtime failed: {}", output.stderr);
     assert!(
-        output.status.success(),
-        "instrumented class field runtime failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&output.stdout).trim().parse::<u64>().unwrap() > 0,
+        output.stdout.trim().parse::<u64>().unwrap() > 0,
         "class field initializer counter must increment"
     );
 }
@@ -193,13 +188,6 @@ fn function_declaration() {
 }
 
 #[test]
-fn function_expression() {
-    let result = instrument_js("const add = function(a, b) { return a + b; };");
-    assert_eq!(result.coverage_map.fn_map.len(), 1);
-    assert_eq!(result.coverage_map.fn_map["0"].name, "add");
-}
-
-#[test]
 fn arrow_function_expression_body() {
     let result = instrument_js("const double = (x) => x * 2;");
     assert_eq!(result.coverage_map.fn_map.len(), 1);
@@ -207,29 +195,6 @@ fn arrow_function_expression_body() {
     // Arrow with expression body should be converted to block with return
     assert!(result.code.contains("return"));
     assert!(result.code.contains(".f[0]"));
-}
-
-#[test]
-fn arrow_function_block_body() {
-    let result = instrument_js("const add = (a, b) => { return a + b; };");
-    assert_eq!(result.coverage_map.fn_map.len(), 1);
-    assert_eq!(result.coverage_map.fn_map["0"].name, "add");
-}
-
-#[test]
-fn class_method() {
-    let result =
-        instrument_js("class Calc { add(a, b) { return a + b; } sub(a, b) { return a - b; } }");
-    assert_eq!(result.coverage_map.fn_map.len(), 2);
-    assert_eq!(result.coverage_map.fn_map["0"].name, "add");
-    assert_eq!(result.coverage_map.fn_map["1"].name, "sub");
-}
-
-#[test]
-fn anonymous_function() {
-    let result = instrument_js("setTimeout(function() { console.log('hi'); }, 100);");
-    assert_eq!(result.coverage_map.fn_map.len(), 1);
-    assert!(result.coverage_map.fn_map["0"].name.starts_with("(anonymous_"));
 }
 
 // Branch coverage: if/else
@@ -352,7 +317,7 @@ fn class_field_instrumentation_preserves_instance_keys() {
     let original = run_node_eval(source);
     let instrumented = run_node_eval(&instrument_js(source).code);
 
-    assert!(original.status.success() && instrumented.status.success());
+    assert!(original.ok && instrumented.ok);
     assert_eq!(instrumented.stdout, original.stdout);
 }
 
@@ -362,7 +327,7 @@ fn class_field_instrumentation_preserves_static_keys() {
     let original = run_node_eval(source);
     let instrumented = run_node_eval(&instrument_js(source).code);
 
-    assert!(original.status.success() && instrumented.status.success());
+    assert!(original.ok && instrumented.ok);
     assert_eq!(instrumented.stdout, original.stdout);
 }
 
@@ -379,7 +344,7 @@ try {
     let original = run_node_eval(source);
     let instrumented = run_node_eval(&instrument_js(source).code);
 
-    assert!(original.status.success() && instrumented.status.success());
+    assert!(original.ok && instrumented.ok);
     assert_eq!(instrumented.stdout, original.stdout);
 }
 
@@ -421,8 +386,8 @@ fn sequence_wrapped_class_field_functions_are_anonymous() {
     let source = "class A { field = function () {}; arrow = () => 1; static staticField = function () {}; }\nconsole.log(JSON.stringify([new A().field.name, new A().arrow.name, A.staticField.name]));";
     let output = run_node_eval(&instrument_js(source).code);
 
-    assert!(output.status.success());
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), r#"["","",""]"#);
+    assert!(output.ok);
+    assert_eq!(output.stdout.trim(), r#"["","",""]"#);
 }
 
 #[test]
@@ -467,18 +432,6 @@ fn branch_ternary() {
     // Ternary branches use comma operator wrapping
     assert!(result.code.contains(".b[0][0]"));
     assert!(result.code.contains(".b[0][1]"));
-}
-
-// Branch coverage: switch
-
-#[test]
-fn branch_switch() {
-    let result = instrument_js(
-        "switch(x) { case 1: console.log('one'); break; case 2: console.log('two'); break; default: console.log('other'); }",
-    );
-    assert_eq!(result.coverage_map.branch_map.len(), 1);
-    assert_eq!(result.coverage_map.branch_map["0"].branch_type, "switch");
-    assert_eq!(result.coverage_map.branch_map["0"].locations.len(), 3);
 }
 
 // Branch coverage: logical expressions
@@ -606,12 +559,9 @@ try {
     let original = run_node_eval(source);
     let instrumented = run_node_eval(&result.code);
 
-    assert!(
-        original.status.success() && instrumented.status.success(),
-        "strict-mode probe failed to run"
-    );
+    assert!(original.ok && instrumented.ok, "strict-mode probe failed to run");
     assert_eq!(instrumented.stdout, original.stdout);
-    assert_eq!(String::from_utf8_lossy(&instrumented.stdout).trim(), "ReferenceError");
+    assert_eq!(instrumented.stdout.trim(), "ReferenceError");
 }
 
 #[test]
@@ -628,20 +578,9 @@ try {
     let original = run_node_eval(source);
     let instrumented = run_node_eval(&result.code);
 
-    assert!(original.status.success() && instrumented.status.success());
+    assert!(original.ok && instrumented.ok);
     assert_eq!(instrumented.stdout, original.stdout);
-    assert_eq!(String::from_utf8_lossy(&instrumented.stdout).trim(), "ReferenceError");
-}
-
-#[test]
-fn source_map_generation() {
-    let opts = InstrumentOptions { source_map: true, ..InstrumentOptions::default() };
-    let result = instrument("function f() { return 1; }", "test.js", &opts).unwrap();
-    assert!(result.source_map.is_some());
-    let sm = result.source_map.unwrap();
-    // Should be valid JSON
-    let parsed: serde_json::Value = serde_json::from_str(&sm).unwrap();
-    assert_eq!(parsed["version"], 3);
+    assert_eq!(instrumented.stdout.trim(), "ReferenceError");
 }
 
 #[test]
@@ -831,12 +770,8 @@ fn proto_filename_uses_an_enumerable_own_coverage_slot_and_reuses_it() {
     );
     let output = run_node_eval(&script);
 
-    assert!(
-        output.status.success(),
-        "instrumented runtime failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).expect("runtime JSON");
+    assert!(output.ok, "instrumented runtime failed: {}", output.stderr);
+    let result: serde_json::Value = serde_json::from_str(&output.stdout).expect("runtime JSON");
     assert_eq!(result["own"], true);
     assert_eq!(result["keys"], serde_json::json!(["__proto__"]));
     assert_eq!(result["staleReplaced"], true);
@@ -886,38 +821,14 @@ fn empty_source() {
 }
 
 #[test]
-fn chained_logical_expressions() {
-    let result = instrument_js("const x = a && b && c;");
-    // Istanbul flattens a && b && c into 1 binary-expr branch with 3 locations
-    let binary_branches: Vec<_> = result
-        .coverage_map
-        .branch_map
-        .values()
-        .filter(|b| b.branch_type == "binary-expr")
-        .collect();
-    assert_eq!(binary_branches.len(), 1);
-    assert_eq!(binary_branches[0].locations.len(), 3);
-}
-
-#[test]
-fn typescript_source() {
-    let opts = InstrumentOptions::default();
-    let result = instrument(
-        "function add(a: number, b: number): number { return a + b; }",
-        "test.ts",
-        &opts,
-    )
-    .unwrap();
-    assert_eq!(result.coverage_map.fn_map.len(), 1);
-    assert_eq!(result.coverage_map.fn_map["0"].name, "add");
-}
-
-#[test]
-fn jsx_source() {
-    let opts = InstrumentOptions::default();
-    let result =
-        instrument("function App() { return <div>Hello</div>; }", "test.jsx", &opts).unwrap();
-    assert_eq!(result.coverage_map.fn_map.len(), 1);
+fn async_generator_yield_delegate_and_for_await_instrument_cleanly() {
+    let source = "async function* paginate(items) { if (items.length > 0) { yield* items; } }\nasync function collect(items) { const out = []; for await (const item of paginate(items)) { out.push(item); } return out; }\n";
+    let result = instrument_js(source);
+    assert_coverage_map_well_formed(&result, "test.js");
+    assert_reparses(&result.code, "test.js");
+    assert_eq!(result.coverage_map.fn_map.len(), 2);
+    assert_eq!(result.coverage_map.branch_map.len(), 1);
+    assert!(result.code.contains("yield*"), "delegated yield must survive instrumentation");
 }
 
 // Nested arrows
@@ -1077,13 +988,6 @@ fn async_function_declaration() {
     assert!(decl.end.column > 8, "decl_span should extend past 'function' for async");
 }
 
-#[test]
-fn async_arrow_function() {
-    let result = instrument_js("const f = async (x) => { return await x; };");
-    assert_eq!(result.coverage_map.fn_map.len(), 1);
-    assert_eq!(result.coverage_map.fn_map["0"].name, "f");
-}
-
 // Destructuring defaults (AssignmentPattern branch)
 
 #[test]
@@ -1145,127 +1049,6 @@ fn source_map_with_ignore_file() {
     assert!(result.source_map.is_none());
 }
 
-// Multiple parse errors joined
-
-// Coverage map ingestion (parse_coverage_map / FileCoverage::from_json)
-
-#[test]
-fn parse_coverage_map_roundtrip() {
-    use oxc_coverage_instrument::parse_coverage_map;
-
-    let result = instrument_js("function f() { if (true) { return 1; } return 0; }");
-    let mut root = std::collections::BTreeMap::new();
-    root.insert(result.coverage_map.path.clone(), &result.coverage_map);
-    let json = serde_json::to_string(&root).unwrap();
-
-    let parsed = parse_coverage_map(&json).unwrap();
-    assert!(parsed.contains_key("test.js"));
-    assert_eq!(parsed["test.js"].fn_map.len(), result.coverage_map.fn_map.len());
-}
-
-#[test]
-fn file_coverage_from_json_roundtrip() {
-    use oxc_coverage_instrument::FileCoverage;
-
-    let result = instrument_js("function f() { return 1; }");
-    let json = serde_json::to_string(&result.coverage_map).unwrap();
-    let parsed = FileCoverage::from_json(&json).unwrap();
-    assert_eq!(parsed.path, "test.js");
-    assert_eq!(parsed.fn_map.len(), result.coverage_map.fn_map.len());
-}
-
-#[test]
-fn parse_coverage_map_invalid_json() {
-    use oxc_coverage_instrument::parse_coverage_map;
-    assert!(parse_coverage_map("not json").is_err());
-}
-
-#[test]
-fn parse_coverage_map_null_hit_counts() {
-    use oxc_coverage_instrument::parse_coverage_map;
-
-    // Istanbul allows null in s/f/b hit count maps, null in position fields,
-    // and even empty objects `{}` for positions (e.g., branch locations with
-    // unknown spans). Real-world coverage files exercise all these variants.
-    let json = r#"{
-        "test.js": {
-            "path": "test.js",
-            "statementMap": {"0": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": null}}},
-            "fnMap": {"0": {"name": "f", "line": null, "decl": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": null}}, "loc": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": null}}}},
-            "branchMap": {"0": {"loc": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": null}}, "line": 1, "type": "if", "locations": [{"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": null}}, {"start": {}, "end": {}}]}},
-            "s": {"0": null},
-            "f": {"0": null},
-            "b": {"0": [null, 1]}
-        }
-    }"#;
-
-    let parsed = parse_coverage_map(json).unwrap();
-    let file = &parsed["test.js"];
-    assert_eq!(file.s["0"], 0, "null statement count should coerce to 0");
-    assert_eq!(file.f["0"], 0, "null function count should coerce to 0");
-    assert_eq!(file.b["0"], vec![0, 1], "null branch arm count should coerce to 0");
-    assert_eq!(file.fn_map["0"].line, 0, "null fn line should coerce to 0");
-    assert_eq!(file.statement_map["0"].end.column, 0, "null position column should coerce to 0");
-    // Empty position objects `{}` should default both fields to 0
-    let empty_pos = &file.branch_map["0"].locations[1].start;
-    assert_eq!(empty_pos.line, 0, "missing line in empty position should default to 0");
-    assert_eq!(empty_pos.column, 0, "missing column in empty position should default to 0");
-}
-
-#[test]
-fn parse_coverage_map_null_string_fields() {
-    use oxc_coverage_instrument::parse_coverage_map;
-
-    // Istanbul-compatible tools may produce null for path, name, and type
-    // fields during coverage merging or from non-standard instrumentation.
-    let json = r#"{
-        "test.js": {
-            "path": null,
-            "statementMap": {},
-            "fnMap": {"0": {"name": null, "line": 1, "decl": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 10}}, "loc": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 10}}}},
-            "branchMap": {"0": {"loc": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 10}}, "line": 1, "type": null, "locations": []}},
-            "s": {},
-            "f": {"0": 0},
-            "b": {}
-        }
-    }"#;
-
-    let parsed = parse_coverage_map(json).unwrap();
-    let file = &parsed["test.js"];
-    assert_eq!(file.path, "", "null path should coerce to empty string");
-    assert_eq!(file.fn_map["0"].name, "", "null fn name should coerce to empty string");
-    assert_eq!(
-        file.branch_map["0"].branch_type, "",
-        "null branch type should coerce to empty string"
-    );
-}
-
-#[test]
-fn parse_coverage_map_missing_string_fields() {
-    use oxc_coverage_instrument::parse_coverage_map;
-
-    // Fields entirely absent from JSON (not just null) should also default.
-    let json = r#"{
-        "test.js": {
-            "statementMap": {},
-            "fnMap": {"0": {"line": 1, "decl": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 10}}, "loc": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 10}}}},
-            "branchMap": {"0": {"loc": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 10}}, "line": 1, "locations": []}},
-            "s": {},
-            "f": {"0": 0},
-            "b": {}
-        }
-    }"#;
-
-    let parsed = parse_coverage_map(json).unwrap();
-    let file = &parsed["test.js"];
-    assert_eq!(file.path, "", "missing path should default to empty string");
-    assert_eq!(file.fn_map["0"].name, "", "missing fn name should default to empty string");
-    assert_eq!(
-        file.branch_map["0"].branch_type, "",
-        "missing branch type should default to empty string"
-    );
-}
-
 // Source map composition fallback (invalid input source map)
 
 #[test]
@@ -1299,12 +1082,8 @@ fn preamble_invokes_setup_once_and_counters_use_cached_coverage() {
         result.code
     ));
 
-    assert!(
-        output.status.success(),
-        "instrumented runtime failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), r#"{"keys":[],"f":2,"s":2}"#);
+    assert!(output.ok, "instrumented runtime failed: {}", output.stderr);
+    assert_eq!(output.stdout.trim(), r#"{"keys":[],"f":2,"s":2}"#);
 }
 
 #[test]
@@ -1341,7 +1120,7 @@ fn unresolved_coverage_binding_reference_is_not_captured() {
 
     assert!(result.code.starts_with(&format!("function {base}_1()")));
     assert_runtime_counted(&output);
-    assert_eq!(String::from_utf8_lossy(&output.stdout).lines().next(), Some("undefined"));
+    assert_eq!(output.stdout.lines().next(), Some("undefined"));
 }
 
 #[test]
@@ -1582,21 +1361,6 @@ fn export_function_has_no_statement_counter() {
     assert_eq!(result.coverage_map.statement_map.len(), 1);
 }
 
-#[test]
-fn export_const_arrow_gets_per_declarator_counter() {
-    // A function-valued declarator init hoists its statement counter to a
-    // sibling statement before the enclosing declaration (the sequence-wrap
-    // `(++cov.s[N], fn)` would break Function.name inference). For an exported
-    // declaration the sibling slot is before the `export` keyword;
-    // `statement_export_const_arrow_initializer_is_counted` checks the emit.
-    let result = instrument_js("export const add = (a, b) => a + b;");
-    assert_eq!(result.coverage_map.fn_map.len(), 1);
-    assert_eq!(result.coverage_map.fn_map["0"].name, "add");
-    // Two statements: the declarator init and the arrow body's return.
-    assert_eq!(result.coverage_map.statement_map.len(), 2);
-    assert!(result.code.contains(".s[0];"), "declarator init counter must be emitted");
-}
-
 /// Every declaration-container variant istanbul-lib-instrument skips must be
 /// skipped here too. Covers the full list in `is_container_statement`, so a
 /// wrongly-classified `Statement` variant surfaces here.
@@ -1743,16 +1507,6 @@ fn istanbul_parity_for_exported_function_module() {
         !result.code[..first_export].contains("++cov"),
         "exported function declarations must not produce hoisted statement counters"
     );
-}
-
-#[test]
-fn report_logic_json_roundtrip() {
-    let opts = InstrumentOptions { report_logic: true, ..InstrumentOptions::default() };
-    let result = instrument("const x = a || b;", "test.js", &opts).unwrap();
-    let json = serde_json::to_string(&result.coverage_map).unwrap();
-    assert!(json.contains("\"bT\""), "JSON should contain bT field");
-    let parsed: oxc_coverage_instrument::FileCoverage = serde_json::from_str(&json).unwrap();
-    assert!(parsed.b_t.is_some());
 }
 
 // Non-ASCII column handling (Istanbul parity: UTF-16 code units, not bytes)
@@ -1948,4 +1702,15 @@ fn hoisted_function_runs_before_module_body_in_esm_cycle() {
             "{label}: the cycle must return 42 and count the hoisted call once"
         );
     }
+}
+
+#[test]
+fn transform_error_display_preserves_all_diagnostics() {
+    let err = oxc_coverage_instrument::InstrumentError::TransformError(vec![
+        "first transform diagnostic".to_string(),
+        "second transform diagnostic".to_string(),
+    ]);
+    let rendered = err.to_string();
+    assert!(rendered.contains("first transform diagnostic"), "got: {rendered}");
+    assert!(rendered.contains("second transform diagnostic"), "got: {rendered}");
 }

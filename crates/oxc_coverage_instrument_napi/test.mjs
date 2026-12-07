@@ -2948,7 +2948,7 @@ globalThis.__result = {
   const source = [
     'function leaf(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }',
     'function parent(n) { return leaf(n) + 1; }',
-    'async function delayed(ms) { await new Promise((r) => setTimeout(r, ms)); return ms; }',
+    'async function delayed(ms) { await new Promise((resolve) => queueMicrotask(() => { __fakeNow += ms; resolve(); })); return ms; }',
   ].join('\n');
 
   const off = instrument(source, 'wt.js');
@@ -2964,11 +2964,11 @@ globalThis.__result = {
   const sharedGlobal = {};
   const runner = new Function(
     'globalThis',
-    `${onEvery.code}\nreturn (async () => { const a = parent(1000); const b = await delayed(20); return [a, b]; })();`,
+    `let __fakeNow = 1000; globalThis.performance = { now() { return __fakeNow; } };\n${onEvery.code}\nreturn (async () => { const a = parent(1000); const b = await delayed(25); return [a, b]; })();`,
   );
   const [a, b] = await runner(sharedGlobal);
   assert.equal(a, 499501);
-  assert.equal(b, 20);
+  assert.equal(b, 25);
   const cov = sharedGlobal.__coverage__['wt.js'];
   const wt = sharedGlobal.__fallow_wall_time__['wt.js'];
   assert.equal(wt.path, cov.path);
@@ -2978,8 +2978,8 @@ globalThis.__result = {
   assert.equal(wt.f['0'].samples, 1);
   assert.equal(wt.f['1'].samples, 1);
   assert.equal(wt.f['2'].samples, 1);
-  assert(wt.f['2'].totalMs >= 15, `expected async totalMs >= 15, got ${wt.f['2'].totalMs}`);
-  assert(wt.f['2'].selfMs < wt.f['2'].totalMs, 'async selfMs must exclude awaited idle time');
+  assert.equal(wt.f['2'].totalMs, 25, `expected async totalMs === 25, got ${wt.f['2'].totalMs}`);
+  assert.equal(wt.f['2'].selfMs, 0, 'async selfMs must exclude awaited idle time');
   assert.deepEqual(Object.keys(sharedGlobal.__fallow_wall_time__), ['wt.js']);
 
   // Validation rejects out-of-range sample rates and unknown keys

@@ -23,12 +23,46 @@ require_tool() {
   fi
 }
 
+manifest_cache_file() {
+  local manifest="$1"
+  case "$manifest" in
+    "$NAPI_DIR/package.json") printf '%s\n' "$TMP/manifest-root" ;;
+    "$THREADED_PACKAGE/package.json") printf '%s\n' "$TMP/manifest-threaded" ;;
+    "$SINGLE_THREADED_PACKAGE/package.json") printf '%s\n' "$TMP/manifest-single-threaded" ;;
+    *)
+      local rel
+      rel="${manifest#"$ROOT"/}"
+      printf '%s\n' "$TMP/manifest-$(printf '%s' "$rel" | tr -c '[:alnum:]' '_')"
+      ;;
+  esac
+}
+
+cache_package_files() {
+  local manifest="$1"
+  local cache_file tmp_file
+  cache_file="$(manifest_cache_file "$manifest")"
+  tmp_file="$cache_file.tmp.$$"
+  if ! node -e '
+    const manifest = require(process.argv[1]);
+    if (!Array.isArray(manifest.files)) {
+      throw new Error("manifest.files must be an array");
+    }
+    for (const file of manifest.files) console.log(file);
+  ' "$manifest" >"$tmp_file"; then
+    rm -f "$tmp_file"
+    return 1
+  fi
+  mv "$tmp_file" "$cache_file"
+}
+
 package_files() {
   local manifest="$1"
-  node -e '
-    const manifest = require(process.argv[1]);
-    for (const file of manifest.files) console.log(file);
-  ' "$manifest"
+  local cache_file
+  cache_file="$(manifest_cache_file "$manifest")"
+  if [ ! -f "$cache_file" ]; then
+    cache_package_files "$manifest" || return 1
+  fi
+  cat "$cache_file"
 }
 
 copy_package_files() {
@@ -180,6 +214,11 @@ for target in wasm32-wasip1-threads wasm32-wasip1; do
     die "Rust target '$target' is missing. Run 'rustup target add $target'."
   fi
 done
+
+# Precompute and validate manifest file lists before touching any artifacts.
+cache_package_files "$NAPI_DIR/package.json" || die "Failed to read $NAPI_DIR/package.json."
+cache_package_files "$THREADED_PACKAGE/package.json" || die "Failed to read $THREADED_PACKAGE/package.json."
+cache_package_files "$SINGLE_THREADED_PACKAGE/package.json" || die "Failed to read $SINGLE_THREADED_PACKAGE/package.json."
 
 snapshot_destinations
 SNAPSHOT_READY=1

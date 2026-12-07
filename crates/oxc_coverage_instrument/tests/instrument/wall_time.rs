@@ -10,7 +10,7 @@ use oxc_coverage_instrument::{
 };
 use serde_json::Value;
 
-use crate::common::assert_reparses;
+use crate::common::{assert_reparses, eval_in_node_worker};
 
 fn wall_time(sample_rate: f64) -> InstrumentOptions {
     InstrumentOptions::default().with_wall_time(Some(WallTimeOptions::new(sample_rate)))
@@ -22,8 +22,18 @@ fn instrumented(source: &str, filename: &str, options: &InstrumentOptions) -> St
     result.code
 }
 
-/// Execute `code` followed by `driver` in Node and parse the JSON it prints.
+/// Execute `code` followed by `driver` in an isolated `vm.Context` inside the
+/// shared Node worker and parse the JSON it prints.
 fn run_node(code: &str, driver: &str) -> Value {
+    let script = format!("{code}\n;(async () => {{ {driver} }})()");
+    let output = eval_in_node_worker(&script);
+    assert!(output.ok, "node failed: {}", output.stderr);
+    serde_json::from_str(&output.stdout).expect("driver prints JSON")
+}
+
+/// Spawn a fresh Node process for tests that observe process-level
+/// `unhandledRejection` hooks.
+fn run_node_isolated_process(code: &str, driver: &str) -> Value {
     let script = format!(
         "{code}\n;(async () => {{ {driver} }})().catch((error) => {{ console.error(error); process.exit(1); }});"
     );
@@ -54,8 +64,8 @@ const FAKE_CLOCK_HELPER: &str = "\
 let __fakeNow = 1000;
 globalThis.performance = { now() { return __fakeNow; } };
 function busy(ms) { __fakeNow += ms; }
-function wait(ms, value) { return new Promise((resolve) => setTimeout(() => { __fakeNow += ms; resolve(value); }, 1)); }
-function waitReject(ms, err) { return new Promise((_, reject) => setTimeout(() => { __fakeNow += ms; reject(err); }, 1)); }";
+function wait(ms, value) { return new Promise((resolve) => setImmediate(() => { __fakeNow += ms; resolve(value); })); }
+function waitReject(ms, err) { return new Promise((_, reject) => setImmediate(() => { __fakeNow += ms; reject(err); })); }";
 
 fn assert_approx(actual: f64, expected: f64, label: &str) {
     assert!((actual - expected).abs() < 1e-9, "{label}: expected {expected}, got {actual}");
@@ -284,7 +294,7 @@ async function relayReject(err) { return failLater(err); }";
     let await_id = fn_id(source, "wall_time.js", &options, "awaitReject");
     let relay_id = fn_id(source, "wall_time.js", &options, "relayReject");
     let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
-    let data = run_node(
+    let data = run_node_isolated_process(
         &code,
         &format!(
             "\
@@ -297,9 +307,9 @@ try {{ await relayReject(e2); throw new Error('must reject'); }} catch (e) {{ if
 const e3 = new Error('unhandled-await');
 const e4 = new Error('unhandled-relay');
 awaitReject(e3);
-await new Promise((r) => setTimeout(r, 15));
+await new Promise((r) => setImmediate(() => setImmediate(r)));
 relayReject(e4);
-await new Promise((r) => setTimeout(r, 15));
+await new Promise((r) => setImmediate(() => setImmediate(r)));
 console.log(JSON.stringify({{ seen: seen.sort(), wt: globalThis.__fallow_wall_time__['wall_time.js'] }}));",
             seen = "seen"
         ),
@@ -417,7 +427,7 @@ class Sub extends Base {
 const exprFn = function namedExpr(x) { 'use strict'; return x + 1; };
 const concise = (x) => x * 3;
 const blockArrow = (x) => { return x + 4; };
-const asyncConcise = async () => new Promise((r) => setTimeout(() => { __fakeNow += 20; r(7); }, 1));
+const asyncConcise = async () => new Promise((r) => setImmediate(() => { __fakeNow += 20; r(7); }));
 function argCount() { return arguments.length; }
 function strictDirective() { 'use strict'; return this; }";
     let options = wall_time(1.0);
@@ -677,12 +687,12 @@ function rejectNative(err) {
   return waitReject(15, err);
 }
 function returnSubclass() {
-  return new CustomPromise((resolve) => setTimeout(() => { __fakeNow += 10; resolve(7); }, 1));
+  return new CustomPromise((resolve) => setImmediate(() => { __fakeNow += 10; resolve(7); }));
 }";
     let options = wall_time(1.0);
     let reject_id = fn_id(source, "wall_time.js", &options, "rejectNative");
     let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
-    let data = run_node(
+    let data = run_node_isolated_process(
         &code,
         "\
 const unhandled = [];
@@ -692,7 +702,7 @@ if (!(sub instanceof CustomPromise) || sub.tag() !== 'custom') throw new Error('
 const val = await sub;
 if (val !== 7) throw new Error('sub val');
 rejectNative(new Error('sync-unhandled'));
-await new Promise((r) => setTimeout(r, 15));
+await new Promise((r) => setImmediate(() => setImmediate(r)));
 console.log(JSON.stringify({ unhandled, wt: globalThis.__fallow_wall_time__['wall_time.js'] }));",
     );
     assert_eq!(data["unhandled"], serde_json::json!(["sync-unhandled"]));
@@ -808,7 +818,7 @@ async function asyncFinallyOverride() {
 if (syncWithFinally(1) !== 1) throw new Error('sync');
 if (await asyncWithFinallyAwait(2) !== 2) throw new Error('async');
 if (await asyncFinallyOverride() !== 'override') throw new Error('override');
-await new Promise((r) => setTimeout(r, 15));
+await new Promise((r) => setImmediate(r));
 {PRINT_STORE}"
         ),
     );

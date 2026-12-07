@@ -10,8 +10,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = mkdtempSync(resolve(tmpdir(), 'oxc-version-sync-'));
@@ -81,9 +84,20 @@ const makeFixture = (version = publicVersion) => {
       },
     },
   });
-  const gitInit = spawnSync('git', ['init', '-q'], { cwd: root, encoding: 'utf8' });
-  assert.equal(gitInit.status, 0, gitInit.stderr);
   return root;
+};
+
+const runCommand = async (file, args, cwd) => {
+  try {
+    const { stdout, stderr } = await execFileAsync(file, args, { cwd, encoding: 'utf8' });
+    return { status: 0, stdout, stderr };
+  } catch (error) {
+    return {
+      status: typeof error.code === 'number' ? error.code : 1,
+      stdout: error.stdout ?? '',
+      stderr: error.stderr ?? '',
+    };
+  }
 };
 
 const runCheck = (root, expectedVersion = null) => {
@@ -93,10 +107,7 @@ const runCheck = (root, expectedVersion = null) => {
       `[package]\nname = "oxc_coverage_instrument"\nversion = "${expectedVersion}"\n`,
     );
   }
-  return spawnSync(resolve(root, 'scripts/check-version-sync.sh'), ['--mode=pins'], {
-    cwd: root,
-    encoding: 'utf8',
-  });
+  return runCommand(resolve(root, 'scripts/check-version-sync.sh'), ['--mode=pins'], root);
 };
 
 const mutateJson = (root, relativePath, mutate) => {
@@ -106,108 +117,118 @@ const mutateJson = (root, relativePath, mutate) => {
   writeJson(path, value);
 };
 
-const expectDriftFailure = (name, relativePath, mutate, expected) => {
+const expectDriftFailure = async (name, relativePath, mutate, expected) => {
   const root = makeFixture();
   mutateJson(root, relativePath, mutate);
-  const result = runCheck(root);
+  const result = await runCheck(root);
   assert.notEqual(result.status, 0, `${name} was accepted`);
   assert.match(`${result.stdout}\n${result.stderr}`, expected, name);
 };
 
 try {
-  assert.equal(runCheck(makeFixture()).status, 0, 'synchronized fixture must pass');
-  expectDriftFailure(
-    'published npm version drift',
-    'crates/oxc_coverage_instrument_napi/package.json',
-    (manifest) => { manifest.version = '0.10.0'; },
-    /published npm package version/,
-  );
-  expectDriftFailure(
-    'platform package version drift',
-    'crates/oxc_coverage_instrument_napi/npm/darwin-arm64/package.json',
-    (manifest) => { manifest.version = '0.10.0'; },
-    /darwin-arm64.*version/,
-  );
-  expectDriftFailure(
-    'published npm optional pin drift',
-    'crates/oxc_coverage_instrument_napi/package.json',
-    (manifest) => { manifest.optionalDependencies[optionalName] = '0.10.0'; },
-    /optional dependency.*darwin-arm64/,
-  );
-  expectDriftFailure(
-    'lockfile top-level version drift',
-    'crates/oxc_coverage_instrument_napi/package-lock.json',
-    (lockfile) => { lockfile.version = '0.10.0'; },
-    /lockfile top-level version/,
-  );
-  expectDriftFailure(
-    'lockfile root package version drift',
-    'crates/oxc_coverage_instrument_napi/package-lock.json',
-    (lockfile) => { lockfile.packages[''].version = '0.10.0'; },
-    /lockfile root package version/,
-  );
-  expectDriftFailure(
-    'lockfile optional pin drift',
-    'crates/oxc_coverage_instrument_napi/package-lock.json',
-    (lockfile) => { lockfile.packages[''].optionalDependencies[optionalName] = '0.10.0'; },
-    /lockfile optional dependency.*darwin-arm64/,
-  );
-  expectDriftFailure(
-    'lockfile missing optional pin',
-    'crates/oxc_coverage_instrument_napi/package-lock.json',
-    (lockfile) => { delete lockfile.packages[''].optionalDependencies[optionalName]; },
-    /lockfile optional dependency.*darwin-arm64/,
-  );
-  expectDriftFailure(
-    'lockfile extra optional pin',
-    'crates/oxc_coverage_instrument_napi/package-lock.json',
-    (lockfile) => {
-      lockfile.packages[''].optionalDependencies[
-        '@oxc-coverage-instrument/binding-linux-x64-gnu'
-      ] = publicVersion;
-    },
-    /lockfile optional dependency.*linux-x64-gnu.*absent from package\.json/,
-  );
-  expectDriftFailure(
-    'lockfile installed optional package version drift',
-    'crates/oxc_coverage_instrument_napi/package-lock.json',
-    (lockfile) => { lockfile.packages[optionalPackagePath].version = '0.10.0'; },
-    /lockfile package.*darwin-arm64.*version/,
-  );
-  const emnapiRoot = makeFixture();
-  mutateJson(emnapiRoot, 'crates/oxc_coverage_instrument_napi/package.json', (manifest) => {
-    manifest.dependencies = { '@emnapi/core': '2.0.0-beta.3' };
-  });
-  writeJson(resolve(emnapiRoot, 'crates/oxc_coverage_instrument_napi/npm/wasm32-wasi/package.json'), {
-    name: '@oxc-coverage-instrument/binding-wasm32-wasi',
-    version: publicVersion,
-    dependencies: { '@emnapi/core': '2.0.0-beta.3' },
-  });
-  assert.equal(runCheck(emnapiRoot).status, 0, 'matching WASI emnapi pins must pass');
-  mutateJson(emnapiRoot, 'crates/oxc_coverage_instrument_napi/npm/wasm32-wasi/package.json', (manifest) => {
-    manifest.dependencies['@emnapi/core'] = '2.0.0-beta.2';
-  });
-  const emnapiResult = runCheck(emnapiRoot);
-  assert.notEqual(emnapiResult.status, 0, 'WASI emnapi pin drift was accepted');
-  assert.match(
-    `${emnapiResult.stdout}\n${emnapiResult.stderr}`,
-    /wasm32-wasi platform package dependency @emnapi\/core "2\.0\.0-beta\.2"/,
-  );
-  const syncRoot = makeFixture();
-  const syncResult = spawnSync(
-    resolve(syncRoot, 'scripts/sync-npm-versions.sh'),
-    [publicVersion, '0.10.2'],
-    { cwd: syncRoot, encoding: 'utf8' },
-  );
-  assert.equal(syncResult.status, 0, `${syncResult.stdout}\n${syncResult.stderr}`);
-  const syncedCheck = runCheck(syncRoot, '0.10.2');
-  assert.equal(syncedCheck.status, 0, `${syncedCheck.stdout}\n${syncedCheck.stderr}`);
-  const syncedLock = readJson(
-    resolve(syncRoot, 'crates/oxc_coverage_instrument_napi/package-lock.json'),
-  );
-  assert.equal(syncedLock.packages[optionalPackagePath].version, '0.10.2');
-  assert.match(syncedLock.packages[optionalPackagePath].resolved, /0\.10\.2\.tgz$/);
-  assert.equal('integrity' in syncedLock.packages[optionalPackagePath], false);
+  const results = await Promise.allSettled([
+    runCheck(makeFixture()).then((result) => {
+      assert.equal(result.status, 0, 'synchronized fixture must pass');
+    }),
+    expectDriftFailure(
+      'published npm version drift',
+      'crates/oxc_coverage_instrument_napi/package.json',
+      (manifest) => { manifest.version = '0.10.0'; },
+      /published npm package version/,
+    ),
+    expectDriftFailure(
+      'platform package version drift',
+      'crates/oxc_coverage_instrument_napi/npm/darwin-arm64/package.json',
+      (manifest) => { manifest.version = '0.10.0'; },
+      /darwin-arm64.*version/,
+    ),
+    expectDriftFailure(
+      'published npm optional pin drift',
+      'crates/oxc_coverage_instrument_napi/package.json',
+      (manifest) => { manifest.optionalDependencies[optionalName] = '0.10.0'; },
+      /optional dependency.*darwin-arm64/,
+    ),
+    expectDriftFailure(
+      'lockfile top-level version drift',
+      'crates/oxc_coverage_instrument_napi/package-lock.json',
+      (lockfile) => { lockfile.version = '0.10.0'; },
+      /lockfile top-level version/,
+    ),
+    expectDriftFailure(
+      'lockfile root package version drift',
+      'crates/oxc_coverage_instrument_napi/package-lock.json',
+      (lockfile) => { lockfile.packages[''].version = '0.10.0'; },
+      /lockfile root package version/,
+    ),
+    expectDriftFailure(
+      'lockfile optional pin drift',
+      'crates/oxc_coverage_instrument_napi/package-lock.json',
+      (lockfile) => { lockfile.packages[''].optionalDependencies[optionalName] = '0.10.0'; },
+      /lockfile optional dependency.*darwin-arm64/,
+    ),
+    expectDriftFailure(
+      'lockfile missing optional pin',
+      'crates/oxc_coverage_instrument_napi/package-lock.json',
+      (lockfile) => { delete lockfile.packages[''].optionalDependencies[optionalName]; },
+      /lockfile optional dependency.*darwin-arm64/,
+    ),
+    expectDriftFailure(
+      'lockfile extra optional pin',
+      'crates/oxc_coverage_instrument_napi/package-lock.json',
+      (lockfile) => {
+        lockfile.packages[''].optionalDependencies[
+          '@oxc-coverage-instrument/binding-linux-x64-gnu'
+        ] = publicVersion;
+      },
+      /lockfile optional dependency.*linux-x64-gnu.*absent from package\.json/,
+    ),
+    expectDriftFailure(
+      'lockfile installed optional package version drift',
+      'crates/oxc_coverage_instrument_napi/package-lock.json',
+      (lockfile) => { lockfile.packages[optionalPackagePath].version = '0.10.0'; },
+      /lockfile package.*darwin-arm64.*version/,
+    ),
+    (async () => {
+      const emnapiRoot = makeFixture();
+      mutateJson(emnapiRoot, 'crates/oxc_coverage_instrument_napi/package.json', (manifest) => {
+        manifest.dependencies = { '@emnapi/core': '2.0.0-beta.3' };
+      });
+      writeJson(resolve(emnapiRoot, 'crates/oxc_coverage_instrument_napi/npm/wasm32-wasi/package.json'), {
+        name: '@oxc-coverage-instrument/binding-wasm32-wasi',
+        version: publicVersion,
+        dependencies: { '@emnapi/core': '2.0.0-beta.3' },
+      });
+      assert.equal((await runCheck(emnapiRoot)).status, 0, 'matching WASI emnapi pins must pass');
+      mutateJson(emnapiRoot, 'crates/oxc_coverage_instrument_napi/npm/wasm32-wasi/package.json', (manifest) => {
+        manifest.dependencies['@emnapi/core'] = '2.0.0-beta.2';
+      });
+      const emnapiResult = await runCheck(emnapiRoot);
+      assert.notEqual(emnapiResult.status, 0, 'WASI emnapi pin drift was accepted');
+      assert.match(
+        `${emnapiResult.stdout}\n${emnapiResult.stderr}`,
+        /wasm32-wasi platform package dependency @emnapi\/core "2\.0\.0-beta\.2"/,
+      );
+    })(),
+    (async () => {
+      const syncRoot = makeFixture();
+      const syncResult = await runCommand(
+        resolve(syncRoot, 'scripts/sync-npm-versions.sh'),
+        [publicVersion, '0.10.2'],
+        syncRoot,
+      );
+      assert.equal(syncResult.status, 0, `${syncResult.stdout}\n${syncResult.stderr}`);
+      const syncedCheck = await runCheck(syncRoot, '0.10.2');
+      assert.equal(syncedCheck.status, 0, `${syncedCheck.stdout}\n${syncedCheck.stderr}`);
+      const syncedLock = readJson(
+        resolve(syncRoot, 'crates/oxc_coverage_instrument_napi/package-lock.json'),
+      );
+      assert.equal(syncedLock.packages[optionalPackagePath].version, '0.10.2');
+      assert.match(syncedLock.packages[optionalPackagePath].resolved, /0\.10\.2\.tgz$/);
+      assert.equal('integrity' in syncedLock.packages[optionalPackagePath], false);
+    })(),
+  ]);
+  const failed = results.find((entry) => entry.status === 'rejected');
+  if (failed) throw failed.reason;
   console.log('version sync fixture tests: PASS');
 } finally {
   rmSync(scratch, { recursive: true, force: true });

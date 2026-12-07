@@ -107,9 +107,12 @@ npm ci --ignore-scripts
 ## Submitting changes
 
 1. Fork the repository and branch from `main`.
-2. Make the change, with tests.
+2. Make the change and prove it works. Keep permanent CI tests only when they
+   meet the keep bar in [AGENTS.md](AGENTS.md#testing-policy).
 3. Run `./scripts/check.sh all-local`.
-4. Open a pull request describing what changed and why.
+4. Open a pull request. Describe what changed, why it changed, and the test
+   plan (including ephemeral verification or `Tests kept: none` for narrow
+   fixes).
 
 The pull request body must contain a `Closes #N`, `Fixes #N`, or `Resolves #N`
 keyword for any issue it closes, or the literal `N/A` if it closes none. A

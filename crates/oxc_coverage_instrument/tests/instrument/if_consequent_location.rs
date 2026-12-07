@@ -14,7 +14,7 @@ fn run(source: &str, options: &InstrumentOptions) -> InstrumentResult {
 }
 
 fn with_option(source: &str) -> InstrumentResult {
-    run(source, &InstrumentOptions { if_consequent_location: true, ..InstrumentOptions::default() })
+    run(source, &InstrumentOptions::default().with_if_consequent_location(true))
 }
 
 const fn range(loc: &Location) -> Range {
@@ -140,12 +140,4 @@ fn istanbul_profile_overrides_the_option() {
     let branch = if_branches(&result)[0];
 
     assert_eq!(range(&branch.locations[0]), range(&branch.loc));
-}
-
-#[test]
-fn builder_sets_the_option() {
-    let options = InstrumentOptions::default().with_if_consequent_location(true);
-
-    assert!(options.if_consequent_location);
-    assert!(!InstrumentOptions::default().if_consequent_location);
 }

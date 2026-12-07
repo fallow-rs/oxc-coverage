@@ -705,3 +705,22 @@ OPTIONS:
     -h, --help                   Print this help"
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_percentage;
+
+    #[test]
+    fn parse_percentage_accepts_bounds_and_rejects_invalid_values() {
+        assert_eq!(parse_percentage("0", "--threshold").unwrap().to_bits(), 0.0_f64.to_bits());
+        assert_eq!(parse_percentage("50.5", "--fail-under").unwrap().to_bits(), 50.5_f64.to_bits());
+        assert_eq!(parse_percentage("100", "--threshold").unwrap().to_bits(), 100.0_f64.to_bits());
+
+        for bad in ["high", "-1", "100.1", "250", "nan", "NaN", "inf", "-inf"] {
+            assert!(
+                parse_percentage(bad, "--threshold").is_err(),
+                "expected `{bad}` to be rejected"
+            );
+        }
+    }
+}

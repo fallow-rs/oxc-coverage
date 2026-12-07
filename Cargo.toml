@@ -229,11 +229,19 @@ opt-level = 1
 [profile.dev.package.napi-derive]
 opt-level = 1
 
-# Optimize snapshot testing deps in dev
+# Optimize snapshot testing and syntect grammar archive decoding in dev/test
 [profile.dev.package.insta]
 opt-level = 3
 [profile.dev.package.similar]
 opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.bincode]
+opt-level = 3
+[profile.dev.package.syntect]
+opt-level = 2
 
 [profile.release]
 opt-level = 3

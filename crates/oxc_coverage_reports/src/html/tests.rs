@@ -191,42 +191,20 @@ mod emitted_assets {
     use super::*;
 
     #[test]
-    fn writes_root_index_and_base_css() {
+    fn writes_root_index_detail_and_bundled_assets() {
         let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
         let dir = write_to_temp(json);
         let root_index = fs::read_to_string(dir.path().join("index.html")).unwrap();
         assert!(root_index.contains("<title>Coverage: All files</title>"));
         assert!(root_index.contains("<link rel=\"stylesheet\" href=\"base.css\">"));
-        let css = fs::read_to_string(dir.path().join("base.css")).unwrap();
-        assert!(css.contains(".kpi-cell"), "base.css missing KPI cell rules");
-        let tokens = fs::read_to_string(dir.path().join("coverage-tokens.css")).unwrap();
-        assert!(tokens.contains("--hit-bg"), "coverage-tokens.css missing semantic alias");
-        assert!(tokens.contains("--font-body"), "coverage-tokens.css missing font stack");
-    }
-
-    #[test]
-    fn writes_base_js_alongside_base_css() {
-        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        let dir = write_to_temp(json);
-        let js = fs::read_to_string(dir.path().join("base.js")).unwrap();
-        assert!(js.contains("buildThemeToggle"), "base.js missing theme toggle invocation");
-        assert!(js.contains("initSortable"), "base.js missing sortable init invocation");
-        assert!(
-            js.contains("updateThresholdSummary"),
-            "base.js should update the threshold summary when filtering",
+        let detail = fs::read_to_string(dir.path().join("a.js.html")).unwrap();
+        assert!(detail.contains("<title>Coverage: a.js</title>"));
+        assert_eq!(fs::read_to_string(dir.path().join("base.css")).unwrap(), assets::BASE_CSS);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("coverage-tokens.css")).unwrap(),
+            assets::COVERAGE_TOKENS_CSS,
         );
-        assert!(
-            js.contains("table.addEventListener('click'"),
-            "line anchors should use a delegated table click handler",
-        );
-        assert!(
-            !js.contains("anchors.forEach"),
-            "line anchors should not attach one listener per row",
-        );
-        // The source view is pre-rendered by syntect, so base.js must ship no
-        // tokenizer.
-        assert!(!js.contains("initPrettify"), "base.js must not tokenize client-side");
-        assert!(!js.contains("KEYWORD_SET"), "base.js must not tokenize client-side");
+        assert_eq!(fs::read_to_string(dir.path().join("base.js")).unwrap(), assets::BASE_JS);
     }
 
     #[test]
@@ -254,34 +232,6 @@ mod emitted_assets {
             }
         }
     }
-
-    #[test]
-    fn base_css_exposes_theme_override_and_token_classes() {
-        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        let dir = write_to_temp(json);
-        let css = fs::read_to_string(dir.path().join("base.css")).unwrap();
-        let tokens = fs::read_to_string(dir.path().join("coverage-tokens.css")).unwrap();
-        assert!(tokens.contains(":root[data-theme=\"dark\"]"), "missing dark override in tokens");
-        assert!(
-            tokens.contains(":root:not([data-theme=\"light\"])"),
-            "missing light escape hatch in tokens",
-        );
-        assert!(css.contains(".sortable"), "missing .sortable selector");
-        assert!(css.contains("aria-sort=\"ascending\""), "missing aria-sort hook");
-        for cls in [
-            ".stok-comment",
-            ".stok-keyword",
-            ".stok-storage",
-            ".stok-string",
-            ".stok-constant",
-            ".stok-support",
-            ".stok-entity",
-            ".stok-punctuation",
-        ] {
-            assert!(css.contains(cls), "missing token class {cls}");
-        }
-        assert!(css.contains(".theme-toggle__btn"), "missing theme-toggle button class");
-    }
 }
 
 mod markup {
@@ -301,15 +251,6 @@ mod markup {
         assert!(detail.contains("true=4"));
         assert!(detail.contains("false=0"));
         assert!(!detail.contains("arm 3"));
-    }
-
-    #[test]
-    fn writes_per_file_detail_page() {
-        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        let dir = write_to_temp(json);
-        let detail = fs::read_to_string(dir.path().join("a.js.html")).unwrap();
-        assert!(detail.contains("<title>Coverage: a.js</title>"));
-        assert!(detail.contains("class=\"breadcrumb\""));
     }
 
     #[test]
@@ -389,42 +330,10 @@ mod markup {
     }
 
     #[test]
-    fn index_emits_kpi_pills_with_bracket_labels() {
-        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        let dir = write_to_temp(json);
-        let root_index = fs::read_to_string(dir.path().join("index.html")).unwrap();
-        assert!(root_index.contains("class=\"kpi-row\""), "kpi-row class missing");
-        assert!(root_index.contains("kpi-cell--"), "kpi-cell severity modifier missing");
-        for label in ["[ Statements ]", "[ Branches ]", "[ Functions ]", "[ Lines ]"] {
-            assert!(root_index.contains(label), "missing bracket label {label:?}");
-        }
-    }
-
-    #[test]
-    fn index_emits_inline_cov_meter_on_lines_column() {
-        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        let dir = write_to_temp(json);
-        let root_index = fs::read_to_string(dir.path().join("index.html")).unwrap();
-        assert!(
-            root_index.contains("class=\"cov-meter"),
-            "summary row missing inline mini coverage meter",
-        );
-        assert!(root_index.contains("role=\"meter\""), "cov-meter must carry role=\"meter\"");
-        assert!(
-            root_index.contains("aria-valuemax=\"100\""),
-            "cov-meter must declare aria-valuemax",
-        );
-    }
-
-    #[test]
     fn index_emits_threshold_summary_and_filter_group() {
         let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
         let dir = write_to_temp(json);
         let root_index = fs::read_to_string(dir.path().join("index.html")).unwrap();
-        assert!(
-            root_index.contains("threshold-summary"),
-            "index missing threshold summary sentence",
-        );
         assert!(
             root_index.contains("id=\"cov-threshold-summary\""),
             "threshold summary should expose a stable id",
@@ -442,8 +351,6 @@ mod markup {
             root_index.contains("<label class=\"filter-group__label\" for=\"cov-filter\""),
             "filter input must have an explicit <label>",
         );
-        // `role="status"` implies `aria-live="polite"` per WAI-ARIA, so the
-        // markup carries the role alone.
         assert!(
             root_index.contains("id=\"cov-filter-count\" role=\"status\""),
             "filter result counter must be a polite live region",
@@ -452,24 +359,10 @@ mod markup {
             root_index.contains("aria-controls=\"cov-file-table\""),
             "filter input must reference the controlled table",
         );
-    }
-
-    #[test]
-    fn detail_emits_next_uncovered_button_and_copy_toast() {
-        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        let dir = write_to_temp(json);
-        let detail = fs::read_to_string(dir.path().join("a.js.html")).unwrap();
+        assert!(root_index.contains("role=\"meter\""), "cov-meter must carry role=\"meter\"");
         assert!(
-            detail.contains("id=\"cov-next-uncovered\""),
-            "detail page missing Next uncovered button",
-        );
-        assert!(
-            detail.contains("class=\"btn-ghost\""),
-            "Next uncovered must use the ghost button style",
-        );
-        assert!(
-            detail.contains("id=\"cov-copy-toast\""),
-            "detail page missing copy toast live region",
+            root_index.contains("aria-valuemax=\"100\""),
+            "cov-meter must declare aria-valuemax",
         );
     }
 
@@ -499,6 +392,10 @@ mod markup {
             detail.contains("aria-label=\"Line 1, not covered\""),
             "missed row should carry a human-readable aria-label",
         );
+        assert!(
+            detail.contains("id=\"cov-next-uncovered\""),
+            "detail page missing Next uncovered button",
+        );
     }
 
     #[test]
@@ -510,6 +407,8 @@ mod markup {
         let out_dir = dir.path().join("html");
         write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
         let detail = fs::read_to_string(out_dir.join("a.js.html")).unwrap();
+        assert!(detail.contains("stok-"), "expected syntect token spans in detail page:\n{detail}");
+        assert!(detail.contains("line partial"), "partial branch row class missing:\n{detail}");
         assert!(detail.contains("branch-arm--hit"), "hit arm marker missing:\n{detail}");
         assert!(detail.contains("true=12"), "true-arm count missing:\n{detail}");
         assert!(detail.contains("branch-arm--miss"), "miss arm marker missing:\n{detail}");
@@ -554,22 +453,6 @@ mod markup {
             detail.contains(&html_text(&dir.path().display().to_string())),
             "search root missing from notice:\n{detail}",
         );
-    }
-
-    #[test]
-    fn every_page_carries_generator_meta_tag() {
-        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"src/foo.js":{"path":"src/foo.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        let dir = write_to_temp(json);
-        for html_path in walkdir(dir.path())
-            .into_iter()
-            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("html"))
-        {
-            let html = fs::read_to_string(&html_path).unwrap();
-            assert!(
-                html.contains("<meta name=\"generator\" content=\"oxc-coverage-reports "),
-                "missing generator meta in {html_path:?}",
-            );
-        }
     }
 
     #[test]
