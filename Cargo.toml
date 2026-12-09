@@ -70,7 +70,7 @@ oxc_transformer = "0.158"
 oxc_traverse = "0.158"
 # Independent source map decoder, used in tests to read back the maps the
 # instrumenter emits without going through the srcmap crates under test.
-oxc_sourcemap = "10.0"
+oxc_sourcemap = "11.0"
 # Data parallelism for per-file detail-page rendering. Syntect tokenization
 # is CPU-bound; running it across cores keeps emit time linear in
 # wall-clock terms even on large monorepos.

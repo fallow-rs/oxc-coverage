@@ -1221,7 +1221,7 @@ dependencies = [
  "oxc_coverage_v8",
  "oxc_parser",
  "oxc_semantic",
- "oxc_sourcemap 10.0.0",
+ "oxc_sourcemap 11.0.0",
  "oxc_span",
  "oxc_syntax",
  "oxc_transformer",
@@ -1457,9 +1457,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_sourcemap"
-version = "10.0.0"
+version = "11.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ca9998ccb8eabb05099c5827ce983cca9f5dfc008c6c47d7dcc034cee301e91"
+checksum = "a7b84f2c93265466ba1945dc76bde5b54ebd14e160a8f483a84a740b06a8397f"
 dependencies = [
  "base64-simd",
  "json-escape-simd",
