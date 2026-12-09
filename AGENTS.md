@@ -25,6 +25,9 @@ integration tests in `tests/`, benchmarks in `benches/`. The conformance corpus
 and its Istanbul reference output are in
 `crates/oxc_coverage_instrument/tests/conformance/`.
 
+Before you change `crates/oxc_coverage_instrument`, read
+`crates/oxc_coverage_instrument/AGENTS.md`.
+
 `crates/oxc_coverage_instrument_napi/package.json` is the published npm
 manifest. The root `package.json` is a private helper manifest for the scripts
 in `scripts/`. Platform manifests under
@@ -86,56 +89,18 @@ are deliberate: review the upstream source and license, update the exact version
 URL, SHA-256 digest, filename, and SPDX identifier in
 `scripts/real-world-corpus.json`, then regenerate dated comparison evidence.
 
-## Node binding
-
-```bash
-cd crates/oxc_coverage_instrument_napi
-npm install
-npx napi build --platform
-cd ../..
-./scripts/check.sh napi-test
-./scripts/check.sh wasi-shim-test
-```
-
 `crates/oxc_coverage_instrument_napi/test.mjs` uses `node:assert` and is run
 directly by `node`, not through a test runner.
+
+`scripts/README.md` lists each helper script.
 
 ## Conformance
 
 The conformance tests compare output against `istanbul-lib-instrument` on a
-shared fixture corpus. To regenerate the reference data after adding a fixture:
-
-```bash
-npm install
-node crates/oxc_coverage_instrument/tests/conformance/generate-reference.mjs
-```
-
-`./scripts/check.sh istanbul-diff` runs both profile gates over the same corpus:
-the strict profile must match Istanbul byte for byte, and the default profile
-may differ only through extensions documented in the README.
-
-## Scripts
-
-| Script | Purpose |
-|:-------|:--------|
-| `scripts/check.sh` | Dispatcher for every local verification profile. |
-| `scripts/istanbul-diff.mjs` | Strict byte diff plus the default-profile documented-delta gate. |
-| `scripts/istanbul-upstream-specs.mjs` | Runtime cases taken from upstream Istanbul specs. |
-| `scripts/real-world-output.mjs` | Runtime behaviour and counter placement on production-like sources. |
-| `scripts/real-world-parity.mjs` | Strict-profile entry parity and default-profile count parity over the benchmark corpus. |
-| `scripts/prepare-real-world-corpus.mjs` | Explicit download and SHA-256 verification of the pinned real-project corpus. |
-| `scripts/v8-inspector-smoke.mjs` | Conversion of real Node inspector coverage. |
-| `scripts/v8-branch-parity.mjs` | V8 branch arm counts against istanbul-lib-instrument, case by case. |
-| `scripts/native-vs-wasm-parity.mjs` | Native binding output against the WASM binding, fixture by fixture. |
-| `scripts/compose-eager-smoke.mjs` | Eager compose parity with the deferred remap, plus the mapping-boundary sweep. |
-| `scripts/compose-real-map-parity.mjs` | The same parity over real babel-emitted maps for the benchmark corpus. |
-| `scripts/benchmark-comparison.sh` | Timing comparison against the Istanbul, Babel, and SWC instrumenters. |
-| `scripts/wall-time-overhead.mjs` | Multi-run CPU overhead of opt-in wall-time sampling on real workloads. |
-| `scripts/replacement-benchmarks.mjs` | Timing of each coverage stage against the Istanbul package it replaces and its Vitest fork. |
-| `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
-| `scripts/check-version-sync.sh` | Internal version pins and release-workflow coverage. |
-| `scripts/sync-npm-versions.sh` | Version sync across the npm and platform manifests. |
-| `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |
+shared fixture corpus. `./scripts/check.sh istanbul-diff` runs both profile
+gates over the same corpus: the strict profile must match Istanbul byte for
+byte, and the default profile may differ only through extensions documented in
+the README. The crate guide has the fixture steps.
 
 ## What only runs in CI
 
@@ -158,17 +123,19 @@ publication behaviour.
 - Doc comments on public types and functions.
 - A new statement, branch, or function construct needs a test that pins its
   shape against Istanbul.
-- Signed commits with Conventional Commit subjects. Inspect the staged scope
-  before committing and leave unrelated worktree changes alone.
+- Sign commits (`git commit -S`). CI checks Conventional Commit subjects with
+  commitlint. Inspect the staged scope before committing and leave unrelated
+  worktree changes alone.
 
 ## Testing policy
 
 Separate ephemeral fix proof from permanent CI tests.
 
 - **Ephemeral fix proof:** Prove a narrow bug fix locally before you ship it.
-  Run a minimal reproduction, test the fix against at least one real project,
-  and record the evidence in the PR test plan. `Tests kept: none` is valid when
-  existing suites already guard the invariant.
+  Run a minimal reproduction, test the fix against at least one real project
+  (`./scripts/check.sh real-world-gates` does this for instrumentation
+  output), and record the evidence in the PR test plan. `Tests kept: none` is
+  valid when existing suites already guard the invariant.
 - **Permanent-test keep bar:** Keep a test in the suite only when it guards a
   real behavior boundary, public contract, or non-obvious regression. Put the
   test in the owning crate or module, and keep it fast and deterministic.

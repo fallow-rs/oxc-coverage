@@ -7,14 +7,14 @@ Thanks for your interest in contributing.
 ```bash
 git clone https://github.com/fallow-rs/oxc-coverage
 cd oxc-coverage-instrument
-git config core.hooksPath .githooks
 cargo build
 cargo test --workspace
 cargo run -p oxc_coverage_instrument --example instrument
 ```
 
-[AGENTS.md](AGENTS.md) describes the workspace layout, the check profiles, the
-helper scripts, and which checks only run in CI.
+[AGENTS.md](AGENTS.md) describes the workspace layout, the check profiles, and
+which checks only run in CI. [scripts/README.md](scripts/README.md) lists the
+helper scripts.
 
 ## Git hooks
 
@@ -109,7 +109,9 @@ npm ci --ignore-scripts
 1. Fork the repository and branch from `main`.
 2. Make the change and prove it works. Keep permanent CI tests only when they
    meet the keep bar in [AGENTS.md](AGENTS.md#testing-policy).
-3. Run `./scripts/check.sh all-local`.
+3. Run the profiles that the change touches. The pre-push hook runs
+   `pre-push`. Run `all-local` when the change touches the N-API binding, the
+   package surface or more than one crate.
 4. Open a pull request. Describe what changed, why it changed, and the test
    plan (including ephemeral verification or `Tests kept: none` for narrow
    fixes).
