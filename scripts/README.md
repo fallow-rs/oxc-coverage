@@ -1,0 +1,25 @@
+# Helper scripts
+
+This table lists the helper scripts in this folder. `./scripts/check.sh --list`
+prints the check profiles.
+
+| Script | Purpose |
+|:-------|:--------|
+| `scripts/check.sh` | Dispatcher for every local verification profile. |
+| `scripts/istanbul-diff.mjs` | Strict byte diff plus the default-profile documented-delta gate. |
+| `scripts/istanbul-upstream-specs.mjs` | Runtime cases taken from upstream Istanbul specs. |
+| `scripts/real-world-output.mjs` | Runtime behaviour and counter placement on production-like sources. |
+| `scripts/real-world-parity.mjs` | Strict-profile entry parity and default-profile count parity over the benchmark corpus. |
+| `scripts/prepare-real-world-corpus.mjs` | Explicit download and SHA-256 verification of the pinned real-project corpus. |
+| `scripts/v8-inspector-smoke.mjs` | Conversion of real Node inspector coverage. |
+| `scripts/v8-branch-parity.mjs` | V8 branch arm counts against istanbul-lib-instrument, case by case. |
+| `scripts/native-vs-wasm-parity.mjs` | Native binding output against the WASM binding, fixture by fixture. |
+| `scripts/compose-eager-smoke.mjs` | Eager compose parity with the deferred remap, plus the mapping-boundary sweep. |
+| `scripts/compose-real-map-parity.mjs` | The same parity over real babel-emitted maps for the benchmark corpus. |
+| `scripts/benchmark-comparison.sh` | Timing comparison against the Istanbul, Babel, and SWC instrumenters. |
+| `scripts/wall-time-overhead.mjs` | Multi-run CPU overhead of opt-in wall-time sampling on real workloads. |
+| `scripts/replacement-benchmarks.mjs` | Timing of each coverage stage against the Istanbul package it replaces and its Vitest fork. |
+| `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
+| `scripts/check-version-sync.sh` | Internal version pins and release-workflow coverage. |
+| `scripts/sync-npm-versions.sh` | Version sync across the npm and platform manifests. |
+| `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |

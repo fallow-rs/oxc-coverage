@@ -33,8 +33,8 @@ test, lint, doctest, and documentation gate:
 ./scripts/check.sh ast-api
 ```
 
-Before changing behavior that can affect production bundles, explicitly
-prepare the pinned, hash-verified corpus and run both real-project gates:
+After a change that can affect production bundles, prepare the pinned corpus
+and run both real-project gates before the push:
 
 ```sh
 node scripts/prepare-real-world-corpus.mjs
