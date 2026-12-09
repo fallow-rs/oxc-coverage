@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796684102120,
+  "lastUpdate": 1796789879936,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "2b6cb853f2f4de61f8bde5378fb70c3826552a36",
-          "message": "chore: release v0.8.1",
-          "timestamp": "2026-06-04T10:48:23+02:00",
-          "tree_id": "2045ae8740407569ae81bd74036beca30013e5ff",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/2b6cb853f2f4de61f8bde5378fb70c3826552a36"
-        },
-        "date": 1780563141816,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86430528,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,35 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 106053504,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f18f7ddfa9246be865c33542d5773e22fc189628",
+          "message": "chore(deps): bump two-face from 0.5.2+bat-0.26.1 to 0.5.3+bat-0.27.0 (#384)\n\nBumps two-face from 0.5.2+bat-0.26.1 to 0.5.3+bat-0.27.0.\n\n---\nupdated-dependencies:\n- dependency-name: two-face\n  dependency-version: 0.5.3+bat-0.27.0\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-09T04:15:28Z",
+          "tree_id": "6a1220a7fbd78207ffd8fb3bc17a40409dc09b33",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/f18f7ddfa9246be865c33542d5773e22fc189628"
+        },
+        "date": 1796789879272,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 106054808,
             "unit": "bytes"
           }
         ]
