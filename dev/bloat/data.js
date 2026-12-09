@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796789879936,
+  "lastUpdate": 1796846917308,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "7e7fddf8d7985a6729fb1fb48093d762be6361b3",
-          "message": "chore: release v0.8.2",
-          "timestamp": "2026-06-04T10:55:15+02:00",
-          "tree_id": "97bffcf2cf24a3d44bf9a547444bc269a5058488",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/7e7fddf8d7985a6729fb1fb48093d762be6361b3"
-        },
-        "date": 1780563443771,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86426904,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2894,6 +2865,35 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/f18f7ddfa9246be865c33542d5773e22fc189628"
         },
         "date": 1796789879272,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 106054808,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "90135a89c0f5c3a97562e5511a3b775bfa70aa1d",
+          "message": "docs: shorten AGENTS.md and import it for Claude (#387)\n\nAGENTS.md loads for each task, but about a quarter of it was reference\ntext or setup that other sections already gave.\n\n- Move the helper script table to scripts/README.md.\n- Remove the Node binding block and the reference regeneration block.\n  The build steps and the crate guide already give them.\n- Point to the crate guide before a change in that crate.\n- CLAUDE.md imports AGENTS.md, so Claude gets the same rules.\n- CONTRIBUTING.md: run the profiles that the change touches. all-local\n  is for the N-API binding, the package surface or a change in more\n  than one crate. The pre-push hook runs pre-push.\n- Name the command for the real-project check, the commit signing\n  command and the commitlint check. Run the corpus gates after a change,\n  not before it.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-09T20:06:35Z",
+          "tree_id": "33eed563e153c7951058eff3c677f2442aaba0bc",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/90135a89c0f5c3a97562e5511a3b775bfa70aa1d"
+        },
+        "date": 1796846915403,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
