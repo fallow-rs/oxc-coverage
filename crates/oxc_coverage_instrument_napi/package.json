@@ -55,6 +55,7 @@
     "directory": "crates/oxc_coverage_instrument_napi"
   },
   "homepage": "https://github.com/fallow-rs/oxc-coverage",
+  "funding": "https://github.com/sponsors/fallow-rs",
   "bugs": "https://github.com/fallow-rs/oxc-coverage/issues",
   "napi": {
     "binaryName": "coverage-instrument",
