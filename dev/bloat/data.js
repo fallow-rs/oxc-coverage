@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796846917308,
+  "lastUpdate": 1797394612484,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "e82bb7f5b818bcfc8b132d2c1ec611e3958d5ca6",
-          "message": "refactor: split coverage map finalization",
-          "timestamp": "2026-06-04T11:35:39+02:00",
-          "tree_id": "ada3a80fb7562dfe113cc3ca106de41d1537aa59",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/e82bb7f5b818bcfc8b132d2c1ec611e3958d5ca6"
-        },
-        "date": 1780570055694,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86429104,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,35 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 106054808,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4e0cd90d9bef679e537b445766cd9734e1428588",
+          "message": "chore(deps): bump rustc-hash from 2.1.3 to 2.1.4 (#390)\n\nBumps [rustc-hash](https://github.com/rust-lang/rustc-hash) from 2.1.3 to 2.1.4.\n- [Release notes](https://github.com/rust-lang/rustc-hash/releases)\n- [Changelog](https://github.com/rust-lang/rustc-hash/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/rust-lang/rustc-hash/compare/v2.1.3...v2.1.4)\n\n---\nupdated-dependencies:\n- dependency-name: rustc-hash\n  dependency-version: 2.1.4\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-16T04:13:26Z",
+          "tree_id": "a24ad3d4b2f8b14396403315c6df35cd2c353e1f",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/4e0cd90d9bef679e537b445766cd9734e1428588"
+        },
+        "date": 1797394611944,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 106057528,
             "unit": "bytes"
           }
         ]
