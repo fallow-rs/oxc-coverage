@@ -243,8 +243,8 @@ workflow_job_has_deterministic_npm() {
   ' "$workflow"
 }
 
-# Node 26.13.0 bundles npm 11.20.0, so the release jobs check the version and install nothing.
-NPM_VERSION_CHECK='test "$(npm --version)" = 11.20.0'
+# Node 26.15.1 bundles npm 11.21.3, so the release jobs check the version and install nothing.
+NPM_VERSION_CHECK='test "$(npm --version)" = 11.21.3'
 
 release_workflow_has_deterministic_npm() {
   local workflow="$1"
@@ -815,14 +815,14 @@ if workflow_job_has_need "$invalid_npm_order" publish publish-crate; then
 fi
 
 mutable_npm_workflow="$TMP/mutable-npm-workflow.yml"
-sed 's/test "\$(npm --version)" = 11\.20\.0/npm install -g --ignore-scripts npm@latest/' "$release_workflow" >"$mutable_npm_workflow"
+sed 's/test "\$(npm --version)" = 11\.21\.3/npm install -g --ignore-scripts npm@latest/' "$release_workflow" >"$mutable_npm_workflow"
 assert_file_differs "$mutable_npm_workflow" "$release_workflow" "mutable_npm_workflow"
 if release_workflow_has_deterministic_npm "$mutable_npm_workflow"; then
   fail "release validator accepted npm@latest"
 fi
 
 mutable_publisher_workflow="$TMP/mutable-publisher-workflow.yml"
-sed 's/test "\$(npm --version)" = 11\.20\.0/test "$(npm --version)" = 11.21.0/' "$release_workflow" >"$mutable_publisher_workflow"
+sed 's/test "\$(npm --version)" = 11\.21\.3/test "$(npm --version)" = 11.21.0/' "$release_workflow" >"$mutable_publisher_workflow"
 assert_file_differs "$mutable_publisher_workflow" "$release_workflow" "mutable publisher"
 if release_workflow_has_deterministic_npm "$mutable_publisher_workflow"; then
   fail "release validator accepted another npm version"
