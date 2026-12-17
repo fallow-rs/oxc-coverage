@@ -49,10 +49,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           package-manager-cache: false
-          node-version: 26.13.0
+          node-version: 26.15.1
 
       - name: Check bundled trusted-publishing npm
-        run: test "$(npm --version)" = 11.20.0
+        run: test "$(npm --version)" = 11.21.3
 
       - name: Validate release metadata
         run: ./scripts/check.sh version-sync
@@ -355,11 +355,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           package-manager-cache: false
-          node-version: 26.13.0
+          node-version: 26.15.1
           registry-url: https://registry.npmjs.org
 
       - name: Check bundled trusted-publishing npm
-        run: test "$(npm --version)" = 11.20.0
+        run: test "$(npm --version)" = 11.21.3
 
       - name: Install dependencies
         working-directory: crates/oxc_coverage_instrument_napi
@@ -515,10 +515,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           package-manager-cache: false
-          node-version: 26.13.0
+          node-version: 26.15.1
           registry-url: https://registry.npmjs.org
       - name: Check bundled publishing npm
-        run: test "$(npm --version)" = 11.20.0
+        run: test "$(npm --version)" = 11.21.3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: npm-release-ready
