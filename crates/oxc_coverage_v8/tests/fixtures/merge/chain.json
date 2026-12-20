@@ -1,0 +1,588 @@
+{
+  "inputs": [
+    [
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 363,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 1,
+            "endOffset": 362,
+            "count": 1
+          },
+          {
+            "startOffset": 265,
+            "endOffset": 361,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "a",
+        "ranges": [
+          {
+            "startOffset": 21,
+            "endOffset": 74,
+            "count": 2
+          },
+          {
+            "startOffset": 48,
+            "endOffset": 73,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "b",
+        "ranges": [
+          {
+            "startOffset": 77,
+            "endOffset": 164,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": false
+      },
+      {
+        "functionName": "lazy",
+        "ranges": [
+          {
+            "startOffset": 180,
+            "endOffset": 226,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": false
+      }
+    ],
+    [
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 363,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 1,
+            "endOffset": 362,
+            "count": 1
+          },
+          {
+            "startOffset": 246,
+            "endOffset": 265,
+            "count": 0
+          },
+          {
+            "startOffset": 307,
+            "endOffset": 361,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "a",
+        "ranges": [
+          {
+            "startOffset": 21,
+            "endOffset": 74,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "b",
+        "ranges": [
+          {
+            "startOffset": 77,
+            "endOffset": 164,
+            "count": 1
+          },
+          {
+            "startOffset": 129,
+            "endOffset": 152,
+            "count": 4
+          },
+          {
+            "startOffset": 142,
+            "endOffset": 145,
+            "count": 2
+          },
+          {
+            "startOffset": 146,
+            "endOffset": 149,
+            "count": 2
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "lazy",
+        "ranges": [
+          {
+            "startOffset": 180,
+            "endOffset": 226,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": false
+      }
+    ],
+    [
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 363,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 1,
+            "endOffset": 362,
+            "count": 1
+          },
+          {
+            "startOffset": 246,
+            "endOffset": 265,
+            "count": 0
+          },
+          {
+            "startOffset": 284,
+            "endOffset": 307,
+            "count": 0
+          },
+          {
+            "startOffset": 348,
+            "endOffset": 361,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "a",
+        "ranges": [
+          {
+            "startOffset": 21,
+            "endOffset": 74,
+            "count": 1
+          },
+          {
+            "startOffset": 61,
+            "endOffset": 73,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "b",
+        "ranges": [
+          {
+            "startOffset": 77,
+            "endOffset": 164,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "lazy",
+        "ranges": [
+          {
+            "startOffset": 180,
+            "endOffset": 226,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ],
+    [
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 363,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 1,
+            "endOffset": 362,
+            "count": 1
+          },
+          {
+            "startOffset": 246,
+            "endOffset": 265,
+            "count": 0
+          },
+          {
+            "startOffset": 284,
+            "endOffset": 307,
+            "count": 0
+          },
+          {
+            "startOffset": 326,
+            "endOffset": 348,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "a",
+        "ranges": [
+          {
+            "startOffset": 21,
+            "endOffset": 74,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "b",
+        "ranges": [
+          {
+            "startOffset": 77,
+            "endOffset": 164,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "lazy",
+        "ranges": [
+          {
+            "startOffset": 180,
+            "endOffset": 226,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ],
+    [
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 363,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "",
+        "ranges": [
+          {
+            "startOffset": 1,
+            "endOffset": 362,
+            "count": 1
+          },
+          {
+            "startOffset": 246,
+            "endOffset": 265,
+            "count": 0
+          },
+          {
+            "startOffset": 307,
+            "endOffset": 361,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "a",
+        "ranges": [
+          {
+            "startOffset": 21,
+            "endOffset": 74,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "b",
+        "ranges": [
+          {
+            "startOffset": 77,
+            "endOffset": 164,
+            "count": 1
+          },
+          {
+            "startOffset": 129,
+            "endOffset": 152,
+            "count": 4
+          },
+          {
+            "startOffset": 142,
+            "endOffset": 145,
+            "count": 2
+          },
+          {
+            "startOffset": 146,
+            "endOffset": 149,
+            "count": 2
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "lazy",
+        "ranges": [
+          {
+            "startOffset": 180,
+            "endOffset": 226,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ]
+  ],
+  "expected": [
+    {
+      "functionName": "",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 363,
+          "count": 5
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "",
+      "ranges": [
+        {
+          "startOffset": 1,
+          "endOffset": 362,
+          "count": 5
+        },
+        {
+          "startOffset": 246,
+          "endOffset": 361,
+          "count": 4
+        },
+        {
+          "startOffset": 246,
+          "endOffset": 265,
+          "count": 1
+        },
+        {
+          "startOffset": 284,
+          "endOffset": 361,
+          "count": 2
+        },
+        {
+          "startOffset": 326,
+          "endOffset": 361,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "a",
+      "ranges": [
+        {
+          "startOffset": 21,
+          "endOffset": 74,
+          "count": 3
+        },
+        {
+          "startOffset": 48,
+          "endOffset": 73,
+          "count": 2
+        },
+        {
+          "startOffset": 61,
+          "endOffset": 73,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "b",
+      "ranges": [
+        {
+          "startOffset": 77,
+          "endOffset": 164,
+          "count": 2
+        },
+        {
+          "startOffset": 129,
+          "endOffset": 152,
+          "count": 8
+        },
+        {
+          "startOffset": 142,
+          "endOffset": 145,
+          "count": 4
+        },
+        {
+          "startOffset": 146,
+          "endOffset": 149,
+          "count": 4
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "lazy",
+      "ranges": [
+        {
+          "startOffset": 180,
+          "endOffset": 226,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ],
+  "expectedAtOnce": [
+    {
+      "functionName": "",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 363,
+          "count": 5
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "",
+      "ranges": [
+        {
+          "startOffset": 1,
+          "endOffset": 362,
+          "count": 5
+        },
+        {
+          "startOffset": 246,
+          "endOffset": 265,
+          "count": 1
+        },
+        {
+          "startOffset": 265,
+          "endOffset": 361,
+          "count": 4
+        },
+        {
+          "startOffset": 284,
+          "endOffset": 361,
+          "count": 2
+        },
+        {
+          "startOffset": 326,
+          "endOffset": 361,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "a",
+      "ranges": [
+        {
+          "startOffset": 21,
+          "endOffset": 74,
+          "count": 3
+        },
+        {
+          "startOffset": 48,
+          "endOffset": 73,
+          "count": 2
+        },
+        {
+          "startOffset": 61,
+          "endOffset": 73,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "b",
+      "ranges": [
+        {
+          "startOffset": 77,
+          "endOffset": 164,
+          "count": 2
+        },
+        {
+          "startOffset": 129,
+          "endOffset": 152,
+          "count": 8
+        },
+        {
+          "startOffset": 142,
+          "endOffset": 145,
+          "count": 4
+        },
+        {
+          "startOffset": 146,
+          "endOffset": 149,
+          "count": 4
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "lazy",
+      "ranges": [
+        {
+          "startOffset": 180,
+          "endOffset": 226,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ]
+}

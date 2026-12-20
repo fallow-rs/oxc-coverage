@@ -1,0 +1,71 @@
+{
+  "inputs": [
+    [
+      {
+        "functionName": "f",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 50,
+            "count": 1
+          },
+          {
+            "startOffset": 10,
+            "endOffset": 20,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ],
+    [
+      {
+        "functionName": "f",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 50,
+            "count": 3
+          }
+        ],
+        "isBlockCoverage": false
+      }
+    ]
+  ],
+  "expected": [
+    {
+      "functionName": "f",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 50,
+          "count": 1
+        },
+        {
+          "startOffset": 10,
+          "endOffset": 20,
+          "count": 0
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ],
+  "expectedAtOnce": [
+    {
+      "functionName": "f",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 50,
+          "count": 1
+        },
+        {
+          "startOffset": 10,
+          "endOffset": 20,
+          "count": 0
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ]
+}

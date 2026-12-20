@@ -21,6 +21,12 @@
 //! use the same base. Node inspector coverage is normally source-relative, so
 //! its wrapper length is zero.
 //!
+//! ## Merging runs
+//!
+//! [`merge_script_functions`] adds up the coverage of several runs of one
+//! script, as `@bcoe/v8-coverage` does, before the combined ranges are
+//! converted.
+//!
 //! ## Companion helpers for inline / external source maps
 //!
 //! V8 coverage data does not carry source-map information; the source itself
@@ -31,6 +37,7 @@
 //! and chain through `oxc_coverage_source_maps::remap_coverage` to resolve
 //! positions back to the original source.
 
+mod merge;
 mod source_index;
 mod source_map_url;
 
@@ -41,6 +48,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::source_index::SourceIndex;
 
+pub use crate::merge::merge_script_functions;
 pub use crate::source_map_url::{extract_external_source_mapping_url, extract_inline_source_map};
 
 /// A function's coverage data as reported by the V8 inspector.
