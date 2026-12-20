@@ -21,5 +21,6 @@ workspace = true
 test = false
 
 [dependencies]
+rustc-hash = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

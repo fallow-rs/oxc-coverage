@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize, ser::SerializeStruct};
 
+mod merge;
+pub use merge::{MergeableCoverageMap, UnknownColumns, merge_coverage_map};
+
 /// A coverage pragma comment that was found but not handled.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnhandledPragma {

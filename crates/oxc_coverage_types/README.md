@@ -23,6 +23,12 @@ no conversion step.
   applied.
 - `parse_coverage_map` to read a whole `coverage-final.json` into a map of path
   to `FileCoverage`.
+- `merge_coverage_map` to merge the hit counts of two coverage maps with the
+  semantics of `istanbul-lib-coverage`, for sharded or repeated runs. Read the
+  inputs as `MergeableCoverageMap`, which keeps an unknown column that
+  `Position` reads as `0`. The `UnknownColumns` argument says how the inputs
+  carry such a column: `Null` for JSON read from a report (the usual case),
+  `Infinity` only for maps that mirror `istanbul-lib-coverage` in memory.
 
 ```rust
 use oxc_coverage_types::parse_coverage_map;

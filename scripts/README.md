@@ -19,6 +19,7 @@ prints the check profiles.
 | `scripts/benchmark-comparison.sh` | Timing comparison against the Istanbul, Babel, and SWC instrumenters. |
 | `scripts/wall-time-overhead.mjs` | Multi-run CPU overhead of opt-in wall-time sampling on real workloads. |
 | `scripts/replacement-benchmarks.mjs` | Timing of each coverage stage against the Istanbul package it replaces and its Vitest fork. |
+| `scripts/generate-types-merge-fixtures.mjs` | Regenerates the `oxc_coverage_types` merge fixtures from `@vitest/istanbul-lib-coverage`; `--check` fails on drift. |
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
 | `scripts/check-version-sync.sh` | Internal version pins and release-workflow coverage. |
 | `scripts/sync-npm-versions.sh` | Version sync across the npm and platform manifests. |
