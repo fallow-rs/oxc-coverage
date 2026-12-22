@@ -64,6 +64,14 @@ an `inputSourceMap` are remapped through `oxc_coverage_source_maps`, so
 TypeScript and JSX projects show original source rather than instrumented
 JavaScript.
 
+`--wall-time-file` adds per-function wall time to the `html` report. The file is
+the JSON form of `globalThis.__fallow_wall_time__`, which code instrumented with
+`--wall-time` fills. Save it in the same run as the coverage file:
+
+```bash
+oxc-coverage-instrument report --format html coverage-final.json --wall-time-file wall-time.json
+```
+
 Run `oxc-coverage-instrument --help` for the full flag list.
 
 ## Architecture

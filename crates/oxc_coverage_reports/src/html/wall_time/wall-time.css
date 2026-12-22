@@ -1,0 +1,182 @@
+/* oxc-coverage-instrument HTML reporter, wall-time section.
+ *
+ * Only pages with sampled functions load this file. Colours come from
+ * coverage-tokens.css, and the filter input and ghost button from base.css.
+ */
+.wall-time {
+  margin-bottom: 24px;
+  border: 1px solid var(--border);
+  padding: 12px 16px;
+}
+.wall-time > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.wall-time > summary h2 {
+  display: inline;
+  font-size: var(--text-lg);
+  margin: 0 8px 0 4px;
+}
+.wt-note {
+  max-width: 75ch;
+  margin: 8px 0 16px;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+/* ---- Controls --------------------------------------------------------- */
+.wt-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-bottom: 12px;
+}
+.wt-controls[hidden] { display: none; }
+.wt-controls .filter-group {
+  flex: 0 1 320px;
+  margin-bottom: 0;
+}
+/* The input has no fill of its own, so its border must reach 3:1. */
+.wt-controls .filter-input:not(:focus) { border-color: var(--muted); }
+.wt-controls .filter-input:hover:not(:focus) { border-color: var(--text); }
+.wt-controls .btn-ghost { height: 36px; }
+.wt-controls .btn-ghost[aria-pressed="true"],
+.wt-controls .btn-ghost[aria-pressed="true"]:hover {
+  background: var(--btn-bg-active);
+  border-color: var(--btn-bg-active);
+  color: var(--btn-fg-active);
+}
+/* One line box as tall as the controls keeps the count level with them. */
+.wt-controls .filter-count { min-height: 36px; line-height: 36px; }
+
+/* ---- Table ------------------------------------------------------------ */
+/* The table scrolls in its own box, so a long list does not push the source
+ * or the file table away, and a narrow page does not scroll sideways. The
+ * scroll padding keeps a focused link or header button clear of the sticky
+ * row and column. */
+.wt-scroll {
+  max-height: 420px;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding: 56px 0 0 280px;
+  border-top: 1px solid var(--border);
+}
+.wt-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.wt-table th,
+.wt-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  text-align: right;
+  white-space: nowrap;
+}
+.wt-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--header-bg);
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  vertical-align: bottom;
+}
+.wt-table th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 100%;
+  min-width: 200px;
+  max-width: 280px;
+  border-right: 1px solid var(--border);
+  text-align: left;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wt-table thead th:first-child { z-index: 2; }
+/* Links reach AA contrast on this surface, and not on `--surface-2`. */
+.wt-table tbody tr:hover > * { background: var(--header-bg); }
+.wt-name { font-family: var(--font-code); }
+.wt-loc {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.wt-share {
+  display: inline-block;
+  min-width: 4ch;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.wt-hot {
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  color: var(--amber-text);
+  font-family: var(--font-code);
+  font-size: 11px;
+}
+
+/* Sort buttons, added by wall-time.js. The arrow sits in the cell padding, so
+ * header text and values end on one edge. */
+.wt-sort {
+  position: relative;
+  appearance: none;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.wt-sort:hover { color: var(--text); text-decoration: underline; }
+.wt-sort::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 3px);
+  right: -10px;
+  width: 7px;
+  height: 6px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  opacity: 0;
+}
+[aria-sort] > .wt-sort { color: var(--text); }
+[aria-sort] > .wt-sort::after { opacity: 1; }
+[aria-sort="ascending"] > .wt-sort::after { transform: rotate(180deg); }
+
+/* ---- Histogram -------------------------------------------------------- */
+.wt-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+.wt-hist {
+  display: block;
+  width: 144px;
+  height: 24px;
+  margin-left: auto;
+  border-bottom: 1px solid var(--border-strong);
+}
+.wt-hist path { fill: var(--blue-text); }
+
+@media (max-width: 640px) {
+  .wall-time { padding: 12px; }
+  .wt-scroll { scroll-padding-left: 160px; }
+  .wt-table th:first-child { min-width: 144px; max-width: 160px; }
+  .wt-table th,
+  .wt-table td { padding: 8px; }
+}
+@media (forced-colors: active) {
+  .wt-hist path { fill: CanvasText; }
+  .wt-sort::after { background: ButtonText; }
+}
