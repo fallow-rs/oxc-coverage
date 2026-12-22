@@ -5,9 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_coverage_instrument::{
-    CompatProfile, FileCoverage, InstrumentOptions, RemapOptions, SourceMapStore, instrument,
-    remap_coverage, remap_coverage_map, remap_coverage_map_with_loader,
-    remap_coverage_map_with_options, remap_coverage_with_loader, remap_coverage_with_options,
+    CompatProfile, FileCoverage, InstrumentOptions, RemapOptions, SourceMapStore, SourceMaps,
+    instrument, remap_coverage, remap_coverage_map,
 };
 
 /// Three-line TypeScript file post type-strip, with an identity-line source map
@@ -51,7 +50,7 @@ fn compose_input_source_map_rewrites_path_and_positions() {
 #[test]
 fn compose_input_source_map_equals_instrument_then_remap() {
     // Eager compose must be bit-for-bit equal to instrument-without-compose
-    // followed by `remap_coverage_with_options` with `drop_unmapped: true`: the
+    // followed by `remap_coverage` with `drop_unmapped: true`: the
     // eager path drops unmapped positions unconditionally, because there is no
     // later remap opportunity. Given that, `remapCoverageMap` on an eager
     // result is a no-op. Every position in `three_line_inputs` maps cleanly, so
@@ -59,7 +58,7 @@ fn compose_input_source_map_equals_instrument_then_remap() {
     // `compose_input_source_map_drops_unmapped_positions` below. The
     // single-file remap keeps the caller's ids and does not fold entries that
     // land on one original location, so inputs where spans collapse compare
-    // against `remap_coverage_map_with_options` instead; see the
+    // against `remap_coverage_map` instead; see the
     // `compose_merges_*` tests below.
     let (intermediate, input_sm) = three_line_inputs();
 
@@ -80,9 +79,10 @@ fn compose_input_source_map_equals_instrument_then_remap() {
         &InstrumentOptions { input_source_map: Some(input_sm), ..InstrumentOptions::default() },
     )
     .unwrap();
-    let lazy = remap_coverage_with_options(
+    let lazy = remap_coverage(
         &lazy_instrumented.coverage_map,
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("lazy remap succeeds");
 
@@ -158,7 +158,11 @@ fn eager_and_lazy_for_map(
     .unwrap();
     let mut map = BTreeMap::new();
     map.insert("mod.ts".to_string(), lazy_instrumented.coverage_map);
-    let mut lazy = remap_coverage_map_with_options(&map, RemapOptions { drop_unmapped: true });
+    let mut lazy = remap_coverage_map(
+        &map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
     (eager, lazy.remove("src/app.ts"))
 }
 
@@ -280,9 +284,13 @@ fn compose_merges_logical_branches_fold_single_truthy_entry() {
     .unwrap();
     let mut map = BTreeMap::new();
     map.insert("mod.ts".to_string(), lazy_instrumented.coverage_map);
-    let lazy = remap_coverage_map_with_options(&map, RemapOptions { drop_unmapped: true })
-        .remove("src/app.ts")
-        .expect("lazy remap lands on the original path");
+    let lazy = remap_coverage_map(
+        &map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .remove("src/app.ts")
+    .expect("lazy remap lands on the original path");
 
     assert_eq!(
         serde_json::to_value(&eager.coverage_map.b_t).unwrap(),
@@ -570,9 +578,10 @@ fn compose_function_fold_conflict_drops_overlay() {
         },
     )
     .unwrap();
-    let lazy = remap_coverage_map_with_options(
+    let lazy = remap_coverage_map(
         &BTreeMap::from([("mod.ts".to_string(), lazy_instrumented.coverage_map)]),
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .remove("src/app.ts")
     .expect("lazy remap lands on the original path");
@@ -649,8 +658,12 @@ fn compose_input_source_map_drops_unmapped_positions() {
     // The bug shape, made explicit: WITHOUT dropping (the lazy default), the
     // unmapped statements are kept at their generated line numbers, which exceed
     // the original file's line count.
-    let lazy_kept =
-        remap_coverage(&plain_with_map(&intermediate, &input_sm)).expect("lazy remap succeeds");
+    let lazy_kept = remap_coverage(
+        &plain_with_map(&intermediate, &input_sm),
+        SourceMaps::Embedded,
+        RemapOptions::new(),
+    )
+    .expect("lazy remap succeeds");
     assert!(
         lazy_kept.statement_map.values().any(|loc| loc.start.line > original_line_count),
         "the keep-default lazy path strands unmapped statements past end-of-file"
@@ -658,9 +671,10 @@ fn compose_input_source_map_drops_unmapped_positions() {
 
     // The eager result equals the lazy path with `drop_unmapped`, which is the
     // drop policy both paths follow.
-    let lazy_dropped = remap_coverage_with_options(
+    let lazy_dropped = remap_coverage(
         &plain_with_map(&intermediate, &input_sm),
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("lazy drop remap succeeds");
     assert_eq!(
@@ -690,7 +704,7 @@ fn mapping_after_statement_inputs() -> (String, String) {
 fn compose_input_source_map_keeps_entries_deferred_drop_keeps() {
     // `getMapping` resolves a statement whose generated column precedes its
     // line's first mapping forward to that mapping, so both the eager gate and
-    // the deferred `remap_coverage_with_options(.., { drop_unmapped: true })`
+    // the deferred `remap_coverage` with `drop_unmapped: true`
     // path keep it.
     let (intermediate, input_sm) = mapping_after_statement_inputs();
 
@@ -710,9 +724,10 @@ fn compose_input_source_map_keeps_entries_deferred_drop_keeps() {
     )
     .unwrap();
 
-    let deferred = remap_coverage_with_options(
+    let deferred = remap_coverage(
         &plain_with_map(&intermediate, &input_sm),
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("deferred drop remap succeeds");
 
@@ -752,9 +767,10 @@ fn compose_input_source_map_uses_a_later_resolved_source_for_the_drop_gate() {
         },
     )
     .expect("eager instrumentation succeeds");
-    let deferred = remap_coverage_with_options(
+    let deferred = remap_coverage(
         &plain_with_map(intermediate, input_sm),
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("deferred remap accepts the later source");
 
@@ -1010,9 +1026,10 @@ fn compose_input_source_map_preserves_function_identity_overlay() {
         },
     )
     .unwrap();
-    let lazy = remap_coverage_with_options(
+    let lazy = remap_coverage(
         &lazy_instrumented.coverage_map,
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("lazy remap succeeds");
 
@@ -1127,18 +1144,32 @@ fn instrument_crate_reexports_deferred_remap_and_store_apis() {
         .unwrap()
         .coverage_map;
 
-    let remapped_one =
-        remap_coverage_with_loader(&plain, |_| Some(input_sm.clone())).expect("loader remap");
+    let remapped_one = remap_coverage(
+        &plain,
+        SourceMaps::Loader(&|_| Some(input_sm.clone())),
+        RemapOptions::new(),
+    )
+    .expect("loader remap");
     assert_eq!(remapped_one.path, "src/app.ts");
 
     let map = BTreeMap::from([("intermediate.js".to_string(), plain)]);
-    let remapped_map = remap_coverage_map_with_loader(&map, |_| Some(input_sm.clone()));
+    let remapped_map = remap_coverage_map(
+        &map,
+        SourceMaps::Loader(&|_| Some(input_sm.clone())),
+        RemapOptions::new(),
+    );
     assert!(remapped_map.contains_key("src/app.ts"));
-    assert!(remap_coverage_map(&map).contains_key("intermediate.js"));
+    assert!(
+        remap_coverage_map(&map, SourceMaps::Embedded, RemapOptions::new())
+            .contains_key("intermediate.js")
+    );
 
     let mut store = SourceMapStore::new();
     store.add_map_json("intermediate.js", &input_sm);
-    assert!(store.transform_coverage_map(&map).contains_key("src/app.ts"));
+    assert!(
+        remap_coverage_map(&map, SourceMaps::Store(&store), RemapOptions::new())
+            .contains_key("src/app.ts")
+    );
 }
 
 /// Istanbul names and records everything first and remaps later, so a dropped
@@ -1168,9 +1199,13 @@ function f(a) {
     .coverage_map;
     let raw = instrument(generated, "intermediate.js", &strict).unwrap().coverage_map;
     let map = BTreeMap::from([("intermediate.js".to_string(), raw)]);
-    let lazy = remap_coverage_map_with_options(&map, RemapOptions { drop_unmapped: true })
-        .remove("src/app.ts")
-        .expect("the mapped lines stay");
+    let lazy = remap_coverage_map(
+        &map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .remove("src/app.ts")
+    .expect("the mapped lines stay");
 
     let names = |coverage: &FileCoverage| {
         coverage.fn_map.values().map(|entry| entry.name.clone()).collect::<Vec<_>>()

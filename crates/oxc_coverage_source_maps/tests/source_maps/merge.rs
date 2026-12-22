@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_source_maps::{RemapOptions, remap_coverage_map_with_options};
+use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_map};
 
 use crate::fixtures::{generated_map, loc, mapped_full_shape_coverage};
 
@@ -16,8 +16,11 @@ fn map_remap_merges_same_source_collisions_by_location() {
     coverage_map.insert(first.path.clone(), first);
     coverage_map.insert(second.path.clone(), second);
 
-    let remapped =
-        remap_coverage_map_with_options(&coverage_map, RemapOptions { drop_unmapped: true });
+    let remapped = remap_coverage_map(
+        &coverage_map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
     let shared = remapped.get("src/shared.ts").expect("shared source survives");
 
     let expected_ids = vec!["0", "1", "2"];
@@ -84,8 +87,11 @@ fn collision_count_addition_saturates_at_u32_max() {
     coverage_map.insert(first.path.clone(), first);
     coverage_map.insert(second.path.clone(), second);
 
-    let remapped =
-        remap_coverage_map_with_options(&coverage_map, RemapOptions { drop_unmapped: true });
+    let remapped = remap_coverage_map(
+        &coverage_map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
     let shared = &remapped["src/shared.ts"];
     let id = shared
         .statement_map
@@ -120,8 +126,11 @@ fn conflicting_function_overlays_drop_the_optional_overlay() {
     coverage_map.insert(first.path.clone(), first);
     coverage_map.insert(second.path.clone(), second);
 
-    let remapped =
-        remap_coverage_map_with_options(&coverage_map, RemapOptions { drop_unmapped: true });
+    let remapped = remap_coverage_map(
+        &coverage_map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
     assert!(
         remapped["src/shared.ts"].x_fallow_function_map.is_none(),
         "an optional overlay is dropped instead of choosing a conflicting identity",
@@ -144,8 +153,11 @@ fn function_and_branch_merge_identities_match_istanbul() {
     coverage_map.insert(first.path.clone(), first);
     coverage_map.insert(second.path.clone(), second);
 
-    let remapped =
-        remap_coverage_map_with_options(&coverage_map, RemapOptions { drop_unmapped: true });
+    let remapped = remap_coverage_map(
+        &coverage_map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
     let shared = &remapped["src/shared.ts"];
     assert_eq!(shared.statement_map.len(), 3, "locations alone merge statements");
     assert_eq!(shared.fn_map.len(), 3, "function declarations define identity");
@@ -184,8 +196,11 @@ fn statement_only_collision_does_not_erase_complete_function_overlay() {
         coverage_map.insert(full.path.clone(), full);
         coverage_map.insert(statement_only.path.clone(), statement_only);
 
-        let remapped =
-            remap_coverage_map_with_options(&coverage_map, RemapOptions { drop_unmapped: true });
+        let remapped = remap_coverage_map(
+            &coverage_map,
+            SourceMaps::Embedded,
+            RemapOptions::new().with_drop_unmapped(true),
+        );
         let shared = &remapped["src/shared.ts"];
         assert_eq!(
             shared

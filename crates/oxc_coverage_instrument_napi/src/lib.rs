@@ -27,7 +27,7 @@ use napi::bindgen_prelude::Either;
 use napi_derive::napi;
 use oxc_coverage_instrument::{
     CompatProfile as CoreCompatProfile, DecoratorMode,
-    InstrumentSourceType as CoreInstrumentSourceType, RemapOptions as CoreRemapOptions,
+    InstrumentSourceType as CoreInstrumentSourceType, RemapOptions as CoreRemapOptions, SourceMaps,
     WallTimeOptions as CoreWallTimeOptions,
 };
 
@@ -438,7 +438,8 @@ pub fn remap_coverage_map(
     let parsed = oxc_coverage_instrument::parse_coverage_map(&coverage_json)
         .map_err(|e| invalid_coverage_json_error(&coverage_json, e))?;
     let core_options = core_remap_options_from(options);
-    let remapped = oxc_coverage_instrument::remap_coverage_map_with_options(&parsed, core_options);
+    let remapped =
+        oxc_coverage_instrument::remap_coverage_map(&parsed, SourceMaps::Embedded, core_options);
     serde_json::to_string(&remapped).map_err(generic_failure)
 }
 
@@ -476,7 +477,11 @@ pub fn remap_coverage_map_with_loader(
             store.add_map_json(path.clone(), json);
         }
     }
-    let remapped = store.transform_coverage_map_with_options(&parsed, core_options);
+    let remapped = oxc_coverage_instrument::remap_coverage_map(
+        &parsed,
+        SourceMaps::Store(&store),
+        core_options,
+    );
     serde_json::to_string(&remapped).map_err(generic_failure)
 }
 
@@ -648,9 +653,8 @@ fn decorator_mode_from_flags(experimental: bool, metadata: bool) -> napi::Result
 }
 
 fn core_remap_options_from(options: Option<RemapOptions>) -> CoreRemapOptions {
-    CoreRemapOptions {
-        drop_unmapped: options.and_then(|options| options.drop_unmapped).unwrap_or(false),
-    }
+    CoreRemapOptions::new()
+        .with_drop_unmapped(options.and_then(|options| options.drop_unmapped).unwrap_or(false))
 }
 
 fn core_instrument_options_from(

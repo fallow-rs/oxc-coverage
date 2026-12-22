@@ -693,7 +693,6 @@ pub fn instrument(
     let source_map = emitted.source_map.as_deref().map(|sm| {
         oxc_coverage_source_maps::finalize_generated_source_map(
             sm,
-            None,
             prepared_input_source_map.as_ref().filter(|_| options.compose_output_source_map),
             options.input_source_map.as_deref().filter(|_| options.compose_output_source_map),
         )

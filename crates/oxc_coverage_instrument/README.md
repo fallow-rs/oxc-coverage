@@ -28,10 +28,11 @@ to pull in SWC or Babel.
 | Pragmas | `istanbul`, `v8`, and `c8` `ignore next/if/else/file/start/stop` |
 
 On top of instrumentation, the crate re-exports the rest of the suite:
-`remap_coverage` and friends from `oxc_coverage_source_maps`, `v8_to_istanbul`
-from the V8 converter, and `FileCoverage`, `Location`, `Position`, and
-`parse_coverage_map` from `oxc_coverage_types`. A consumer on the default path
-therefore needs one dependency.
+`remap_coverage`, `remap_coverage_to_map`, and `remap_coverage_map` from
+`oxc_coverage_source_maps`, `v8_to_istanbul` from the V8 converter, and
+`FileCoverage`, `Location`, `Position`, and `parse_coverage_map` from
+`oxc_coverage_types`. A consumer on the default path therefore needs one
+dependency.
 
 ## Architecture
 
@@ -161,21 +162,20 @@ original source path, carries original-source positions, and has no
 `inputSourceMap`. The runtime `__coverage__` baked into the emitted code is keyed
 the same way, so a later remap is a no-op.
 
-An entry drops exactly when the lazy path with `RemapOptions { drop_unmapped:
-true }` would drop it: both resolve each span through the same `getMapping`
-lookup, so a statement whose generated column sits just before its line's first
-mapping is kept by both. Dropping is unconditional here, because the eager path
+An entry drops exactly when the lazy path with
+`RemapOptions::new().with_drop_unmapped(true)` would drop it: both resolve each
+span through the same `getMapping` lookup, so a statement whose generated column
+sits just before its line's first mapping is kept by both. Dropping is unconditional here, because the eager path
 bakes positions into the runtime `__coverage__` literal with no later remap
 opportunity, and an unmapped entry would otherwise be stranded at a generated
 coordinate past the end of the original file.
 
 The composed result therefore keeps the same surviving entries at the same
 original-source positions as instrument-without-compose followed by
-`remap_coverage_with_options(.., RemapOptions { drop_unmapped: true })`, and the
+`remap_coverage` with `RemapOptions::new().with_drop_unmapped(true)`, and the
 two are byte-identical when nothing drops. When entries do drop, eager
 composition and the map-level remap APIs renumber the surviving ids contiguously,
-while the single-file `remap_coverage_with_options` preserves original ids
-including gaps. Istanbul treats the two shapes as equivalent, because it merges
+while the single-file `remap_coverage` preserves original ids including gaps. Istanbul treats the two shapes as equivalent, because it merges
 entries by location.
 
 When the input map is unusable (no declared source, or it fails to parse),

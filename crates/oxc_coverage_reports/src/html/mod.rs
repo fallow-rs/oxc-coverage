@@ -63,7 +63,7 @@ use std::io;
 use std::path::{Component, Path};
 
 use oxc_coverage_report::{CoverageMap, NodeKind, ReportNode, summarize};
-use oxc_coverage_source_maps::remap_coverage_map;
+use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_map};
 use rayon::prelude::*;
 
 use assets::{BASE_CSS, BASE_JS, COVERAGE_TOKENS_CSS};
@@ -134,7 +134,7 @@ fn write_report(
     // this function ever re-serializes a raw `FileCoverage`.
     let remapped;
     let report_map = if coverage_map.values().any(|coverage| coverage.input_source_map.is_some()) {
-        remapped = remap_coverage_map(coverage_map);
+        remapped = remap_coverage_map(coverage_map, SourceMaps::Embedded, RemapOptions::new());
         &remapped
     } else {
         coverage_map

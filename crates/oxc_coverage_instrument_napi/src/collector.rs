@@ -29,7 +29,7 @@ use serde_json::value::RawValue;
 use crate::ignored_lines::{IgnoredLines, LineHints};
 
 /// Entries without a mapping are left out, as `istanbul-lib-source-maps` does.
-const REMAP_OPTIONS: RemapOptions = RemapOptions { drop_unmapped: true };
+const REMAP_OPTIONS: RemapOptions = RemapOptions::new().with_drop_unmapped(true);
 
 /// The rule that Vitest's own providers use.
 pub const RANGE_ENDS: RangeEnds = RangeEnds::Exact;
