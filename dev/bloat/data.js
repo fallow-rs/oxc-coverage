@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797926939922,
+  "lastUpdate": 1797927375768,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "466d517113e916bef7e10cb3b36e9d1bc1e836f3",
-          "message": "chore(deps): bump oxc_sourcemap to 7.0.0\n\n* chore(deps): bump oxc_sourcemap from 6.1.1 to 7.0.0 in the oxc group\n\nBumps the oxc group with 1 update: [oxc_sourcemap](https://github.com/oxc-project/oxc-sourcemap).\n\n\nUpdates `oxc_sourcemap` from 6.1.1 to 7.0.0\n- [Release notes](https://github.com/oxc-project/oxc-sourcemap/releases)\n- [Changelog](https://github.com/oxc-project/oxc-sourcemap/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/oxc-project/oxc-sourcemap/compare/v6.1.1...v7.0.0)\n\n---\nupdated-dependencies:\n- dependency-name: oxc_sourcemap\n  dependency-version: 7.0.0\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n  dependency-group: oxc\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\n\n* fix: adapt oxc sourcemap bump\n\n---------\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Bart Waardenburg <bart@waardenburg.dev>",
-          "timestamp": "2026-06-10T09:33:09+02:00",
-          "tree_id": "401f81d834c25aed70caee8f72ef37d4ad7ca1fb",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/466d517113e916bef7e10cb3b36e9d1bc1e836f3"
-        },
-        "date": 1781076943223,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86443928,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2894,6 +2865,35 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/39195b6e9aa46f2aa2db4a2b0e717976dde1eb9a"
         },
         "date": 1797926938989,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 106080784,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a0151594cd21121f9c96ccabe1d724c8c2eb9d1f",
+          "message": "chore(deps): bump the napi group with 3 updates (#375)\n\nBumps the napi group with 3 updates in the / directory: [napi](https://github.com/napi-rs/napi-rs), [napi-build](https://github.com/napi-rs/napi-rs) and [napi-derive](https://github.com/napi-rs/napi-rs).\n\n\nUpdates `napi` from 3.16.2 to 3.17.0\n- [Release notes](https://github.com/napi-rs/napi-rs/releases)\n- [Commits](https://github.com/napi-rs/napi-rs/compare/napi-v3.16.2...napi-v3.17.0)\n\nUpdates `napi-build` from 2.6.0 to 2.7.0\n- [Release notes](https://github.com/napi-rs/napi-rs/releases)\n- [Commits](https://github.com/napi-rs/napi-rs/compare/napi-build-v2.6.0...napi-build-v2.7.0)\n\nUpdates `napi-derive` from 3.7.1 to 3.8.0\n- [Release notes](https://github.com/napi-rs/napi-rs/releases)\n- [Commits](https://github.com/napi-rs/napi-rs/compare/napi-derive-v3.7.1...napi-derive-v3.8.0)\n\n---\nupdated-dependencies:\n- dependency-name: napi\n  dependency-version: 3.16.3\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: napi\n- dependency-name: napi-build\n  dependency-version: 2.7.0\n  dependency-type: direct:production\n  update-type: version-update:semver-minor\n  dependency-group: napi\n- dependency-name: napi-derive\n  dependency-version: 3.7.2\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: napi\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-22T09:13:22+01:00",
+          "tree_id": "8f9e178cc8b620d03fe1e5d0aaeb664badc0d26e",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/a0151594cd21121f9c96ccabe1d724c8c2eb9d1f"
+        },
+        "date": 1797927375120,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
