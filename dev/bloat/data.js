@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797941023638,
+  "lastUpdate": 1797941580340,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "203673da4f929e43ae4cb0905c691ca65e62ea12",
-          "message": "perf: restore v8 range ordering",
-          "timestamp": "2026-06-17T21:06:22+02:00",
-          "tree_id": "421ba1d4516ee4dbf7ff695bc438fe4e3da9c2b4",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/203673da4f929e43ae4cb0905c691ca65e62ea12"
-        },
-        "date": 1781723320011,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970112,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,35 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 109289456,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "608e0376703d7dde779f5d26782d6e0ce1a88975",
+          "message": "feat(napi): add Vitest coverage providers with a native merge (#404)\n\n* fix(v8): count a statement from the range at its start\n\nV8 can end a range inside a statement, for example before the last arm of a conditional return after a throw. The count then came from the outer range. A statement whose value is a function took the number of calls.\n\n* feat(source-maps): add exact range ends\n\nRangeEnds::Exact follows @vitest/istanbul-lib-source-maps 2. The default stays the rule of istanbul-lib-source-maps 5.\n\n* feat(instrument): add options for a Vite host\n\nAdd v8_to_istanbul_with_options, compose_output_source_map, range_ends, and the coverage hash in the result. An eager composition now numbers anonymous functions as the deferred remap does, and it drops an if that has only its implicit else left.\n\n* feat(napi): add the Vitest coverage providers and a native collector\n\n* test: compare the coverage providers with the Vitest providers\n\nThe example runs in CI. The real-project benchmark can install a packed branch build and measure both providers.\n\n* test: fix the provider checks for CI\n\n* fix(v8): count a curried arrow from its own range\n\nThe body of (a) => (b) => a + b has the range of the inner arrow, so the outer function took the count of the inner one. Also keep synthetic nodes out of the ignored Vite code, and use the HTML report of Vitest by default.\n\n* fix(v8): count both arms of a conditional that awaits\n\nV8 gives one range for both arms when the first arm ends with an await and\nthe arms ran equally often. The first arm got the count of the parent, and\nthe second arm got 0. Each arm now gets the count of that range.\n\nA script that is one statement gets the count of the script range again.\n\n* test: compare lcov branches by order and install the provider peers\n\n* docs: describe the Vitest coverage providers in the README\n\n* refactor(instrument): name the line and column span type\n\n* fix(v8): count a default function value from its own calls\n\nA default value that is a function got the call count of the outer function,\nalso when no call used the default. It now gets its own call count, which is\nwhat @vitest/coverage-v8 reports.\n\n* fix(napi): use new ignore comments and file URL sources in the providers\n\n- A watch rerun uses the ignore comments of the changed source, also when\n  the code around them is the same.\n- A source map can name its sources by file URL or with a sourceRoot.\n- A report with the file name \"-\" goes to the terminal.\n\n* test: compare thresholds with Vitest and measure the JSON time\n\n* test: build the collector options in one expression\n\n* docs: add the measurements of the Vitest coverage providers\n\n* perf(v8): find the range of a location with an index\n\nEach statement, function and branch arm scanned the list of all V8 ranges.\nThe rules for a statement and for a function read more of that list, so the\nconversion of a large script became up to 3 times slower. A segment tree over\nthe range offsets now gives the first match without a scan.\n\n* perf(v8): find ranges by their start instead of with a segment tree\n\nThe segment tree made small scripts slower, because it took longer to build\nthan the lookups took. The ranges are now in order of their start. A lookup\ngoes back from the offset and skips the ranges that end before it.",
+          "timestamp": "2026-12-22T13:11:07+01:00",
+          "tree_id": "16b8763b706cf2742992e003d5855f126d0fe3c6",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/608e0376703d7dde779f5d26782d6e0ce1a88975"
+        },
+        "date": 1797941579868,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 109314112,
             "unit": "bytes"
           }
         ]
