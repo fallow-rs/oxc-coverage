@@ -299,6 +299,51 @@ fn report_fail_under_renders_then_exits_two_when_lines_are_low() {
 }
 
 #[test]
+fn report_counts_and_lists_files_with_one_normalized_path() {
+    let cov = write_temp(
+        "report_path_identity_cov.json",
+        r#"{
+          "/src/x.js":{"path":"/src/x.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":5}}},"fnMap":{},"branchMap":{},"s":{"0":0},"f":{},"b":{}},
+          "src/x.js":{"path":"src/x.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":5}}},"fnMap":{},"branchMap":{},"s":{"0":1},"f":{},"b":{}}
+        }"#,
+    );
+    let run = |format: &str| {
+        let out = cli()
+            .args(["report", "--fail-under", "90", "--format", format])
+            .arg(&cov)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(2), "{format}: {stderr}");
+        assert!(stderr.contains("coverage 50.00% is below"), "{format}: {stderr}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    assert!(run("text-summary").contains("Lines        : 50% ( 1/2 )"));
+    let text = run("text");
+    assert!(text.contains(" x.js ") && text.contains(" x.js (2) "), "got:\n{text}");
+    let lcov = run("lcov");
+    assert!(lcov.contains("SF:/src/x.js\n") && lcov.contains("SF:src/x.js\n"), "got:\n{lcov}");
+    assert_eq!(run("cobertura").matches("<class ").count(), 2);
+    let summary: serde_json::Value = serde_json::from_str(&run("json-summary")).unwrap();
+    assert_eq!(summary["/src/x.js"]["lines"]["covered"], 0);
+    assert_eq!(summary["src/x.js"]["lines"]["covered"], 1);
+
+    let out_dir = temp_path("html_path_identity");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let html = cli()
+        .args(["report", "--format", "html", "--output-dir"])
+        .arg(&out_dir)
+        .arg(&cov)
+        .output()
+        .unwrap();
+    assert!(html.status.success(), "stderr: {}", String::from_utf8_lossy(&html.stderr));
+    let first = std::fs::read_to_string(out_dir.join("x.js.html")).unwrap();
+    let second = std::fs::read_to_string(out_dir.join("x.js (2).html")).unwrap();
+    assert!(first.contains("0/1") && second.contains("1/1"), "each file has its own page");
+}
+
+#[test]
 fn report_fail_under_passes_when_lines_meet_floor() {
     let cov = write_temp("report_fail_under_pass_cov.json", SAMPLE_COVERAGE);
     let out = cli()

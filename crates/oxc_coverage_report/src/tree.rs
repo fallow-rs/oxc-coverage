@@ -7,7 +7,9 @@ use oxc_coverage_types::FileCoverage;
 /// carrying the originating [`FileCoverage`].
 #[derive(Debug, Clone)]
 pub struct ReportNode {
-    /// Short display name (last path component, or `""` for the root).
+    /// Short display name: the last path component, or `""` for the root.
+    /// Files with the same normalized path get a number, as
+    /// [`summarize`](crate::summarize) describes.
     pub name: String,
     /// Path relative to the tree root, joined with forward slashes.
     pub relative_path: String,

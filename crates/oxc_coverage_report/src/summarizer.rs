@@ -6,6 +6,10 @@
 //!
 //! Only `/` is treated as a separator. A Windows-style `\` path stays a single
 //! segment, producing a flat tree rather than an incorrect one.
+//!
+//! A path is the list of its non-empty segments, as in `istanbul-lib-report`, so
+//! two keys such as `/src/x.js` and `src/x.js` can give the same path. Each key
+//! still gets its own leaf: see [`summarize`] for the names of these leaves.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +24,18 @@ use crate::tree::{NodeKind, ReportNode};
 /// [`oxc_coverage_types::parse_coverage_map`] returns.
 pub type CoverageMap = BTreeMap<String, FileCoverage>;
 
+/// Name of the leaf for a key without a path segment, such as `""` or `"/"`.
+const UNNAMED: &str = "(unnamed)";
+
 /// Build a folder/file tree from a flat [`CoverageMap`].
+///
+/// Every key of `map` becomes one leaf and counts in the totals. When several
+/// keys normalize to one path, the first key in map order keeps the plain name.
+/// The others get a number: `/src/x.js` shows as `x.js`, and `src/x.js` shows as
+/// `x.js (2)`. The number skips a name that another file in the folder owns. So
+/// `relative_path` is unique among the files of the tree. The
+/// [`FileCoverage::path`] of each leaf stays as recorded. A key without a path
+/// segment shows as `(unnamed)`.
 ///
 /// The returned root has `name = ""` and `relative_path = ""`, and each
 /// [`FileCoverage`] is cloned into its leaf node. An empty input yields a
@@ -47,48 +62,65 @@ pub fn summarize(map: &CoverageMap) -> ReportNode {
     build_node(String::new(), String::new(), root)
 }
 
+/// Non-empty segments of `path`. The result has at least one segment.
 fn split_path(path: &str) -> Vec<&str> {
-    path.split('/').filter(|s| !s.is_empty()).collect()
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() { vec![UNNAMED] } else { segments }
 }
 
+/// Number of leading folder segments that all `paths` share.
+///
+/// The shortest path sets the limit, so each path keeps its leaf segment. The
+/// first path is not always the shortest: `/a/b/x.js` sorts before `a/b`.
 fn common_prefix_len(paths: &[Vec<&str>]) -> usize {
-    if paths.is_empty() {
+    let Some(first) = paths.first() else {
         return 0;
-    }
-    let first = &paths[0];
-    // Leave at least the leaf segment so a single-file input still has a name.
-    let max_prefix = first.len().saturating_sub(1);
-    let mut len = 0;
-    while len < max_prefix {
-        let seg = first[len];
-        if !paths.iter().all(|p| p.get(len).copied() == Some(seg)) {
-            break;
-        }
-        len += 1;
-    }
-    len
+    };
+    let max_prefix = paths.iter().map(Vec::len).min().unwrap_or(0).saturating_sub(1);
+    (0..max_prefix)
+        .take_while(|&index| paths.iter().all(|path| path[index] == first[index]))
+        .count()
 }
 
 #[derive(Default)]
 struct FolderBuilder {
     subfolders: BTreeMap<String, FolderBuilder>,
-    files: BTreeMap<String, FileCoverage>,
+    /// Files by leaf name. Keys that normalize to one path share an entry, in
+    /// map order.
+    files: BTreeMap<String, Vec<FileCoverage>>,
 }
 
-fn insert(folder: &mut FolderBuilder, segments: &[&str], file: FileCoverage) {
-    match segments {
-        // Unreachable: `prefix_len` is bounded by `paths[0].len() - 1`, and a
-        // strict segment-prefix of `paths[0]` would sort before it in the
-        // `BTreeMap`, so no path is shorter than the prefix.
-        [] => {}
-        [leaf] => {
-            folder.files.insert((*leaf).to_owned(), file);
-        }
-        [head, rest @ ..] => {
-            let child = folder.subfolders.entry((*head).to_owned()).or_default();
-            insert(child, rest, file);
+fn insert(root: &mut FolderBuilder, segments: &[&str], file: FileCoverage) {
+    let (leaf, folders) =
+        segments.split_last().expect("the common prefix excludes the leaf segment of every path");
+    let mut folder = root;
+    for name in folders {
+        folder = folder.subfolders.entry((*name).to_owned()).or_default();
+    }
+    folder.files.entry((*leaf).to_owned()).or_default().push(file);
+}
+
+/// Give each file of one folder its own name, in name order.
+fn name_files(mut files: BTreeMap<String, Vec<FileCoverage>>) -> Vec<(String, FileCoverage)> {
+    let mut named = Vec::with_capacity(files.len());
+    while let Some((name, coverages)) = files.pop_first() {
+        let mut ordinals = 2_u32..;
+        for (index, coverage) in coverages.into_iter().enumerate() {
+            // A numbered name sorts after `name`, so a file that owns it is
+            // still in `files`.
+            let unique = if index == 0 {
+                name.clone()
+            } else {
+                ordinals
+                    .by_ref()
+                    .map(|ordinal| format!("{name} ({ordinal})"))
+                    .find(|candidate| !files.contains_key(candidate))
+                    .expect("a finite folder leaves a number free")
+            };
+            named.push((unique, coverage));
         }
     }
+    named
 }
 
 fn join(parent: &str, segment: &str) -> String {
@@ -106,7 +138,7 @@ fn build_node(name: String, rel: String, folder: FolderBuilder) -> ReportNode {
         summary.merge(&child.summary);
         children.push(child);
     }
-    for (file_name, coverage) in folder.files {
+    for (file_name, coverage) in name_files(folder.files) {
         let file_rel = join(&rel, &file_name);
         let file_summary = CoverageSummary::from_file(&coverage);
         summary.merge(&file_summary);
@@ -200,5 +232,63 @@ mod tests {
         let map = parse_coverage_map(&json).unwrap();
         let root = summarize(&map);
         assert_eq!(root.summary.statements, crate::Metric::new(2, 1));
+    }
+
+    /// Relative path, coverage path, and covered statements of each file.
+    fn leaves(node: &ReportNode) -> Vec<(&str, &str, u32)> {
+        node.file_coverage().map_or_else(
+            || node.children().iter().flat_map(leaves).collect(),
+            |coverage| {
+                vec![(
+                    node.relative_path.as_str(),
+                    coverage.path.as_str(),
+                    node.summary.statements.covered,
+                )]
+            },
+        )
+    }
+
+    #[test]
+    fn keys_with_one_normalized_path_stay_separate_files() {
+        let paths = ["/a/x.js", "a//x.js", "a/x.js", "a/x.js (2)", "b/y.js"];
+        let entries: Vec<String> = paths
+            .iter()
+            .map(|path| format!("\"{path}\":{}", empty_file(path, path.starts_with("a//"))))
+            .collect();
+        let map = parse_coverage_map(&format!("{{{}}}", entries.join(","))).unwrap();
+        let root = summarize(&map);
+        assert_eq!(
+            leaves(&root),
+            [
+                ("a/x.js", "/a/x.js", 0),
+                ("a/x.js (3)", "a//x.js", 1),
+                ("a/x.js (4)", "a/x.js", 0),
+                ("a/x.js (2)", "a/x.js (2)", 0),
+                ("b/y.js", "b/y.js", 0),
+            ]
+        );
+        assert_eq!(root.summary.lines, crate::Metric::new(5, 1));
+    }
+
+    #[test]
+    fn a_path_shorter_than_the_first_one_keeps_its_leaf() {
+        let json = format!(
+            "{{\"/a/b/x.js\":{},\"a/b\":{}}}",
+            empty_file("/a/b/x.js", false),
+            empty_file("a/b", true)
+        );
+        let map = parse_coverage_map(&json).unwrap();
+        let root = summarize(&map);
+        assert_eq!(leaves(&root), [("b/x.js", "/a/b/x.js", 0), ("b", "a/b", 1)]);
+        assert_eq!(root.summary.lines, crate::Metric::new(2, 1));
+    }
+
+    #[test]
+    fn keys_without_a_path_segment_count_in_the_totals() {
+        let json = format!("{{\"\":{},\"/\":{}}}", empty_file("", false), empty_file("/", true));
+        let map = parse_coverage_map(&json).unwrap();
+        let root = summarize(&map);
+        assert_eq!(leaves(&root), [("(unnamed)", "", 0), ("(unnamed) (2)", "/", 1)]);
+        assert_eq!(root.summary.lines, crate::Metric::new(2, 1));
     }
 }
