@@ -53,7 +53,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         {
             return name;
         }
-        format!("(anonymous_{})", self.fn_map.len())
+        format!("(anonymous_{})", self.function_count)
     }
 }
 

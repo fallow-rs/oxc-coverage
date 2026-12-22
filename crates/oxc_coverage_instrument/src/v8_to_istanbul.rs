@@ -18,7 +18,7 @@ use oxc_coverage_v8::{
     extract_inline_source_map,
 };
 
-use crate::instrument::collect_for_v8_to_istanbul;
+use crate::instrument::{InstrumentSourceType, collect_for_v8_to_istanbul};
 
 /// Errors produced by the V8-to-Istanbul conversion.
 #[derive(Debug)]
@@ -36,6 +36,94 @@ impl std::fmt::Display for V8ToIstanbulError {
 }
 
 impl std::error::Error for V8ToIstanbulError {}
+
+/// Options for [`v8_to_istanbul_with_options`].
+///
+/// ```
+/// use oxc_coverage_instrument::V8ToIstanbulOptions;
+///
+/// let options = V8ToIstanbulOptions::default().with_wrapper_length_utf16(62);
+/// assert!(options.track_optional_chain);
+/// ```
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct V8ToIstanbulOptions {
+    /// The UTF-16 length of the wrapper before the source, for producers that
+    /// report wrapper-shifted ranges. Defaults to `0`.
+    pub wrapper_length_utf16: u32,
+    /// Explicit parser source type. When unset, infer it from the filename.
+    pub source_type: Option<InstrumentSourceType>,
+    /// Record receiver-safe optional chains (`?.`) as `optional-chain`
+    /// branches. Defaults to `true`.
+    pub track_optional_chain: bool,
+    /// Record `||=`, `&&=` and `??=` as `binary-expr` branches. V8 has no
+    /// range for the right side, so that arm never has a hit. Defaults to
+    /// `true`.
+    pub track_logical_assignment: bool,
+    /// Class method names to leave out of the coverage.
+    pub ignore_class_methods: Vec<String>,
+    /// Leave out the code that Vite adds to a module: rewritten imports and
+    /// exports, the `import.meta.env` assignment, and in-source tests
+    /// (`if (import.meta.vitest)`). Defaults to `false`.
+    pub ignore_vite_code: bool,
+}
+
+impl Default for V8ToIstanbulOptions {
+    fn default() -> Self {
+        Self {
+            wrapper_length_utf16: 0,
+            source_type: None,
+            track_optional_chain: true,
+            track_logical_assignment: true,
+            ignore_class_methods: Vec::new(),
+            ignore_vite_code: false,
+        }
+    }
+}
+
+impl V8ToIstanbulOptions {
+    /// Set [`V8ToIstanbulOptions::wrapper_length_utf16`].
+    #[must_use]
+    pub const fn with_wrapper_length_utf16(mut self, wrapper_length_utf16: u32) -> Self {
+        self.wrapper_length_utf16 = wrapper_length_utf16;
+        self
+    }
+
+    /// Set [`V8ToIstanbulOptions::source_type`].
+    #[must_use]
+    pub const fn with_source_type(mut self, source_type: Option<InstrumentSourceType>) -> Self {
+        self.source_type = source_type;
+        self
+    }
+
+    /// Set [`V8ToIstanbulOptions::track_optional_chain`].
+    #[must_use]
+    pub const fn with_track_optional_chain(mut self, track: bool) -> Self {
+        self.track_optional_chain = track;
+        self
+    }
+
+    /// Set [`V8ToIstanbulOptions::track_logical_assignment`].
+    #[must_use]
+    pub const fn with_track_logical_assignment(mut self, track: bool) -> Self {
+        self.track_logical_assignment = track;
+        self
+    }
+
+    /// Set [`V8ToIstanbulOptions::ignore_class_methods`].
+    #[must_use]
+    pub fn with_ignore_class_methods(mut self, names: Vec<String>) -> Self {
+        self.ignore_class_methods = names;
+        self
+    }
+
+    /// Set [`V8ToIstanbulOptions::ignore_vite_code`].
+    #[must_use]
+    pub const fn with_ignore_vite_code(mut self, ignore: bool) -> Self {
+        self.ignore_vite_code = ignore;
+        self
+    }
+}
 
 /// Convert V8 function coverage into Istanbul `FileCoverage`.
 ///
@@ -124,17 +212,8 @@ pub fn v8_to_istanbul_with_loader<L>(
 where
     L: Fn(&str) -> Option<String>,
 {
-    let collected = collect_for_v8_to_istanbul(source, filename)
-        .map_err(|e| V8ToIstanbulError::Parse(e.to_string()))?;
-    let mut file_coverage = collected.coverage_map;
-    apply_v8_coverage_with_class_members(
-        &mut file_coverage,
-        source,
-        functions,
-        wrapper_length_utf16,
-        &collected.arm_body_byte_spans,
-        &collected.class_members,
-    );
+    let options = V8ToIstanbulOptions::default().with_wrapper_length_utf16(wrapper_length_utf16);
+    let mut file_coverage = v8_to_istanbul_with_options(source, filename, functions, &options)?;
 
     if file_coverage.input_source_map.is_none() {
         if let Some(inline_map) = extract_inline_source_map(source) {
@@ -146,5 +225,32 @@ where
         }
     }
 
+    Ok(file_coverage)
+}
+
+/// Like [`v8_to_istanbul`], with a [`V8ToIstanbulOptions`] argument. It does
+/// not read the `sourceMappingURL` trailer: a host that passes options has the
+/// source map, and sets `inputSourceMap` itself.
+///
+/// # Errors
+///
+/// Returns [`V8ToIstanbulError::Parse`] if `source` cannot be parsed.
+pub fn v8_to_istanbul_with_options(
+    source: &str,
+    filename: &str,
+    functions: &[V8FunctionCoverage],
+    options: &V8ToIstanbulOptions,
+) -> Result<FileCoverage, V8ToIstanbulError> {
+    let collected = collect_for_v8_to_istanbul(source, filename, options)
+        .map_err(|e| V8ToIstanbulError::Parse(e.to_string()))?;
+    let mut file_coverage = collected.coverage_map;
+    apply_v8_coverage_with_class_members(
+        &mut file_coverage,
+        source,
+        functions,
+        options.wrapper_length_utf16,
+        &collected.arm_body_byte_spans,
+        &collected.class_members,
+    );
     Ok(file_coverage)
 }

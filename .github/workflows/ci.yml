@@ -619,6 +619,44 @@ jobs:
         working-directory: examples/${{ matrix.example }}
         run: npm run verify
 
+  vitest-provider-example:
+    # Compares the custom coverage providers with the providers of Vitest on
+    # one fixture project. The packed package replaces the linked one, because
+    # Vitest cannot load a linked provider in a happy-dom project.
+    name: Vitest provider example (node ${{ matrix.node }})
+    needs: vitest-example-binding
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Download binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: vitest-example-binding
+          path: crates/oxc_coverage_instrument_napi
+
+      # Same resolver choice as the Vitest TypeScript example job.
+      - name: Install example deps
+        working-directory: examples/vitest-provider
+        run: |
+          npm install --legacy-peer-deps
+          npm install --legacy-peer-deps --no-save "$(node ../../scripts/pack-local-package.mjs "$RUNNER_TEMP/package")"
+
+      - name: Verify the providers
+        working-directory: examples/vitest-provider
+        run: npm run verify
+
   karma-example:
     # Runs examples/karma in headless Chrome three times: with karma-coverage's
     # default instrumenter, with the oxc-coverage-instrument adapter, and with
@@ -957,6 +995,7 @@ jobs:
       - vitest-example-binding
       - vitest-typescript-example
       - vitest-examples
+      - vitest-provider-example
       - karma-example
       - jest-babel-example
       - native-vs-wasm-parity

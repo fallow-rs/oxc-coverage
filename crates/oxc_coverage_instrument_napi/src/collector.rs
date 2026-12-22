@@ -1,0 +1,700 @@
+//! Coverage accumulator for a test runner that instruments files in one
+//! process and runs them in many workers.
+//!
+//! The runner's main process keeps one [`Collector`]. The location maps of an
+//! instrumented file stay here, so a worker only writes its hit counters. The
+//! path and the hash of the coverage object connect the two.
+//!
+//! Coverage is added in groups. Files of one group that share an original
+//! source merge by location. [`Collector::finish_group`] then adds the group to
+//! the total with `istanbul-lib-coverage` merge semantics.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
+
+use oxc_coverage_instrument::{
+    FileCoverage, InstrumentOptions, InstrumentResult, PositionRemapper, RangeEnds, RemapOptions,
+    V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, instrument,
+    v8_to_istanbul_with_options,
+};
+use oxc_coverage_report::CoverageMap;
+use oxc_coverage_source_maps::insert_or_merge_coverage;
+use oxc_coverage_types::{Location, MergeableCoverageMap, UnknownColumns, merge_coverage_map};
+use oxc_coverage_v8::merge_script_functions;
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
+use crate::ignored_lines::{IgnoredLines, LineHints};
+
+/// Entries without a mapping are left out, as `istanbul-lib-source-maps` does.
+const REMAP_OPTIONS: RemapOptions = RemapOptions { drop_unmapped: true };
+
+/// The rule that Vitest's own providers use.
+pub const RANGE_ENDS: RangeEnds = RangeEnds::Exact;
+
+/// Coverage that the collector cannot read.
+#[derive(Debug)]
+pub enum CollectorError {
+    /// The input is not the expected JSON.
+    Json(serde_json::Error),
+    /// The counters of a file do not fit the location maps of that file.
+    CounterMismatch(String),
+}
+
+impl fmt::Display for CollectorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Json(error) => write!(f, "invalid coverage data: {error}"),
+            Self::CounterMismatch(path) => {
+                write!(f, "the counters for {path} do not match its location maps")
+            }
+        }
+    }
+}
+
+impl From<serde_json::Error> for CollectorError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json(error)
+    }
+}
+
+/// The hit counters of one file, in ascending id order.
+#[derive(Debug, Default, Deserialize)]
+struct Counters {
+    s: Vec<u64>,
+    f: Vec<u64>,
+    b: Vec<Vec<u64>>,
+}
+
+impl Counters {
+    fn add(&mut self, other: &Self) {
+        add_counts(&mut self.s, &other.s);
+        add_counts(&mut self.f, &other.f);
+        for (arms, other_arms) in self.b.iter_mut().zip(&other.b) {
+            add_counts(arms, other_arms);
+        }
+    }
+}
+
+fn add_counts(target: &mut [u64], other: &[u64]) {
+    for (count, other_count) in target.iter_mut().zip(other) {
+        *count = count.saturating_add(*other_count);
+    }
+}
+
+/// What a worker writes for one file.
+#[derive(Deserialize)]
+struct WorkerFile<'a> {
+    #[serde(borrow)]
+    hash: Cow<'a, str>,
+    #[serde(flatten)]
+    counters: Counters,
+}
+
+/// The location maps of one instrumented file.
+#[derive(Debug, Serialize, Deserialize)]
+struct Shape {
+    hash: String,
+    /// Whether the file had an input source map. Such a file is left out when
+    /// nothing in it maps to the original source.
+    mapped: bool,
+    ignored: IgnoredLines,
+    coverage: FileCoverage,
+}
+
+impl Shape {
+    fn zero_counters(&self) -> Counters {
+        Counters {
+            s: vec![0; self.coverage.s.len()],
+            f: vec![0; self.coverage.f.len()],
+            b: sorted_ids(&self.coverage.b)
+                .into_iter()
+                .map(|id| vec![0; self.coverage.b[id].len()])
+                .collect(),
+        }
+    }
+
+    fn fits(&self, counters: &Counters) -> bool {
+        counters.s.len() == self.coverage.s.len()
+            && counters.f.len() == self.coverage.f.len()
+            && counters.b.len() == self.coverage.b.len()
+    }
+
+    fn with_counters(&self, counters: Counters) -> FileCoverage {
+        let mut coverage = self.coverage.clone();
+        coverage.s = with_ids(&self.coverage.s, counters.s.into_iter().map(saturate));
+        coverage.f = with_ids(&self.coverage.f, counters.f.into_iter().map(saturate));
+        coverage.b = with_ids(
+            &self.coverage.b,
+            counters.b.into_iter().map(|arms| arms.into_iter().map(saturate).collect()),
+        );
+        coverage
+    }
+}
+
+fn saturate(count: u64) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The ids of `map` in the order that JavaScript enumerates them.
+fn sorted_ids<T>(map: &BTreeMap<String, T>) -> Vec<&String> {
+    let mut ids: Vec<&String> = map.keys().collect();
+    ids.sort_by_key(|id| id.parse::<u32>().unwrap_or(u32::MAX));
+    ids
+}
+
+fn with_ids<T, U>(
+    ids: &BTreeMap<String, T>,
+    values: impl Iterator<Item = U>,
+) -> BTreeMap<String, U> {
+    sorted_ids(ids).into_iter().cloned().zip(values).collect()
+}
+
+const fn empty_file(path: String) -> FileCoverage {
+    FileCoverage {
+        path,
+        statement_map: BTreeMap::new(),
+        fn_map: BTreeMap::new(),
+        branch_map: BTreeMap::new(),
+        s: BTreeMap::new(),
+        f: BTreeMap::new(),
+        b: BTreeMap::new(),
+        b_t: None,
+        input_source_map: None,
+        x_fallow_function_map: None,
+    }
+}
+
+fn is_empty(coverage: &FileCoverage) -> bool {
+    coverage.statement_map.is_empty()
+        && coverage.fn_map.is_empty()
+        && coverage.branch_map.is_empty()
+}
+
+/// Merged coverage of one original file.
+struct Merged {
+    coverage: FileCoverage,
+    /// The one shape that all of `coverage` comes from. Coverage from the same
+    /// shape has the same ids, so its counters add up without a lookup.
+    shape: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct V8Payload<'a> {
+    #[serde(borrow)]
+    result: Vec<V8PayloadScript<'a>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct V8PayloadScript<'a> {
+    #[serde(borrow)]
+    url: Cow<'a, str>,
+    /// Parsed only for the scripts that the report includes.
+    #[serde(borrow)]
+    functions: &'a RawValue,
+    #[serde(default)]
+    start_offset: u32,
+    /// The script ran in a child process, without Vite's transform.
+    #[serde(default)]
+    is_extended_context: bool,
+}
+
+/// The merged V8 coverage of one script.
+#[derive(Debug)]
+pub struct V8Script {
+    /// The file that the runner resolved the script URL to.
+    pub path: String,
+    /// The script ran in a child process, without Vite's transform.
+    pub is_extended_context: bool,
+    start_offset: u32,
+    functions: Vec<V8FunctionCoverage>,
+}
+
+/// See the [module documentation](self).
+#[derive(Default)]
+pub struct Collector {
+    shapes: Vec<Shape>,
+    shapes_by_path: FxHashMap<String, Vec<usize>>,
+    /// Counters of the current group, by shape.
+    counters: BTreeMap<usize, Counters>,
+    /// Converted V8 coverage of the current group.
+    converted: CoverageMap,
+    scripts: Vec<V8Script>,
+    /// Position in `scripts` by URL and context. `None` is a script that the
+    /// report leaves out.
+    script_index: FxHashMap<(String, bool), Option<usize>>,
+    total: BTreeMap<String, Merged>,
+}
+
+impl Collector {
+    /// Instrument a file and keep its location maps.
+    ///
+    /// The input source map in `options` is composed into the coverage when it
+    /// maps to `filename` alone. Another result, such as a Vue sub-module that
+    /// maps to its `.vue` file, would share a runtime coverage key with another
+    /// module. Such a file keeps `filename` as its key and is remapped in
+    /// [`Collector::finish_group`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the instrumenter.
+    pub fn instrument(
+        &mut self,
+        source: &str,
+        filename: &str,
+        options: &mut InstrumentOptions,
+    ) -> Result<(InstrumentResult, usize), oxc_coverage_instrument::InstrumentError> {
+        options.compose_input_source_map = true;
+        let mut result = instrument(source, filename, options)?;
+        if result.coverage_map.path != filename {
+            options.compose_input_source_map = false;
+            result = instrument(source, filename, options)?;
+        }
+        let shape = self.add_shape(Shape {
+            hash: result.coverage_hash.clone(),
+            mapped: options.input_source_map.is_some(),
+            ignored: options
+                .input_source_map
+                .as_deref()
+                .map_or_else(IgnoredLines::default, |map| {
+                    IgnoredLines::in_source_map(map, LineHints::Istanbul)
+                }),
+            coverage: result.coverage_map.clone(),
+        });
+        Ok((result, shape))
+    }
+
+    fn add_shape(&mut self, shape: Shape) -> usize {
+        let candidates = self.shapes_by_path.entry(shape.coverage.path.clone()).or_default();
+        if let Some(&known) = candidates.iter().find(|&&id| self.shapes[id].hash == shape.hash) {
+            // The hash does not cover the comments of the original source. A
+            // rerun can have other ignore comments around the same code.
+            self.shapes[known] = shape;
+            return known;
+        }
+        let id = self.shapes.len();
+        candidates.push(id);
+        self.shapes.push(shape);
+        id
+    }
+
+    /// The location maps of `shape` as JSON for [`Collector::import_shape`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the shape cannot be written as JSON.
+    pub fn export_shape(&self, shape: usize) -> Result<Option<String>, CollectorError> {
+        Ok(self.shapes.get(shape).map(serde_json::to_string).transpose()?)
+    }
+
+    /// Add location maps that another process exported.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `json` is not an exported shape.
+    pub fn import_shape(&mut self, json: &str) -> Result<usize, CollectorError> {
+        Ok(self.add_shape(serde_json::from_str(json)?))
+    }
+
+    /// Add the counters that one worker wrote. Returns the paths of the files
+    /// whose location maps are not known.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `data` is not counter JSON, or when the counters
+    /// of a file do not fit its location maps.
+    pub fn add_counters(&mut self, data: &[u8]) -> Result<Vec<String>, CollectorError> {
+        let files: BTreeMap<Cow<'_, str>, WorkerFile<'_>> = serde_json::from_slice(data)?;
+        let mut unknown = Vec::new();
+        for (path, file) in files {
+            let shape = self
+                .shapes_by_path
+                .get(path.as_ref())
+                .and_then(|ids| ids.iter().find(|&&id| self.shapes[id].hash == file.hash));
+            let Some(&shape) = shape else {
+                unknown.push(path.into_owned());
+                continue;
+            };
+            if !self.shapes[shape].fits(&file.counters) {
+                return Err(CollectorError::CounterMismatch(path.into_owned()));
+            }
+            self.counters
+                .entry(shape)
+                .and_modify(|counters| counters.add(&file.counters))
+                .or_insert(file.counters);
+        }
+        Ok(unknown)
+    }
+
+    /// Add a file that no test loaded, with every counter at zero.
+    pub fn add_untested(&mut self, shape: usize) {
+        if let Some(known) = self.shapes.get(shape) {
+            self.counters.entry(shape).or_insert_with(|| known.zero_counters());
+        }
+    }
+
+    /// Add the V8 coverage that one worker wrote. `resolve` gives the file of a
+    /// script URL, or `None` for a script that the report leaves out. It runs
+    /// one time for each URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `data` is not V8 coverage JSON, or the error of
+    /// `resolve`.
+    pub fn add_v8<E: From<CollectorError>>(
+        &mut self,
+        data: &[u8],
+        mut resolve: impl FnMut(&str) -> Result<Option<String>, E>,
+    ) -> Result<(), E> {
+        let payload: V8Payload<'_> = serde_json::from_slice(data).map_err(CollectorError::Json)?;
+        for script in payload.result {
+            let key = (script.url.into_owned(), script.is_extended_context);
+            let index = if let Some(index) = self.script_index.get(&key) {
+                *index
+            } else {
+                let index = resolve(&key.0)?.map(|path| {
+                    self.scripts.push(V8Script {
+                        path,
+                        is_extended_context: script.is_extended_context,
+                        start_offset: 0,
+                        functions: Vec::new(),
+                    });
+                    self.scripts.len() - 1
+                });
+                self.script_index.insert(key, index);
+                index
+            };
+            let Some(index) = index else { continue };
+            let functions: Vec<V8FunctionCoverage> =
+                serde_json::from_str(script.functions.get()).map_err(CollectorError::Json)?;
+            let merged = &mut self.scripts[index];
+            merged.functions = if merged.functions.is_empty() {
+                merge_script_functions(&[&functions])
+            } else {
+                merge_script_functions(&[&merged.functions, &functions])
+            };
+            if merged.start_offset == 0 {
+                merged.start_offset = script.start_offset;
+            }
+        }
+        Ok(())
+    }
+
+    /// The V8 scripts of the current group. The position of a script is its id
+    /// for [`Collector::convert_v8_script`].
+    pub fn v8_scripts(&self) -> &[V8Script] {
+        &self.scripts
+    }
+
+    /// Convert the V8 coverage of a script to Istanbul coverage. `source` is
+    /// the code that V8 ran and `source_map` maps it to the original source.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `source` cannot be parsed.
+    pub fn convert_v8_script(
+        &mut self,
+        script: usize,
+        source: &str,
+        source_map: Option<&str>,
+        options: &V8ToIstanbulOptions,
+    ) -> Result<(), V8ToIstanbulError> {
+        let Some(script) = self.scripts.get(script) else {
+            return Ok(());
+        };
+        let options = options.clone().with_wrapper_length_utf16(script.start_offset);
+        let coverage =
+            v8_to_istanbul_with_options(source, &script.path, &script.functions, &options)?;
+        self.add_converted(coverage, source, source_map);
+        Ok(())
+    }
+
+    /// Add a file that no test loaded, from the code that V8 would run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `source` cannot be parsed.
+    pub fn add_untested_v8(
+        &mut self,
+        source: &str,
+        path: &str,
+        source_map: Option<&str>,
+        options: &V8ToIstanbulOptions,
+    ) -> Result<(), V8ToIstanbulError> {
+        let coverage = v8_to_istanbul_with_options(source, path, &[], options)?;
+        self.add_converted(coverage, source, source_map);
+        Ok(())
+    }
+
+    fn add_converted(
+        &mut self,
+        mut coverage: FileCoverage,
+        source: &str,
+        source_map: Option<&str>,
+    ) {
+        remove_ignored_ifs(&mut coverage);
+        let path = coverage.path.clone();
+        let ignored = source_map.map_or_else(
+            || IgnoredLines::in_file(&path, source, LineHints::V8),
+            |map| IgnoredLines::in_source_map(map, LineHints::V8),
+        );
+        let mut files = remap(coverage, source_map);
+        if files.is_empty() {
+            // The file ran, but nothing in it counts, such as a file with only
+            // re-exports. The entry keeps it out of the untested files.
+            files.push(empty_file(path));
+        }
+        for mut file in files {
+            ignored.remove_from(&mut file);
+            insert_or_merge_coverage(&mut self.converted, file);
+        }
+    }
+
+    /// Resolve the current group to original sources and add it to the total.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when merged coverage cannot be written as JSON.
+    pub fn finish_group(&mut self) -> Result<(), CollectorError> {
+        self.scripts.clear();
+        self.script_index.clear();
+        let mut files = std::mem::take(&mut self.converted);
+        let mut shape_of: FxHashMap<String, usize> = FxHashMap::default();
+        for (id, counters) in std::mem::take(&mut self.counters) {
+            let shape = &self.shapes[id];
+            let mut coverage = shape.with_counters(counters);
+            if coverage.input_source_map.is_some() {
+                for mut file in remap(coverage, None) {
+                    shape.ignored.remove_from(&mut file);
+                    shape_of.remove(&file.path);
+                    insert_or_merge_coverage(&mut files, file);
+                }
+            } else if !(shape.mapped && is_empty(&coverage)) {
+                shape.ignored.remove_from(&mut coverage);
+                if files.contains_key(&coverage.path) {
+                    shape_of.remove(&coverage.path);
+                } else {
+                    shape_of.insert(coverage.path.clone(), id);
+                }
+                insert_or_merge_coverage(&mut files, coverage);
+            }
+        }
+        for (path, coverage) in files {
+            let shape = shape_of.get(&path).copied();
+            self.add_to_total(path, coverage, shape)?;
+        }
+        Ok(())
+    }
+
+    fn add_to_total(
+        &mut self,
+        path: String,
+        coverage: FileCoverage,
+        shape: Option<usize>,
+    ) -> Result<(), CollectorError> {
+        let Some(merged) = self.total.get_mut(&path) else {
+            self.total.insert(path, Merged { coverage, shape });
+            return Ok(());
+        };
+        if shape.is_some() && merged.shape == shape {
+            add_same_ids(&mut merged.coverage, &coverage);
+        } else {
+            merged.coverage = merge_files(&merged.coverage, &coverage)?;
+            merged.shape = None;
+        }
+        Ok(())
+    }
+
+    /// The original files in the total.
+    pub fn files(&self) -> Vec<String> {
+        self.total.keys().cloned().collect()
+    }
+
+    /// Take the total, limited to `files`, and start a new one. The location
+    /// maps stay, because a rerun can use modules that were not transformed
+    /// again.
+    pub fn take_total(&mut self, files: &[String]) -> CoverageMap {
+        let mut total = std::mem::take(&mut self.total);
+        files
+            .iter()
+            .filter_map(|path| total.remove_entry(path))
+            .map(|(path, merged)| (path, merged.coverage))
+            .collect()
+    }
+
+    /// Drop all counters and keep the location maps.
+    pub fn reset(&mut self) {
+        self.counters.clear();
+        self.converted.clear();
+        self.scripts.clear();
+        self.script_index.clear();
+        self.total.clear();
+    }
+}
+
+/// Remove an `if` with an `ignore if` comment and no `else`, as
+/// `@vitest/coverage-v8` does. Only the implicit `else` is left of it, which is
+/// an empty range.
+fn remove_ignored_ifs(coverage: &mut FileCoverage) {
+    coverage.branch_map.retain(|_, branch| {
+        let is_empty =
+            |arm: &Location| (arm.start.line, arm.start.column) == (arm.end.line, arm.end.column);
+        !(branch.branch_type == "if" && matches!(&branch.locations[..], [arm] if is_empty(arm)))
+    });
+    coverage.prune_orphan_counters();
+}
+
+/// Map `coverage` to its original files with `source_map`, or with its embedded
+/// map. Without a usable map the file stays as it is.
+fn remap(mut coverage: FileCoverage, source_map: Option<&str>) -> Vec<FileCoverage> {
+    let embedded = coverage.input_source_map.take().map(|map| map.to_string());
+    let remapped = source_map
+        .or(embedded.as_deref())
+        .and_then(PositionRemapper::from_json)
+        .map(|remapper| remapper.with_range_ends(RANGE_ENDS))
+        .and_then(|remapper| remapper.remap_coverage_to_map(&coverage, REMAP_OPTIONS));
+    if let Some(files) = remapped {
+        return files.into_values().collect();
+    }
+    vec![coverage]
+}
+
+fn add_same_ids(target: &mut FileCoverage, other: &FileCoverage) {
+    let add = |target: &mut u32, other: &u32| *target = target.saturating_add(*other);
+    target.s.values_mut().zip(other.s.values()).for_each(|(a, b)| add(a, b));
+    target.f.values_mut().zip(other.f.values()).for_each(|(a, b)| add(a, b));
+    for (arms, other_arms) in target.b.values_mut().zip(other.b.values()) {
+        arms.iter_mut().zip(other_arms).for_each(|(a, b)| add(a, b));
+    }
+}
+
+/// Merge two versions of one file with `istanbul-lib-coverage` semantics.
+fn merge_files(
+    target: &FileCoverage,
+    incoming: &FileCoverage,
+) -> Result<FileCoverage, CollectorError> {
+    let mergeable = |file: &FileCoverage| -> Result<MergeableCoverageMap, serde_json::Error> {
+        serde_json::from_value(serde_json::to_value(BTreeMap::from([(&file.path, file)]))?)
+    };
+    let mut merged = mergeable(target)?;
+    merge_coverage_map(&mut merged, &mergeable(incoming)?, UnknownColumns::Null);
+    let file = merged.into_coverage_map().pop_first();
+    Ok(file.map_or_else(|| target.clone(), |(_, coverage)| coverage))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PATH: &str = "/app/a.js";
+
+    fn collector_with(source: &str) -> (Collector, String) {
+        let mut collector = Collector::default();
+        let (result, _) = collector
+            .instrument(source, PATH, &mut InstrumentOptions::default())
+            .expect("the source is valid");
+        (collector, result.coverage_hash)
+    }
+
+    fn payload(hash: &str, statements: &str) -> Vec<u8> {
+        format!(r#"{{"{PATH}":{{"hash":"{hash}","s":{statements},"f":[],"b":[]}}}}"#).into_bytes()
+    }
+
+    #[test]
+    fn counters_of_workers_add_up_in_id_order() {
+        let source = "a();".repeat(11);
+        let (mut collector, hash) = collector_with(&source);
+        let counters = payload(&hash, "[0,1,2,3,4,5,6,7,8,9,10]");
+        for _ in 0..2 {
+            assert_eq!(collector.add_counters(&counters).expect("valid"), Vec::<String>::new());
+        }
+        collector.finish_group().expect("the group is valid");
+
+        let total = collector.take_total(&collector.files());
+        for id in 0..11_u32 {
+            assert_eq!(total[PATH].s[&id.to_string()], id * 2);
+        }
+    }
+
+    #[test]
+    fn counters_need_the_location_maps_they_came_from() {
+        let (mut collector, hash) = collector_with("a();");
+        assert_eq!(collector.add_counters(&payload("other", "[1]")).expect("valid"), [PATH]);
+        assert!(matches!(
+            collector.add_counters(&payload(&hash, "[1,1]")),
+            Err(CollectorError::CounterMismatch(_))
+        ));
+    }
+
+    #[test]
+    fn exported_location_maps_accept_counters_in_another_collector() {
+        let (collector, hash) = collector_with("a();");
+        let exported = collector.export_shape(0).expect("valid").expect("the shape exists");
+
+        let mut other = Collector::default();
+        other.import_shape(&exported).expect("the export is valid");
+        let unknown = other.add_counters(&payload(&hash, "[3]")).expect("valid");
+        assert_eq!(unknown, Vec::<String>::new());
+        other.finish_group().expect("the group is valid");
+        assert_eq!(other.take_total(&[PATH.to_string()])[PATH].s["0"], 3);
+    }
+
+    #[test]
+    fn a_rerun_uses_the_new_ignore_comments_of_the_original_source() {
+        let mut collector = Collector::default();
+        let mut statements = |comment: &str| {
+            let map = serde_json::json!({
+                "version": 3,
+                "names": [],
+                "sources": [PATH],
+                "sourcesContent": [format!("a();\n{comment}\nb();")],
+                "mappings": "AAAA;AAEA",
+            });
+            let mut options =
+                InstrumentOptions { input_source_map: Some(map.to_string()), ..Default::default() };
+            let (_, shape) = collector
+                .instrument("a();\nb();", PATH, &mut options)
+                .expect("the source is valid");
+            collector.add_untested(shape);
+            collector.finish_group().expect("the group is valid");
+            collector.take_total(&[PATH.to_string()])[PATH].s.len()
+        };
+        assert_eq!(statements("// a comment"), 2);
+        assert_eq!(statements("/* istanbul ignore start */"), 1);
+        assert_eq!(statements("// a comment"), 2);
+    }
+
+    #[test]
+    fn v8_scripts_merge_over_workers_and_resolve_once() {
+        let source = "function f() { return 1 }\nf();";
+        let data = format!(
+            r#"{{"result":[{{"url":"file://{PATH}","startOffset":0,"functions":[
+                {{"functionName":"","isBlockCoverage":true,
+                  "ranges":[{{"startOffset":0,"endOffset":{},"count":1}}]}},
+                {{"functionName":"f","isBlockCoverage":true,
+                  "ranges":[{{"startOffset":0,"endOffset":25,"count":2}}]}}
+            ]}}]}}"#,
+            source.len()
+        );
+        let mut collector = Collector::default();
+        let mut calls = 0;
+        for _ in 0..2 {
+            collector
+                .add_v8::<CollectorError>(data.as_bytes(), |_| {
+                    calls += 1;
+                    Ok(Some(PATH.to_string()))
+                })
+                .expect("the data is valid");
+        }
+        assert_eq!(calls, 1);
+
+        collector
+            .convert_v8_script(0, source, None, &V8ToIstanbulOptions::default())
+            .expect("the source is valid");
+        collector.finish_group().expect("the group is valid");
+        assert_eq!(collector.take_total(&[PATH.to_string()])[PATH].f["0"], 4);
+    }
+}

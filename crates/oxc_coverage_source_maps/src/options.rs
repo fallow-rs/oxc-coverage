@@ -27,3 +27,19 @@ pub struct RemapOptions {
     /// Defaults to `false`.
     pub drop_unmapped: bool,
 }
+
+/// How the end of a generated range resolves to an original position.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RangeEnds {
+    /// The rule of `istanbul-lib-source-maps` 5: the range ends where the next
+    /// mapped token starts, or at the end of the line. The end can include the
+    /// space after the range.
+    #[default]
+    NextToken,
+    /// The rule of `@vitest/istanbul-lib-source-maps` 2. When the generated
+    /// and the original text have the same length around the end, the exact
+    /// column is used. An end without a mapping resolves to the last mapping
+    /// before it, so the entry stays.
+    Exact,
+}

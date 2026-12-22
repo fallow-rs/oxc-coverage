@@ -127,6 +127,12 @@ When the input map is unusable (no declared source, or it fails to parse),
 composition backs off and the `inputSourceMap` stays embedded so the lazy path
 still works. The flag has no effect when `input_source_map` is unset.
 
+`range_ends` selects how range ends resolve in this composition
+(`RangeEnds::NextToken` by default). The output source map is also composed with
+the input map. Set `compose_output_source_map: false` when the host chains source
+maps itself, as Vite does. The output map then points to the source that the
+instrumenter received.
+
 ### Function identity overlay
 
 Set `function_identity_overlay: true` to attach an `x_fallow_functionMap` to the

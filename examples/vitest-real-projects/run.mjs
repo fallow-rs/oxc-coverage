@@ -5,13 +5,17 @@
 // For each project in projects.json the script clones the pinned commit into
 // .bench-tmp/vitest-projects, installs it with its own package manager, adds
 // the coverage providers and `oxc-coverage-instrument`, and runs
-// `vitest run` in four modes:
+// `vitest run` in these modes:
 //
 //   none      no coverage, the baseline
 //   istanbul  the Istanbul provider with Vitest's default instrumenter
 //   oxc-coverage-instrument  the Istanbul provider with createOxcInstrumenter({ compat: 'istanbul' })
 //   oxc-coverage-instrument-default  the same with the default profile
 //   v8        the V8 provider, for reference
+//   provider     the custom provider `oxc-coverage-instrument/vitest-provider`
+//   provider-v8  the custom provider `oxc-coverage-instrument/vitest-provider/v8`
+//
+// The two provider modes run only with --package. They need Vitest 5.1.
 //
 // Each mode runs --runs times (default 3) in rotating order; the report gives
 // the median wall time, the time of each coverage step, and what the default
@@ -20,18 +24,20 @@
 //
 // Usage:
 //   node examples/vitest-real-projects/run.mjs [--runs=3] [--only=hono] [--package-version=0.18.0]
-//     [--vitest-version=5.1.1] [--adapter=<vitest.js>] [--markdown=<file>]
+//     [--vitest-version=5.1.1] [--adapter=<vitest.js>] [--package=<file.tgz>] [--markdown=<file>]
 //
 // --vitest-version installs that version of `vitest` and of each `@vitest/*`
 // package of the project, in place of the version that the commit pins.
 // --adapter loads that file in place of the installed `oxc-coverage-instrument/vitest`
 // adapter, to measure an adapter change before its release. The installed
 // package does not change; the native binding stays the published one.
+// --package installs a packed `oxc-coverage-instrument` in place of the npm
+// version. The tarball must contain the native binary of this platform.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
@@ -41,12 +47,20 @@ const WORK_DIR = join(ROOT, '.bench-tmp', 'vitest-projects');
 const BENCH_CONFIG = 'vitest.coverage-bench.config.mts';
 const OXC_MODE = 'oxc-coverage-instrument';
 const OXC_DEFAULT_MODE = 'oxc-coverage-instrument-default';
+const PROVIDER_MODE = 'provider';
+const PROVIDER_V8_MODE = 'provider-v8';
 const MODES = ['none', 'istanbul', OXC_MODE, OXC_DEFAULT_MODE, 'v8'];
 const STEP_MODES = ['istanbul', OXC_MODE, 'v8'];
+
+// The V8 provider mode does not support browser tests.
+const providerModes = (project, args) => {
+  if (!args.package) return [];
+  return project.playwrightBrowsers ? [PROVIDER_MODE] : [PROVIDER_MODE, PROVIDER_V8_MODE];
+};
 const METRICS = ['lines', 'statements', 'functions', 'branches'];
 
 const parseArgs = () => {
-  const args = { runs: 3, only: null, packageVersion: '0.18.0', vitestVersion: null, adapter: null, markdown: null };
+  const args = { runs: 3, only: null, packageVersion: '0.18.0', vitestVersion: null, adapter: null, package: null, markdown: null };
   for (const arg of process.argv.slice(2)) {
     const [key, value] = arg.replace(/^--/, '').split('=');
     if (key === 'runs') args.runs = Number(value);
@@ -54,6 +68,7 @@ const parseArgs = () => {
     else if (key === 'package-version') args.packageVersion = value;
     else if (key === 'vitest-version') args.vitestVersion = value;
     else if (key === 'adapter') args.adapter = value;
+    else if (key === 'package') args.package = resolve(value);
     else if (key === 'markdown') args.markdown = value;
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -124,7 +139,7 @@ const writeAdapter = (cwd, adapter) => {
   return `import { createRequire } from 'node:module';\nconst { createOxcInstrumenter } = createRequire(import.meta.url)('./${LOCAL_ADAPTER}');`;
 };
 
-const prepare = (project, oxcVersion, vitestOverride) => {
+const prepare = (project, oxcSpecifier, vitestOverride) => {
   const cwd = join(WORK_DIR, project.name);
   if (!existsSync(cwd)) {
     run(WORK_DIR, 'git', ['clone', '--quiet', '--filter=blob:none', project.repository, cwd]);
@@ -134,7 +149,7 @@ const prepare = (project, oxcVersion, vitestOverride) => {
   const head = run(cwd, 'git', ['rev-parse', 'HEAD'], { quiet: true }).trim();
   if (head !== project.commit) run(cwd, 'git', ['checkout', '--quiet', '--force', project.commit]);
   const stamp = join(cwd, '.coverage-bench-installed');
-  const wanted = `${project.commit} ${oxcVersion} ${vitestOverride ?? 'pinned'}`;
+  const wanted = `${project.commit} ${oxcSpecifier} ${vitestOverride ?? 'pinned'}`;
   const installed = readFileSync(join(cwd, 'package.json'), 'utf8').includes(`"oxc-coverage-instrument"`);
   if (installed && existsSync(stamp) && readFileSync(stamp, 'utf8') === wanted) return cwd;
 
@@ -149,7 +164,12 @@ const prepare = (project, oxcVersion, vitestOverride) => {
       ...(vitestOverride ? vitestPackages(cwd, vitestOverride) : []),
       `@vitest/coverage-istanbul@${version}`,
       `@vitest/coverage-v8@${version}`,
-      `oxc-coverage-instrument@${oxcVersion}`,
+      `oxc-coverage-instrument@${oxcSpecifier}`,
+      // Peer dependencies of the custom providers. Yarn Plug'n'Play gives a
+      // package only the peers that the project itself has.
+      ...(oxcSpecifier.startsWith('file:')
+        ? ['@vitest/istanbul-lib-coverage@^2.1.0', '@vitest/istanbul-lib-report@^2.1.0']
+        : []),
     ]),
   ];
   if (project.packageManager === 'yarn') {
@@ -175,10 +195,10 @@ const prepare = (project, oxcVersion, vitestOverride) => {
 
 // Merge the bench coverage settings into the project's own Vitest config, so
 // its include, exclude, and project setup stay as they are.
-const writeBenchConfig = (project, cwd, adapterImportLine) => {
+const writeBenchConfig = (project, cwd, adapterImportLine, withProviders) => {
   writeFileSync(
     join(cwd, BENCH_CONFIG),
-    `import { appendFileSync, mkdirSync } from 'node:fs';
+    `import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { IstanbulCoverageProvider } from '@vitest/coverage-istanbul/dist/provider.js';
 import { V8CoverageProvider } from '@vitest/coverage-v8/dist/provider.js';
@@ -187,6 +207,10 @@ ${adapterImportLine}
 import base from './${project.vitestConfig}';
 
 const mode = process.env.OXC_BENCH_MODE ?? 'none';
+const customProviderModule = ${withProviders ? `{
+  '${PROVIDER_MODE}': 'oxc-coverage-instrument/vitest-provider',
+  '${PROVIDER_V8_MODE}': 'oxc-coverage-instrument/vitest-provider/v8',
+}[mode]` : 'undefined'};
 
 // Time the steps after the test run in the main process. readCoverageFiles
 // reads and merges the coverage that each test file wrote, and calls
@@ -194,7 +218,7 @@ const mode = process.env.OXC_BENCH_MODE ?? 'none';
 // provider converts and remaps there. getCoverageMapForUncoveredFiles
 // instruments the included files that no test loaded. generateReports runs
 // the reporters.
-const steps = { readMs: 0, finishMs: 0, untestedMs: 0, generateMs: 0, reportMs: 0 };
+const steps = { readMs: 0, finishMs: 0, untestedMs: 0, generateMs: 0, reportMs: 0, jsonMs: 0, workerBytes: 0 };
 const timed = async (key, fn) => {
   const start = performance.now();
   try {
@@ -203,11 +227,40 @@ const timed = async (key, fn) => {
     steps[key] += performance.now() - start;
   }
 };
+// JSON between the workers, JavaScript, and the native code. It counts only in
+// the two steps below, so the JSON of Vite and of the tests stays out.
+let countJson = false;
+for (const name of ['parse', 'stringify']) {
+  const original = JSON[name];
+  JSON[name] = (...args) => {
+    if (!countJson) return original(...args);
+    const start = performance.now();
+    try {
+      return original(...args);
+    } finally {
+      steps.jsonMs += performance.now() - start;
+    }
+  };
+}
+const timedWithJson = async (key, fn) => {
+  countJson = true;
+  try {
+    return await timed(key, fn);
+  } finally {
+    countJson = false;
+  }
+};
+const countWorkerBytes = (provider) => {
+  const directory = provider.coverageFilesDirectory;
+  if (!existsSync(directory)) return;
+  for (const file of readdirSync(directory)) steps.workerBytes += statSync(directory + '/' + file).size;
+};
 for (const Provider of [IstanbulCoverageProvider, V8CoverageProvider]) {
   const proto = Provider.prototype;
   const { generateCoverage, readCoverageFiles, getCoverageMapForUncoveredFiles, generateReports } = proto;
   proto.generateCoverage = function (...args) {
-    return timed('generateMs', () => generateCoverage.apply(this, args));
+    countWorkerBytes(this);
+    return timedWithJson('generateMs', () => generateCoverage.apply(this, args));
   };
   proto.readCoverageFiles = function (options) {
     const onFinished = (...args) => timed('finishMs', () => options.onFinished(...args));
@@ -217,8 +270,28 @@ for (const Provider of [IstanbulCoverageProvider, V8CoverageProvider]) {
     return timed('untestedMs', () => getCoverageMapForUncoveredFiles.apply(this, args));
   };
   proto.generateReports = function (...args) {
-    return timed('reportMs', () => generateReports.apply(this, args));
+    return timedWithJson('reportMs', () => generateReports.apply(this, args));
   };
+}
+
+// The custom provider reads, merges, and remaps in one native step, so its
+// generateCoverage has no separate parts. Vitest imports the same module.
+if (customProviderModule) {
+  const { default: module } = await import(customProviderModule);
+  const proto = Object.getPrototypeOf(await module.getProvider());
+  const { generateCoverage, generateReports, onFileTransform } = proto;
+  proto.generateCoverage = function (...args) {
+    countWorkerBytes(this);
+    return timedWithJson('generateMs', () => generateCoverage.apply(this, args));
+  };
+  proto.generateReports = function (...args) {
+    return timedWithJson('reportMs', () => generateReports.apply(this, args));
+  };
+  if (onFileTransform) {
+    proto.onFileTransform = function (...args) {
+      return timeTransform(() => onFileTransform.apply(this, args));
+    };
+  }
 }
 
 // Time the provider's transform hook, which runs the instrumenter for every
@@ -226,13 +299,16 @@ for (const Provider of [IstanbulCoverageProvider, V8CoverageProvider]) {
 // patched prototype is the one it uses.
 let transformMs = 0;
 let transformedFiles = 0;
-const onFileTransform = IstanbulCoverageProvider.prototype.onFileTransform;
-IstanbulCoverageProvider.prototype.onFileTransform = function (...args) {
+function timeTransform(transform) {
   const start = performance.now();
-  const result = onFileTransform.apply(this, args);
+  const result = transform();
   transformMs += performance.now() - start;
   if (result) transformedFiles += 1;
   return result;
+}
+const onFileTransform = IstanbulCoverageProvider.prototype.onFileTransform;
+IstanbulCoverageProvider.prototype.onFileTransform = function (...args) {
+  return timeTransform(() => onFileTransform.apply(this, args));
 };
 
 // Count the calls into the oxc-coverage-instrument instrumenter, so a run that
@@ -262,7 +338,8 @@ const coverage =
     ? { enabled: false }
     : {
         enabled: true,
-        provider: mode === 'v8' ? 'v8' : 'istanbul',
+        provider: customProviderModule ? 'custom' : mode === 'v8' ? 'v8' : 'istanbul',
+        ...(customProviderModule ? { customProviderModule } : {}),
         ...(mode in PROFILES ? { instrumenter: countingOxcInstrumenter(PROFILES[mode]) } : {}),
         reportsDirectory: './.coverage-bench/' + mode,
         reportOnFailure: true,
@@ -294,7 +371,7 @@ const clearCaches = (cwd) => {
 };
 
 const STATS_FILE = 'stats.jsonl';
-const STAT_KEYS = ['transformMs', 'transformedFiles', 'oxcCalls', 'readMs', 'finishMs', 'untestedMs', 'generateMs', 'reportMs'];
+const STAT_KEYS = ['transformMs', 'transformedFiles', 'oxcCalls', 'readMs', 'finishMs', 'untestedMs', 'generateMs', 'reportMs', 'jsonMs', 'workerBytes'];
 
 // Sum the lines that each Vitest process appended to .coverage-bench/stats.jsonl.
 const readStats = (cwd) => {
@@ -380,6 +457,45 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
+const spread = (values) => ({ median: median(values), min: Math.min(...values), max: Math.max(...values) });
+
+const PHASE_LABELS = {
+  istanbul: '`@vitest/coverage-istanbul`',
+  [PROVIDER_MODE]: '`oxc-coverage-instrument/vitest-provider`',
+  v8: '`@vitest/coverage-v8`',
+  [PROVIDER_V8_MODE]: '`oxc-coverage-instrument/vitest-provider/v8`',
+};
+
+const providerTables = (results) => {
+  const cell = (value) => `${(value.median / 1000).toFixed(2)} s (${(value.min / 1000).toFixed(2)} to ${(value.max / 1000).toFixed(2)})`;
+  const seconds = (value) => `${value.median.toFixed(1)} s (${value.min.toFixed(1)} to ${value.max.toFixed(1)})`;
+  const lines = [
+    '',
+    'The custom providers against the providers of Vitest (median, with the lowest and highest run). "Transform" is the transform hook, summed over all files; it includes untested files, which "Merge" also contains. "Merge" is `generateCoverage`: read, merge, convert, and remap the coverage of the run. "Reports" is `generateReports`. "JSON" is the time in `JSON.parse` and `JSON.stringify` during these two steps. "Worker files" is the size of the coverage that the workers wrote:',
+    '',
+    '| Project | Provider | Transform | Merge | Reports | JSON | Worker files | Wall time |',
+    '|:--|:--|--:|--:|--:|--:|--:|--:|',
+  ];
+  for (const r of results) {
+    for (const mode of Object.keys(PHASE_LABELS).filter((name) => r.phases[name])) {
+      const { transformMs, generateMs, reportMs, jsonMs, workerBytes } = r.phases[mode];
+      const transform = mode === 'istanbul' || mode === PROVIDER_MODE ? cell(transformMs) : 'none';
+      lines.push(`| ${r.project.name} | ${PHASE_LABELS[mode]} | ${transform} | ${cell(generateMs)} | ${cell(reportMs)} | ${cell(jsonMs)} | ${(workerBytes.median / 1e6).toFixed(1)} MB | ${seconds(r.wall[mode])} |`);
+    }
+  }
+  lines.push('', 'Coverage totals of the custom providers (covered/total). The Istanbul totals must be equal:', '');
+  lines.push('| Project | Metric | Istanbul | Istanbul, custom provider | Equal | V8 | V8, custom provider |');
+  lines.push('|:--|:--|--:|--:|:--|--:|--:|');
+  for (const r of results) {
+    for (const metric of METRICS) {
+      const total = (mode) => r.totals[mode]?.[metric] ?? '?';
+      const equal = total('istanbul') === total(PROVIDER_MODE) && total(PROVIDER_MODE) !== '?';
+      lines.push(`| ${r.project.name} | ${metric} | ${total('istanbul')} | ${total(PROVIDER_MODE)} | ${equal ? 'yes' : 'NO'} | ${total('v8')} | ${PROVIDER_V8_MODE in r.totals ? total(PROVIDER_V8_MODE) : 'no browser support'} |`);
+    }
+  }
+  return lines;
+};
+
 const main = () => {
   const args = parseArgs();
   const { projects } = JSON.parse(readFileSync(join(HERE, 'projects.json'), 'utf8'));
@@ -388,15 +504,17 @@ const main = () => {
 
   for (const project of projects.filter((p) => !args.only || args.only.includes(p.name))) {
     process.stderr.write(`\n== ${project.name}\n`);
-    const cwd = prepare(project, args.packageVersion, args.vitestVersion);
-    writeBenchConfig(project, cwd, writeAdapter(cwd, args.adapter));
+    const extraModes = providerModes(project, args);
+    const modes = [...MODES, ...extraModes];
+    const cwd = prepare(project, args.package ? `file:${args.package}` : args.packageVersion, args.vitestVersion);
+    writeBenchConfig(project, cwd, writeAdapter(cwd, args.adapter), extraModes.length > 0);
     rmSync(join(cwd, '.coverage-bench'), { recursive: true, force: true });
     const version = vitestVersion(project, cwd);
-    const samples = Object.fromEntries(MODES.map((mode) => [mode, []]));
+    const samples = Object.fromEntries(modes.map((mode) => [mode, []]));
     let last = {};
     for (let round = 0; round < args.runs; round++) {
       // Rotate the order so that a warm disk cache does not favour one mode.
-      const order = MODES.map((_, i) => MODES[(i + round) % MODES.length]);
+      const order = modes.map((_, i) => modes[(i + round) % modes.length]);
       for (const mode of order) {
         const sample = runVitest(project, cwd, mode);
         process.stderr.write(`  ${mode.padEnd(8)} ${sample.wall.toFixed(1)}s (exit ${sample.status})\n`);
@@ -410,20 +528,26 @@ const main = () => {
       project,
       version,
       wall: Object.fromEntries(
-        MODES.map((mode) => [mode, { median: median(pick(mode, 'wall')), min: Math.min(...pick(mode, 'wall')), max: Math.max(...pick(mode, 'wall')) }]),
+        modes.map((mode) => [mode, spread(pick(mode, 'wall'))]),
       ),
       transformMs: { istanbul: median(pick('istanbul', 'transformMs')), oxc: median(pick(OXC_MODE, 'transformMs')) },
       transformedFiles: median(pick(OXC_MODE, 'transformedFiles')),
       oxcCalls: Math.min(...pick(OXC_MODE, 'oxcCalls'), ...pick(OXC_DEFAULT_MODE, 'oxcCalls')),
       testFiles: last.none.testFiles,
-      failedFiles: Object.fromEntries(MODES.map((mode) => [mode, Math.max(...pick(mode, 'failedFiles'))])),
+      failedFiles: Object.fromEntries(modes.map((mode) => [mode, Math.max(...pick(mode, 'failedFiles'))])),
+      phases: Object.fromEntries(
+        ['istanbul', 'v8', ...extraModes].map((mode) => [
+          mode,
+          Object.fromEntries(['transformMs', 'generateMs', 'reportMs', 'jsonMs', 'workerBytes'].map((key) => [key, spread(pick(mode, key))])),
+        ]),
+      ),
       steps: Object.fromEntries(
         STEP_MODES.map((mode) => {
           const split = samples[mode].map((sample) => steps(sample));
           return [mode, Object.fromEntries(Object.keys(split[0]).map((key) => [key, median(split.map((s) => s[key]))]))];
         }),
       ),
-      totals: Object.fromEntries(['istanbul', OXC_MODE, OXC_DEFAULT_MODE, 'v8'].map((mode) => [mode, readTotals(cwd, mode)])),
+      totals: Object.fromEntries(['istanbul', OXC_MODE, OXC_DEFAULT_MODE, 'v8', ...extraModes].map((mode) => [mode, readTotals(cwd, mode)])),
       detail: { istanbul: readDetail(cwd, 'istanbul'), [OXC_DEFAULT_MODE]: readDetail(cwd, OXC_DEFAULT_MODE) },
     });
   }
@@ -432,7 +556,7 @@ const main = () => {
   const range = (w) => `${sec(w.median)} (${w.min.toFixed(1)} to ${w.max.toFixed(1)})`;
   const lines = [];
   lines.push(
-    `Measured on ${os.cpus()[0].model} (${os.cpus().length} cores), ${os.platform()} ${os.release()}, Node.js ${process.version}, \`oxc-coverage-instrument@${args.packageVersion}\`${args.adapter ? ` with the adapter \`${args.adapter}\`` : ''}, ${args.runs} cold runs per mode (Vitest caches cleared before each run).`,
+    `Measured on ${os.cpus()[0].model} (${os.cpus().length} cores), ${os.platform()} ${os.release()}, Node.js ${process.version}, ${args.package ? 'a packed branch build of \`oxc-coverage-instrument\`' : `\`oxc-coverage-instrument@${args.packageVersion}\``}${args.adapter ? ` with the adapter \`${args.adapter}\`` : ''}, ${args.runs} cold runs per mode (Vitest caches cleared before each run).`,
   );
   lines.push('');
   lines.push('Time spent in coverage instrumentation (the Istanbul provider\'s transform hook, summed over all files, median):');
@@ -498,8 +622,12 @@ const main = () => {
       lines.push(`| ${r.project.name} | ${metric} | ${a} | ${b} | ${r.totals.v8?.[metric] ?? '?'} | ${equal ? 'yes' : 'NO'} |`);
     }
   }
+  if (args.package) {
+    lines.push(...providerTables(results));
+    if (lines.some((line) => line.includes('| NO |'))) mismatch = true;
+  }
   for (const r of results) {
-    const failed = MODES.filter((mode) => r.failedFiles[mode] > 0);
+    const failed = Object.keys(r.failedFiles).filter((mode) => r.failedFiles[mode] > 0);
     if (failed.length) {
       lines.push('');
       lines.push(`${r.project.name}: test files failed in mode ${failed.map((mode) => `${mode} (${r.failedFiles[mode]})`).join(', ')}.`);

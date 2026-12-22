@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_coverage_instrument::{
-    FileCoverage, InstrumentOptions, RemapOptions, SourceMapStore, instrument, remap_coverage,
-    remap_coverage_map, remap_coverage_map_with_loader, remap_coverage_map_with_options,
-    remap_coverage_with_loader, remap_coverage_with_options,
+    CompatProfile, FileCoverage, InstrumentOptions, RemapOptions, SourceMapStore, instrument,
+    remap_coverage, remap_coverage_map, remap_coverage_map_with_loader,
+    remap_coverage_map_with_options, remap_coverage_with_loader, remap_coverage_with_options,
 };
 
 /// Three-line TypeScript file post type-strip, with an identity-line source map
@@ -1102,4 +1102,47 @@ fn instrument_crate_reexports_deferred_remap_and_store_apis() {
     let mut store = SourceMapStore::new();
     store.add_map_json("intermediate.js", &input_sm);
     assert!(store.transform_coverage_map(&map).contains_key("src/app.ts"));
+}
+
+/// Istanbul names and records everything first and remaps later, so a dropped
+/// function still takes a number, and an `if` keeps its implicit `else` only
+/// together with its consequent.
+#[test]
+fn compose_matches_the_deferred_remap_of_strict_istanbul_coverage() {
+    let generated = "\
+helper(() => 1);
+const user = [1].map((n) => n);
+function f(a) {
+  /* istanbul ignore if */
+  if (a) { return 1; }
+  if (user) { return 2; }
+}
+";
+    let input_sm = line_anchored_partial_map(&[2, 3, 4, 5, 6, 7], 7, generated);
+    let strict = InstrumentOptions::default()
+        .with_compat(Some(CompatProfile::Istanbul))
+        .with_input_source_map(Some(input_sm));
+    let eager = instrument(
+        generated,
+        "intermediate.js",
+        &strict.clone().with_compose_input_source_map(true),
+    )
+    .unwrap()
+    .coverage_map;
+    let raw = instrument(generated, "intermediate.js", &strict).unwrap().coverage_map;
+    let map = BTreeMap::from([("intermediate.js".to_string(), raw)]);
+    let lazy = remap_coverage_map_with_options(&map, RemapOptions { drop_unmapped: true })
+        .remove("src/app.ts")
+        .expect("the mapped lines stay");
+
+    let names = |coverage: &FileCoverage| {
+        coverage.fn_map.values().map(|entry| entry.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&eager), ["(anonymous_1)", "f"]);
+    assert_eq!(names(&eager), names(&lazy));
+    assert_eq!(eager.branch_map.len(), 1, "only the second if is a branch");
+    assert_eq!(
+        serde_json::to_value(&eager.branch_map).unwrap(),
+        serde_json::to_value(&lazy.branch_map).unwrap(),
+    );
 }

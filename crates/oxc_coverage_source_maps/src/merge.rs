@@ -80,9 +80,14 @@ pub fn fold_remap_result(
     }
 }
 
-/// Insert `incoming` under its own path, folding it into an entry already at
-/// that path.
-fn insert_or_merge_coverage(
+/// Insert `incoming` into `coverage_map` under its own path.
+///
+/// When the path has an entry already, entries match by location and their
+/// counters add up, as [`remap_coverage_map`] does for files that share an
+/// original source.
+///
+/// [`remap_coverage_map`]: crate::remap_coverage_map
+pub fn insert_or_merge_coverage(
     coverage_map: &mut BTreeMap<String, FileCoverage>,
     incoming: FileCoverage,
 ) {

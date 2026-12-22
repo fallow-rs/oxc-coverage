@@ -38,7 +38,7 @@
 //!
 //! * `remap.rs`:             Public entry points and the source map loader fallback.
 //! * `store.rs`:             [`SourceMapStore`], the Mode B container.
-//! * `options.rs`:           [`RemapOptions`].
+//! * `options.rs`:           [`RemapOptions`] and [`RangeEnds`].
 //! * `position_remapper.rs`: [`PositionRemapper`], prepared-map reuse and the instrument-time gate.
 //! * `apply.rs`:             Rewriting one `FileCoverage` through a parsed source map.
 //! * `merge.rs`:             Merging entries that land on the same original path.
@@ -57,7 +57,8 @@ mod sources;
 mod store;
 
 pub use crate::{
-    options::RemapOptions,
+    merge::insert_or_merge_coverage,
+    options::{RangeEnds, RemapOptions},
     position_remapper::{GeneratedLineShift, PositionRemapper, finalize_generated_source_map},
     remap::{
         remap_coverage, remap_coverage_map, remap_coverage_map_with_loader,

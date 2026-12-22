@@ -28,11 +28,15 @@ doctest = false
 oxc_coverage_instrument = { workspace = true }
 oxc_coverage_report = { workspace = true }
 oxc_coverage_reports = { workspace = true }
+oxc_coverage_source_maps = { workspace = true }
+oxc_coverage_types = { workspace = true }
+oxc_coverage_v8 = { workspace = true }
 
 napi = { workspace = true }
 napi-derive = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+rustc-hash = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 
 # The html reporter writes a directory tree and embeds the syntax-highlighting
 # grammars. The WebAssembly binding has to stay under its size ceiling, so only

@@ -11,7 +11,8 @@ use oxc_ast::{
 };
 use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
-use oxc_coverage_types::{FileCoverage, UnhandledPragma};
+use oxc_coverage_source_maps::RangeEnds;
+use oxc_coverage_types::{FileCoverage, Location, UnhandledPragma};
 use oxc_coverage_v8::ClassMemberSpans;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::{Scoping, SemanticBuilder};
@@ -24,11 +25,14 @@ use oxc_traverse::traverse_mut;
 use crate::arrow_body::{PreExpandedArrows, pre_expand_concise_arrow_bodies};
 use crate::coverage_builder::{CoverageMaps, build_file_coverage, build_function_identity_map};
 use crate::pragma::PragmaMap;
+use crate::source_text::line_column;
 use crate::transform::{
     CoverageState, CoverageTransform, PreambleInputs, TransformInit, WALL_TIME_BINDING_SUFFIXES,
     WallTimePreambleInputs, append_wall_time_helpers, djb31_hex, generate_cov_fn_name,
     generate_preamble_source,
 };
+use crate::v8_to_istanbul::V8ToIstanbulOptions;
+use crate::vite_code::ViteCode;
 
 /// Parser source type supplied explicitly by an embedding host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +101,20 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `false`.
     pub compose_input_source_map: bool,
+    /// When true (the default), the output source map is composed with
+    /// [`InstrumentOptions::input_source_map`], so it maps the instrumented
+    /// code to the original source.
+    ///
+    /// Set to false when the host chains source maps itself, as Vite and
+    /// Rollup do. The output map then maps the instrumented code to `source`.
+    /// A host that chains an already composed map applies the input map twice.
+    pub compose_output_source_map: bool,
+    /// How range ends resolve when
+    /// [`InstrumentOptions::compose_input_source_map`] is set.
+    ///
+    /// Defaults to [`RangeEnds::NextToken`], the rule of
+    /// `istanbul-lib-source-maps`.
+    pub range_ends: RangeEnds,
     /// When true, adds truthy-value tracking (`bT`) for logical expression operands.
     /// This enables nyc-style logic coverage that tracks not just which branch was
     /// taken, but whether each operand evaluated to a truthy value.
@@ -313,6 +331,8 @@ impl Default for InstrumentOptions {
             source_map: false,
             input_source_map: None,
             compose_input_source_map: false,
+            compose_output_source_map: true,
+            range_ends: RangeEnds::default(),
             report_logic: false,
             track_optional_chain: true,
             ignore_class_methods: Vec::new(),
@@ -382,6 +402,20 @@ impl InstrumentOptions {
     #[must_use]
     pub fn with_compose_input_source_map(mut self, compose: bool) -> Self {
         self.compose_input_source_map = compose;
+        self
+    }
+
+    /// Set [`InstrumentOptions::compose_output_source_map`].
+    #[must_use]
+    pub fn with_compose_output_source_map(mut self, compose: bool) -> Self {
+        self.compose_output_source_map = compose;
+        self
+    }
+
+    /// Set [`InstrumentOptions::range_ends`].
+    #[must_use]
+    pub const fn with_range_ends(mut self, range_ends: RangeEnds) -> Self {
+        self.range_ends = range_ends;
         self
     }
 
@@ -472,6 +506,10 @@ pub struct InstrumentResult {
     /// so language bindings (napi-rs, etc.) and downstream JSON sinks can avoid
     /// a second serialization of the same `BTreeMap` tree.
     pub coverage_map_json: String,
+    /// The hash of `coverage_map_json` that the instrumented code stores as
+    /// `hash` on the runtime coverage object. The pair of path and hash
+    /// identifies the coverage map that a set of runtime counters belongs to.
+    pub coverage_hash: String,
     /// Output source map JSON string (only present if `InstrumentOptions::source_map` is true).
     pub source_map: Option<String>,
     /// Unhandled pragma comments found during instrumentation.
@@ -496,6 +534,9 @@ pub struct InstrumentProgramResult {
     pub coverage_map: FileCoverage,
     /// Pre-serialized form of `coverage_map` used by the setup preamble.
     pub coverage_map_json: String,
+    /// The hash of `coverage_map_json` that the setup preamble stores as `hash`
+    /// on the runtime coverage object.
+    pub coverage_hash: String,
     /// Coverage setup source to insert after hashbang and directives. `None`
     /// when an ignore-file pragma suppresses the whole program.
     pub preamble: Option<String>,
@@ -626,6 +667,7 @@ pub fn instrument(
         scoping,
         coverage_map,
         coverage_map_json,
+        coverage_hash,
         preamble,
         unhandled_pragmas,
     } = program_result;
@@ -636,6 +678,7 @@ pub fn instrument(
                 code: source.to_string(),
                 coverage_map,
                 coverage_map_json,
+                coverage_hash,
                 source_map: None,
                 unhandled_pragmas,
             });
@@ -653,6 +696,7 @@ pub fn instrument(
             code: emitted.code,
             coverage_map,
             coverage_map_json,
+            coverage_hash,
             source_map: None,
             unhandled_pragmas,
         });
@@ -673,8 +717,8 @@ pub fn instrument(
                 first_following_line: shift.first_following_line,
                 line_delta: shift.line_delta,
             }),
-            prepared_input_source_map.as_ref(),
-            options.input_source_map.as_deref(),
+            prepared_input_source_map.as_ref().filter(|_| options.compose_output_source_map),
+            options.input_source_map.as_deref().filter(|_| options.compose_output_source_map),
         )
     });
 
@@ -682,6 +726,7 @@ pub fn instrument(
         code: emitted.code,
         coverage_map,
         coverage_map_json,
+        coverage_hash,
         source_map,
         unhandled_pragmas,
     })
@@ -731,10 +776,12 @@ fn instrument_program_with_pragmas(
         );
         let coverage_map = empty_coverage(filename);
         let coverage_map_json = serialize_coverage_map(&coverage_map);
+        let coverage_hash = djb31_hex(&coverage_map_json);
         return Ok(InstrumentProgramResult {
             scoping,
             coverage_map,
             coverage_map_json,
+            coverage_hash,
             preamble: None,
             unhandled_pragmas,
         });
@@ -760,7 +807,7 @@ fn instrument_program_with_pragmas(
     let transform_fn_count = transform.fn_map.len();
     let coverage_map =
         finalize_coverage_map(filename, transform, options, prepared_input_source_map);
-    let (coverage_map_json, preamble) = build_instrument_preamble(
+    let (coverage_map_json, coverage_hash, preamble) = build_instrument_preamble(
         &coverage_map,
         options,
         &cov_fn_name,
@@ -772,6 +819,7 @@ fn instrument_program_with_pragmas(
         scoping,
         coverage_map,
         coverage_map_json,
+        coverage_hash,
         preamble: Some(preamble),
         unhandled_pragmas,
     })
@@ -966,6 +1014,7 @@ fn run_coverage_transform<'src, 'arena>(
         report_logic: options.report_logic,
         track_optional_chain: options.track_optional_chain
             && options.compat != Some(CompatProfile::Istanbul),
+        track_logical_assignment: options.compat != Some(CompatProfile::Istanbul),
         istanbul_compat: options.compat == Some(CompatProfile::Istanbul),
         ignore_class_methods: options.ignore_class_methods.clone(),
         name_callback_arguments: options.name_callback_arguments,
@@ -990,7 +1039,7 @@ fn build_instrument_preamble(
     // declares the `cov_fn_oc` helper.
     needs_optional_chain_helper: bool,
     transform_fn_count: usize,
-) -> Result<(String, String), InstrumentError> {
+) -> Result<(String, String, String), InstrumentError> {
     // Serialize once and reuse it for both the hash guard and the coverageData
     // literal.
     let coverage_json = serialize_coverage_map(coverage_map);
@@ -1017,7 +1066,7 @@ fn build_instrument_preamble(
             },
         );
     }
-    Ok((coverage_json, preamble))
+    Ok((coverage_json, coverage_hash, preamble))
 }
 
 /// Run `oxc_transformer`'s TypeScript-strip pass on the parsed program in
@@ -1125,6 +1174,7 @@ fn prepare_input_source_map(
         .input_source_map
         .as_deref()
         .and_then(oxc_coverage_source_maps::PositionRemapper::from_json)
+        .map(|remapper| remapper.with_range_ends(options.range_ends))
 }
 
 fn finalize_coverage_map(
@@ -1197,11 +1247,12 @@ pub struct V8CollectResult {
 pub fn collect_for_v8_to_istanbul(
     source: &str,
     filename: &str,
+    options: &V8ToIstanbulOptions,
 ) -> Result<V8CollectResult, InstrumentError> {
     let allocator = Allocator::default();
-    let mut parsed = parse_program(&allocator, source, filename, None)?;
+    let mut parsed = parse_program(&allocator, source, filename, options.source_type)?;
 
-    let (pragmas, _unhandled_pragmas) = PragmaMap::from_program(&parsed.program, source, false);
+    let (mut pragmas, _unhandled_pragmas) = PragmaMap::from_program(&parsed.program, source, false);
     if pragmas.ignore_file {
         return Ok(V8CollectResult {
             coverage_map: empty_coverage(filename),
@@ -1210,6 +1261,12 @@ pub fn collect_for_v8_to_istanbul(
         });
     }
 
+    let mut vite_code = if options.ignore_vite_code {
+        ViteCode::collect(&parsed.program)
+    } else {
+        ViteCode::default()
+    };
+    pragmas.ignore_ranges(std::mem::take(&mut vite_code.ignored));
     let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
     let cov_fn_name = generate_cov_fn_name(filename);
     let class_members = ClassMemberCollector::collect(&parsed.program);
@@ -1219,12 +1276,12 @@ pub fn collect_for_v8_to_istanbul(
         source,
         cov_fn_name: &cov_fn_name,
         report_logic: false,
-        // V8-collect builds the location maps that V8 UTF-16 ranges intersect
-        // against, so optional-chain branches stay tracked (the default); this
-        // path emits no runtime helper, only the maps.
-        track_optional_chain: true,
+        // This path emits no runtime helper, only the location maps that V8
+        // UTF-16 ranges intersect against.
+        track_optional_chain: options.track_optional_chain,
+        track_logical_assignment: options.track_logical_assignment,
         istanbul_compat: false,
-        ignore_class_methods: Vec::new(),
+        ignore_class_methods: options.ignore_class_methods.clone(),
         // V8-collect has no options to wire, so it keeps Istanbul naming for
         // callback arguments. The fnMap names do reach consumers: a caller can
         // match a function entry on its name, line, decl, and loc.
@@ -1254,8 +1311,33 @@ pub fn collect_for_v8_to_istanbul(
     // with the surviving entries.
     let arm_body_byte_spans = collect_arm_body_byte_spans(&transform);
 
-    let coverage_map = build_coverage_map(filename, transform);
+    let mut coverage_map = build_coverage_map(filename, transform);
+    remove_vite_locations(&mut coverage_map, source, &vite_code);
     Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members })
+}
+
+/// The start and the end of a span, each as a line and a column.
+type LineColumnSpan = ((u32, u32), (u32, u32));
+
+/// Remove the statements and branches of `vite_code` from `coverage_map`.
+fn remove_vite_locations(coverage_map: &mut FileCoverage, source: &str, vite_code: &ViteCode) {
+    let line_columns = |spans: &[Span]| -> Vec<LineColumnSpan> {
+        spans
+            .iter()
+            .map(|span| (line_column(source, span.start), line_column(source, span.end)))
+            .collect()
+    };
+    let is_at = |spans: &[LineColumnSpan], loc: &Location| {
+        spans.contains(&((loc.start.line, loc.start.column), (loc.end.line, loc.end.column)))
+    };
+    let statements = line_columns(&vite_code.statements);
+    let branches = line_columns(&vite_code.branches);
+    if statements.is_empty() && branches.is_empty() {
+        return;
+    }
+    coverage_map.statement_map.retain(|_, loc| !is_at(&statements, loc));
+    coverage_map.branch_map.retain(|_, branch| !is_at(&branches, &branch.loc));
+    coverage_map.prune_orphan_counters();
 }
 
 /// Collects the byte spans of the class member code that V8 runs in the

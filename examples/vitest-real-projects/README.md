@@ -2,7 +2,9 @@
 
 Runs the test suites of four open-source projects with Vitest's default
 Istanbul instrumenter and with the `oxc-coverage-instrument` instrumenter, and
-compares the time and the coverage numbers.
+compares the time and the coverage numbers. It can also compare the complete
+[coverage providers](../vitest-provider/) of `oxc-coverage-instrument` with the
+providers of Vitest.
 
 | Project | What it is | Vitest | Test setup |
 |:--|:--|:--|:--|
@@ -34,6 +36,13 @@ Each project runs in five modes:
 | `oxc-coverage-instrument-default` | The same with the default profile, to show what it adds to the coverage data. |
 | `v8` | The V8 provider, for reference. |
 
+With `--package`, two more modes run:
+
+| Mode | Coverage |
+|:--|:--|
+| `provider` | The provider `oxc-coverage-instrument/vitest-provider`. |
+| `provider-v8` | The provider `oxc-coverage-instrument/vitest-provider/v8`. It has no browser mode, so date-fns does not run it. |
+
 - **Instrumentation time.** The script times the Istanbul provider's
   transform hook, `onFileTransform`, which runs the instrumenter for each
   file. This is the step that `oxc-coverage-instrument` replaces, measured the same
@@ -45,6 +54,10 @@ Each project runs in five modes:
   (untested files), `generateCoverage` (all of these), and `generateReports`.
   It sets Vitest's default reporters in every mode, so the report step is the
   same as in a project without a `reporter` setting.
+- **Phases of the providers.** With `--package`, the script times
+  `generateCoverage` and `generateReports` of all four providers. In these two
+  steps it also adds up the time in `JSON.parse` and `JSON.stringify`, and it
+  measures the size of the coverage files that the workers write.
 - **Wall time.** The time of the whole `vitest run`, with the lowest and
   highest run. It also contains the test execution, which varies by several
   seconds between runs, so read it as context.
@@ -70,6 +83,60 @@ each project runs the version that its commit pins (the table above).
 
 The CI workflow `Vitest real projects` runs this script on a GitHub-hosted
 runner and writes the tables below to its step summary.
+
+### Coverage providers
+
+Measured in [CI run 51034924729](https://github.com/fallow-rs/oxc-coverage/actions/runs/51034924729) on 2026-12-22 on a GitHub-hosted runner (Intel Xeon 6975P-C, 4 cores), Node.js 26.13.1, a branch build of `oxc-coverage-instrument` after 0.22, Vitest 5.1.2 in all four projects, 3 cold runs per mode. The runner has another CPU than the one of the tables below, so do not compare the times between the sections.
+
+Median, with the lowest and highest of the 3 runs. "Merge" reads, merges,
+converts, and remaps the coverage, and adds the untested files. "JSON" is the
+time in `JSON.parse` and `JSON.stringify` during the merge and the reports.
+"Worker files" is the size of the coverage that the workers write:
+
+| Project | Provider | Transform | Merge | Reports | JSON | Worker files | Whole run |
+|:--|:--|--:|--:|--:|--:|--:|--:|
+| es-toolkit | `@vitest/coverage-istanbul` | 0.53 s | 0.77 s (0.76 to 0.78) | 0.38 s | 0.19 s | 37.8 MB | 110.3 s (109.8 to 110.7) |
+| es-toolkit | `oxc-coverage-instrument/vitest-provider` | 0.19 s | 0.22 s (0.22 to 0.23) | 0.38 s | 0.02 s | 3.6 MB | 109.6 s (108.0 to 109.9) |
+| es-toolkit | `@vitest/coverage-v8` | none | 0.86 s (0.82 to 0.91) | 0.40 s | 0.10 s | 19.4 MB | 112.8 s (112.3 to 114.1) |
+| es-toolkit | `oxc-coverage-instrument/vitest-provider/v8` | none | 0.46 s (0.45 to 0.49) | 0.40 s | 0.02 s | 19.0 MB | 112.8 s (112.0 to 114.0) |
+| date-fns | `@vitest/coverage-istanbul` | 0.44 s | 1.49 s (1.48 to 1.50) | 0.20 s | 0.51 s | 121.9 MB | 28.8 s (28.8 to 29.1) |
+| date-fns | `oxc-coverage-instrument/vitest-provider` | 0.23 s | 0.11 s (0.11 to 0.11) | 0.20 s | 0.01 s | 14.7 MB | 21.5 s (21.4 to 21.7) |
+| date-fns | `@vitest/coverage-v8` | none | 1.75 s (1.74 to 1.82) | 0.20 s | 0.06 s | 2.2 MB | 22.3 s (22.0 to 22.5) |
+| hono | `@vitest/coverage-istanbul` | 0.80 s | 1.51 s (1.39 to 1.56) | 0.37 s | 0.46 s | 93.6 MB | 18.3 s (17.8 to 18.5) |
+| hono | `oxc-coverage-instrument/vitest-provider` | 0.34 s | 0.11 s (0.11 to 0.11) | 0.39 s | 0.04 s | 3.7 MB | 17.5 s (17.5 to 17.9) |
+| hono | `@vitest/coverage-v8` | none | 1.11 s (1.04 to 1.16) | 0.40 s | 0.20 s | 21.9 MB | 18.2 s (18.0 to 18.7) |
+| hono | `oxc-coverage-instrument/vitest-provider/v8` | none | 0.63 s (0.57 to 0.64) | 0.41 s | 0.06 s | 21.7 MB | 18.1 s (17.8 to 18.3) |
+| h3 | `@vitest/coverage-istanbul` | 0.10 s | 0.40 s (0.40 to 0.41) | 0.05 s | 0.13 s | 27.9 MB | 10.8 s (10.8 to 10.8) |
+| h3 | `oxc-coverage-instrument/vitest-provider` | 0.04 s | 0.03 s (0.03 to 0.03) | 0.06 s | 0.01 s | 1.1 MB | 10.4 s (10.3 to 10.5) |
+| h3 | `@vitest/coverage-v8` | none | 0.22 s (0.21 to 0.24) | 0.06 s | 0.04 s | 6.4 MB | 10.6 s (10.4 to 10.7) |
+| h3 | `oxc-coverage-instrument/vitest-provider/v8` | none | 0.10 s (0.10 to 0.11) | 0.06 s | 0.01 s | 6.3 MB | 10.3 s (10.2 to 10.4) |
+
+The runs without coverage took 104.5 s (es-toolkit), 17.2 s (date-fns), 15.6 s
+(hono), and 9.0 s (h3).
+
+- **The Istanbul merge takes 0.03 s to 0.22 s, against 0.40 s to 1.51 s.** The
+  workers write only counters, so their files are 8 to 25 times smaller, and
+  the maps stay in native memory. es-toolkit is the only project with
+  many untested files. Vite must still transform those files in this step, which
+  probably explains its 0.22 s.
+- **In browser mode the whole run is 7.3 s shorter.** For date-fns, the
+  coverage overhead goes from 11.6 s to 4.3 s, and the ranges do not overlap.
+  The merge explains 1.4 s of that. The likely cause of the rest is that the
+  browser no longer sends the location maps; this page did not measure it
+  apart.
+- **In Node.js tests the whole run is 0.4 s to 0.8 s shorter.** The ranges
+  overlap for es-toolkit and hono. The tests themselves take most of the time
+  of these runs, so faster coverage steps cannot change much more.
+- **V8 mode merges about twice as fast** (0.10 s to 0.63 s, against 0.22 s to
+  1.11 s). The whole run is 0.3 s shorter for h3, where the ranges touch. hono and
+  es-toolkit show no measurable difference. The workers write the same V8 data, so their files stay as large.
+- **The reports take the same time.** The default reporters are JavaScript in
+  all four providers, except `json`.
+- **The Istanbul totals are equal** for lines, statements, functions, and
+  branches in all four projects. The V8 totals are equal for es-toolkit and h3.
+  For hono, the provider reports 2 more statements than `@vitest/coverage-v8`.
+  In a local comparison on another hono commit, `@vitest/coverage-istanbul`
+  reported the same extra statements.
 
 ### Vitest 5.1
 
@@ -281,6 +348,9 @@ the headless Chromium of the project's Playwright version. Options:
 - `--adapter=<file>`: load this `vitest.js` in place of the published adapter,
   to measure an adapter change before its release. The native binding stays the
   published one;
+- `--package=<file.tgz>`: install this tarball in place of the published
+  package, and also run the coverage providers.
+  `scripts/pack-local-package.mjs` makes the tarball from a local build;
 - `--markdown=<file>`: also write the tables to a file.
 
 Close other heavy programs first. A busy machine slows the default instrumenter

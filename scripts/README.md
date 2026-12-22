@@ -24,4 +24,5 @@ prints the check profiles.
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
 | `scripts/check-version-sync.sh` | Internal version pins and release-workflow coverage. |
 | `scripts/sync-npm-versions.sh` | Version sync across the npm and platform manifests. |
+| `scripts/pack-local-package.mjs` | Packs the npm package with the locally built native binary, so a project can install the code of a branch. |
 | `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |
