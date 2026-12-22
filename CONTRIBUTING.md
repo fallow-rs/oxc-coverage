@@ -95,9 +95,10 @@ npm ci --ignore-scripts
 
 - `oxc_coverage_instrument` and the published npm package move together and
   share the public package version.
-- The companion crates (`oxc_coverage_types`, `oxc_coverage_source_maps`,
-  `oxc_coverage_v8`, `oxc_coverage_report`, `oxc_coverage_reports`) carry their
-  own versions and may stay on lower 0.x numbers while their APIs settle.
+- The companion crates (`oxc_coverage_transform`, `oxc_coverage_types`,
+  `oxc_coverage_source_maps`, `oxc_coverage_v8`, `oxc_coverage_report`,
+  `oxc_coverage_reports`) carry their own versions and may stay on lower 0.x
+  numbers while their APIs settle.
 - The unpublished crates (`oxc_coverage_instrument_cli`,
   `oxc_coverage_instrument_napi`) do not define the public release version.
 - `./scripts/check.sh version-sync` checks that every internal path dependency

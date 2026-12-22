@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_transform"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "criterion2",
  "oxc_allocator",

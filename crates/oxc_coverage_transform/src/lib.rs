@@ -1,6 +1,6 @@
-//! The coverage transform kernel: AST-level coverage instrumentation for a
-//! host that owns the parse, the semantic data, later transforms and the
-//! printer.
+//! AST-level coverage instrumentation for a host that owns the parse, the
+//! semantic data, later transforms and the printer, such as a bundler or a
+//! test runner.
 //!
 //! [`instrument_counters`] adds the counter expressions (`++cov_fn().s[N]` and
 //! friends) to a program and returns the statement, function and branch
@@ -8,10 +8,28 @@
 //! inserts the declarations of the bindings the counters call. Both keep the
 //! scoping of the program valid, so the host needs no second semantic pass.
 //!
-//! The kernel uses the Oxc AST, semantic and traverse crates only. It has no
-//! parser, no printer, no source-map code and no coverage data model. A host
-//! converts the records to its coverage format, and supplies that format as
-//! JSON text for the setup. Host policy enters through [`TransformHooks`].
+//! The crate uses the Oxc AST, semantic and traverse crates only. It has no
+//! parser, no printer, no source-map code and no coverage data model. For the
+//! path from source text to instrumented code and an Istanbul coverage map,
+//! use [`oxc_coverage_instrument`](https://docs.rs/oxc_coverage_instrument),
+//! which is a host of this crate.
+//!
+//! ## Host contract
+//!
+//! 1. Parse the source and build the semantic data.
+//! 2. Call [`PragmaMap::from_program`]. When [`PragmaMap::ignore_file`] is
+//!    set, stop here and leave the program as it is.
+//! 3. Call [`CoverageBindings::resolve`] for the names of the generated
+//!    bindings.
+//! 4. Call [`instrument_counters`]. Host policy enters through
+//!    [`TransformHooks`], and `()` is the host with no policy.
+//! 5. Convert the [`CoverageMetadata`] to the coverage format of the host and
+//!    serialize it to JSON text.
+//! 6. Call [`insert_coverage_setup`] with that text as a [`CoverageJson`].
+//!
+//! The [README] has a complete host and the details of each step.
+//!
+//! [README]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/README.md
 //!
 //! ## Example
 //!
@@ -39,33 +57,11 @@
 //! }
 //! ```
 //!
-//! ## Files
+//! ## Stability
 //!
-//! - `mod.rs`: the host entry point, the transform state and the `Traverse`
-//!   impl that dispatches each visitor hook to the file owning that concern.
-//! - `arrow_body.rs`: the block that wraps a concise arrow body, so a counter
-//!   has a statement slot.
-//! - `bindings.rs`: the names and symbols of the generated root bindings.
-//! - `branches.rs`: `if`, ternary, `switch`, default-argument, logical
-//!   assignment and optional-chain branch instrumentation.
-//! - `counters.rs`: construction of the counter expressions and statements,
-//!   and the pending-insertion records that place them.
-//! - `coverage_map.rs`: registration of the statement, function and branch
-//!   records, and the host admission decisions for each.
-//! - `functions.rs`: function records for functions, arrows, methods and class
-//!   members, and class-field counter hoisting.
-//! - `hooks.rs`: the host hooks.
-//! - `ignore.rs`: the predicates deciding whether a node is suppressed by a
-//!   pragma, an enclosing ignored subtree, or `ignore_class_methods`.
-//! - `logical.rs`: logical-chain flattening and per-leaf counter wrapping.
-//! - `metadata.rs`: the coverage records.
-//! - `names.rs`: function name inference from declarations, bindings,
-//!   property keys, assignment targets and call arguments.
-//! - `pragma.rs`: the `istanbul ignore` and `v8 ignore` comment directives.
-//! - `setup.rs`: the coverage setup inserted at the start of the program body.
-//! - `source_text.rs`: ECMAScript line terminators.
-//! - `statements.rs`: statement-counter placement, including the hoists that
-//!   keep `Function.name` inference intact.
+//! The version is `0.x`, and the API has no stability promise. The API takes
+//! and returns Oxc types, so the host must use the same Oxc minor version.
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::collections::BTreeMap;
 
@@ -75,6 +71,36 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_traverse::{Ancestor, Traverse, TraverseCtx, traverse_mut};
 
+// The concern of each file:
+//
+// - `lib.rs`: the host entry point, the transform state and the `Traverse`
+//   impl that dispatches each visitor hook to the file owning that concern.
+// - `arrow_body.rs`: the block that wraps a concise arrow body, so a counter
+//   has a statement slot.
+// - `bindings.rs`: the names and symbols of the generated root bindings.
+// - `branches.rs`: `if`, ternary, `switch`, default-argument, logical
+//   assignment and optional-chain branch instrumentation.
+// - `counters.rs`: construction of the counter expressions and statements,
+//   and the pending-insertion records that place them.
+// - `coverage_map.rs`: registration of the statement, function and branch
+//   records, and the host admission decisions for each.
+// - `functions.rs`: function records for functions, arrows, methods and class
+//   members, and class-field counter hoisting.
+// - `hooks.rs`: the host hooks.
+// - `ignore.rs`: the predicates deciding whether a node is suppressed by a
+//   pragma, an enclosing ignored subtree, or `ignore_class_methods`.
+// - `json_literal.rs`: the object literal that replaces the JSON template when
+//   the program declares a root binding named `JSON`.
+// - `logical.rs`: logical-chain flattening and per-leaf counter wrapping.
+// - `metadata.rs`: the coverage records.
+// - `names.rs`: function name inference from declarations, bindings,
+//   property keys, assignment targets and call arguments.
+// - `pragma.rs`: the `istanbul ignore`, `v8 ignore` and `c8 ignore` comment
+//   directives.
+// - `setup.rs`: the coverage setup inserted at the start of the program body.
+// - `source_text.rs`: ECMAScript line terminators.
+// - `statements.rs`: statement-counter placement, including the hoists that
+//   keep `Function.name` inference intact.
 mod arrow_body;
 mod bindings;
 mod branches;
