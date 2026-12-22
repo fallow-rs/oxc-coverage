@@ -20,6 +20,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FALLOW_CRATES = ['sha2', 'digest'];
 /** Crates that only the `html` feature of the reporters may reach. */
 const HTML_CRATES = ['syntect', 'two-face', 'rayon', 'cap-std', 'cap-fs-ext'];
+/**
+ * The source-map remap and the URL parser below it. In the reporter crate,
+ * only the `html` feature may reach them.
+ */
+const SOURCE_MAP_CRATES = ['oxc_coverage_source_maps', 'url'];
 /** The reporter crates. The instrumenter must not reach them. */
 const REPORTER_CRATES = ['oxc_coverage_report', 'oxc_coverage_reports'];
 /** The instrumenter and its parser. The reporters must not reach them. */
@@ -84,7 +89,7 @@ export const DEPENDENCY_RULES = [
     name: 'reporters without html',
     cargoArgs: ['-p', 'oxc_coverage_reports', '--no-default-features'],
     required: ['oxc_coverage_report'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...SOURCE_MAP_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
     name: 'reporters with html',

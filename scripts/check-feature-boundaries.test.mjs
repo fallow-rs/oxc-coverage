@@ -52,6 +52,18 @@ assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverag
   "reporters without html: found 'syntect', which must be absent",
 ]);
 
+// The reporters without html must not reach the source-map remap.
+assert.deepEqual(
+  violations(
+    rule('reporters without html'),
+    hasAny(['oxc_coverage_report', 'oxc_coverage_source_maps', 'url']),
+  ),
+  [
+    "reporters without html: found 'oxc_coverage_source_maps', which must be absent",
+    "reporters without html: found 'url', which must be absent",
+  ],
+);
+
 // The reporters must not reach the instrumenter in any feature set.
 assert.deepEqual(violations(rule('reporters with html'), hasAny(['syntect', 'oxc_coverage_instrument'])), [
   "reporters with html: found 'oxc_coverage_instrument', which must be absent",
