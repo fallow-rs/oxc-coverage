@@ -1492,6 +1492,20 @@ fn real_v8_function_value_counts_the_statement_and_not_the_calls() {
     assert_eq!(fc.f.values().copied().collect::<Vec<_>>(), [3]);
 }
 
+/// The body of the outer arrow is the inner arrow, so both have the same range.
+#[test]
+fn real_v8_arrow_that_returns_an_arrow_keeps_its_own_count() {
+    let source = "const g = (a) => (b) => a + b;\ng(1); g(2); g(3)(1);\n";
+    let functions = [
+        function("", vec![range(0, 52, 1)], true),
+        function("g", vec![range(10, 29, 3)], true),
+        function("", vec![range(17, 29, 1)], true),
+    ];
+    let fc = v8_to_istanbul(source, "curried.js", &functions, 0).unwrap();
+
+    assert_eq!(fc.f.values().copied().collect::<Vec<_>>(), [3, 1]);
+}
+
 /// The code around the user code is the output of Vite 8 for the module runner.
 #[test]
 fn ignore_vite_code_leaves_out_what_vite_adds() {
@@ -1504,7 +1518,7 @@ const React = __vite__cjsImport0_react.__esModule ? __vite__cjsImport0_react.def
 function add(a) { return a + (0,__vite_ssr_import_0__.tax)(a); }
 if (__vite_ssr_import_meta__.vitest) { test(\"add\", () => { add(1); }); }
 const __vite_ssr_export_default__ = () => { add(2); };
-function kind(a) { switch (a) { case 1: return 1; } }
+function kind(a) { if (a) add(a); switch (a) { case 1: return 1; } }
 ";
     let functions = [function("", vec![range(0, byte_len(source), 1)], true)];
     let convert = |ignore| {
@@ -1518,13 +1532,14 @@ function kind(a) { switch (a) { case 1: return 1; } }
     };
 
     let all = convert(false);
-    assert_eq!(start_lines(&all), [1, 1, 2, 3, 4, 5, 6, 7, 7, 7, 8, 8, 9, 9]);
-    assert_eq!(all.branch_map.len(), 3);
+    assert_eq!(start_lines(&all), [1, 1, 2, 3, 4, 5, 6, 7, 7, 7, 8, 8, 9, 9, 9, 9]);
+    assert_eq!(all.branch_map.len(), 4);
 
     let user_code = convert(true);
     // Line 8 keeps the statement in the default export, not the export itself.
-    assert_eq!(start_lines(&user_code), [4, 5, 6, 8, 9, 9]);
-    assert_eq!(user_code.branch_map.len(), 1);
+    assert_eq!(start_lines(&user_code), [4, 5, 6, 8, 9, 9, 9, 9]);
+    // The transform wraps `add(a)` in a block that has no position.
+    assert_eq!(user_code.branch_map.len(), 2);
     assert_eq!(user_code.s.len(), user_code.statement_map.len());
     let names: Vec<&str> = user_code.fn_map.values().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["add", "__vite_ssr_export_default__", "kind"]);

@@ -123,18 +123,27 @@ Each worker writes only its counters. The main process keeps the location maps
 in native memory and adds the counters there, so no coverage map crosses into
 JavaScript before the reports.
 
-**Reports.** The `json`, `json-summary`, `lcov`, `lcovonly`, `cobertura`, and
-`html` reports are native. `text`, `text-summary`, and all other reporters come
-from `@vitest/istanbul-lib-report`. A native report also uses that package, and
-logs a line, in these cases:
+**Reports.** The `json`, `json-summary`, `lcovonly`, `cobertura`, and
+`native-html` reports are native. `lcov` is the native `lcovonly` plus the HTML
+report of Vitest. `text`, `text-summary`, `html`, and all other reporters come
+from `@vitest/istanbul-lib-report`.
+
+The native `lcovonly` writes `anonymous_0` for `(anonymous_0)`, and `-` for a
+branch in code that never ran. The native `json-summary` has no `branchesTrue`
+entry.
+
+`native-html` writes the HTML report of this package, with highlighted syntax.
+It takes much longer than `html`: about 2.6 s against less than
+0.1 s for a project of 81 files.
+
+A native report uses `@vitest/istanbul-lib-report` instead, and logs a line, in
+these cases:
 
 - The reporter has an option that the native version does not support, for
   example `skipEmpty`.
-- `html` or `lcov` has watermarks that differ per metric, or a low watermark
-  other than 50.
-- `html` or `lcov` runs on the WebAssembly binding, which has no HTML reporter.
-
-The native HTML report looks different from the Istanbul one.
+- `native-html` has watermarks that differ per metric, or a low watermark other
+  than 50.
+- `native-html` runs on the WebAssembly binding, which has no HTML reporter.
 
 **Differences from the Vitest providers.**
 

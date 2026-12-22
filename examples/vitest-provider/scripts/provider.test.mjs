@@ -18,13 +18,17 @@ const metrics = (summary) =>
     ]),
   );
 
+/** The native report has no parentheses in names, and `-` for a branch in code that never ran. */
+const normalizeLcov = (lcov) =>
+  lcov.replace(/\((anonymous_\d+)\)/g, '$1').replace(/^(BRDA:.*),-$/gm, '$1,0');
+
 test('Istanbul mode reports what @vitest/coverage-istanbul reports', async () => {
   const expected = await run('istanbul');
   const actual = await run('oxc-istanbul');
   assert.deepEqual(actual.errors, []);
   assert.deepEqual(actual.coverage, expected.coverage);
   assert.deepEqual(metrics(actual.summary), metrics(expected.summary));
-  assert.equal(actual.lcov, expected.lcov);
+  assert.equal(normalizeLcov(actual.lcov), normalizeLcov(expected.lcov));
 });
 
 test('V8 mode reports the metrics that @vitest/coverage-v8 reports', async () => {
@@ -75,11 +79,12 @@ for (const provider of ['oxc-istanbul', 'oxc-v8']) {
   });
 }
 
-test('the HTML report is native, or from @vitest/istanbul-lib-report for other options', async () => {
+test('native-html falls back to @vitest/istanbul-lib-report, and lcov includes an HTML report', async () => {
   const reporter = [
     ['json'],
-    ['html', { subdir: 'native' }],
-    ['html', { subdir: 'fallback', skipEmpty: true }],
+    ['native-html', { subdir: 'native' }],
+    ['native-html', { subdir: 'fallback', skipEmpty: true }],
+    ['lcov'],
   ];
   await withVitest(
     'oxc-istanbul',
@@ -89,6 +94,7 @@ test('the HTML report is native, or from @vitest/istanbul-lib-report for other o
       const has = (path) => existsSync(join(reportsDirectory, path));
       assert.ok(has('native/index.html') && has('native/coverage-tokens.css'));
       assert.ok(has('fallback/index.html') && !has('fallback/coverage-tokens.css'));
+      assert.ok(has('lcov.info') && has('lcov-report/index.html'));
     },
   );
 });

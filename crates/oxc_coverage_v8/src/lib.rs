@@ -225,6 +225,16 @@ impl CoverageContext<'_> {
         self.smallest_container(start, end, false).map_or(0, |entry| entry.range.count)
     }
 
+    /// The count of the function with the given body.
+    ///
+    /// V8 gives a function a range from its parameters, so its range is larger
+    /// than the body. A range equal to the body is another function: the value
+    /// of an arrow, as in `(a) => (b) => a + b`.
+    fn count_for_function(&self, body: &Location) -> u32 {
+        let (start, end) = self.location_utf16_span(body);
+        self.smallest_container(start, end, true).map_or(0, |entry| entry.range.count)
+    }
+
     /// The smallest range that contains `[start, end)`.
     ///
     /// With `strict`, a range equal to `[start, end)` does not count as a
@@ -562,7 +572,7 @@ fn apply_statement_counts(file_coverage: &mut FileCoverage, context: &CoverageCo
 
 fn apply_function_counts(file_coverage: &mut FileCoverage, context: &CoverageContext<'_>) {
     for (id, fn_entry) in &file_coverage.fn_map {
-        let count = context.count_for_location(&fn_entry.loc);
+        let count = context.count_for_function(&fn_entry.loc);
         if let Some(slot) = file_coverage.f.get_mut(id) {
             *slot = count;
         }

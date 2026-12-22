@@ -53,12 +53,13 @@ function writeHtml(run, options) {
   return true;
 }
 
-const writeLcovInfo = nativeFile('lcov', 'lcov.info', ['file', 'projectRoot']);
-
 /**
  * Reporters with a native version. Each one returns false when it does not
  * support the options. All other reporters, and the terminal reporters with
  * their colors and column widths, come from `@vitest/istanbul-lib-report`.
+ *
+ * `html` is one of them: the native report highlights the syntax of each file
+ * while it writes, which takes much longer. `native-html` selects it.
  */
 const NATIVE_REPORTERS = {
   json(run, options) {
@@ -68,12 +69,22 @@ const NATIVE_REPORTERS = {
     return true;
   },
   'json-summary': nativeFile('json-summary', 'coverage-summary.json', ['file']),
-  lcovonly: writeLcovInfo,
-  lcov: (run, options) =>
-    writeLcovInfo(run, options) && writeHtml(run, { subdir: 'lcov-report' }),
+  lcovonly: nativeFile('lcov', 'lcov.info', ['file', 'projectRoot']),
   cobertura: nativeFile('cobertura', 'cobertura-coverage.xml', ['file', 'projectRoot']),
-  html: writeHtml,
+  'native-html': writeHtml,
 };
+
+/** The reporter of `@vitest/istanbul-lib-report` for a native reporter. */
+const FALLBACK_NAMES = { 'native-html': 'html' };
+
+/** `lcov` is `lcovonly` together with an HTML report. */
+const separateLcov = ([name, options = {}]) =>
+  name === 'lcov'
+    ? [
+        ['lcovonly', options],
+        ['html', { subdir: 'lcov-report' }],
+      ]
+    : [[name, options]];
 
 /** Write all reports, natively where possible. */
 export async function writeReports(coverageMap, { reporters, skipFull, log, ...settings }) {
@@ -86,7 +97,7 @@ export async function writeReports(coverageMap, { reporters, skipFull, log, ...s
       return (json ??= JSON.stringify(coverageMap));
     },
   };
-  for (const [name, options = {}] of reporters) {
+  for (const [name, options] of reporters.flatMap(separateLcov)) {
     const native = Object.hasOwn(NATIVE_REPORTERS, name) ? NATIVE_REPORTERS[name] : undefined;
     if (native?.(run, options)) continue;
     if (native) {
@@ -97,7 +108,7 @@ export async function writeReports(coverageMap, { reporters, skipFull, log, ...s
       coverageMap,
       watermarks: run.watermarks,
     });
-    const report = await libReport.createAsync(name, {
+    const report = await libReport.createAsync(FALLBACK_NAMES[name] ?? name, {
       skipFull,
       projectRoot: run.projectRoot,
       ...options,

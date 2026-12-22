@@ -3125,7 +3125,7 @@ globalThis.__result = {
     const directory = join(root, 'coverage');
     const messages = [];
     await writeReports(vitestCoverage.createCoverageMap({ [file]: JSON.parse(coverageMap) }), {
-      reporters: [['lcovonly'], ['html', {}]],
+      reporters: [['lcovonly'], ['native-html', {}]],
       directory,
       projectRoot: root,
       log: (message) => messages.push(message),

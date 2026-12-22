@@ -7,7 +7,6 @@ use oxc_traverse::TraverseCtx;
 
 use crate::pragma::{IgnoreType, PragmaMap};
 
-use super::coverage_map::is_synthetic_span;
 use super::{CoverageState, CoverageTransform};
 
 impl CoverageTransform<'_, '_> {
@@ -93,14 +92,12 @@ pub(super) fn is_ignored_case(
     pragmas: &PragmaMap,
     istanbul_compat: bool,
 ) -> bool {
-    // The first statement can be the injected case counter, which has no
-    // position in the source.
-    let first_span = case.consequent.first().map(GetSpan::span);
     pragmas.get(case.span.start) == Some(IgnoreType::Next)
         || (!istanbul_compat
-            && first_span.is_some_and(|span| {
-                !is_synthetic_span(span) && pragmas.get(span.start) == Some(IgnoreType::Next)
-            }))
+            && case
+                .consequent
+                .first()
+                .is_some_and(|stmt| pragmas.get(stmt.span().start) == Some(IgnoreType::Next)))
 }
 
 pub(super) fn jsx_attribute_ignored(
