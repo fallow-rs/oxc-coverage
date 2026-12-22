@@ -1316,19 +1316,22 @@ pub fn collect_for_v8_to_istanbul(
     Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members })
 }
 
+/// The start and the end of a span, each as a line and a column.
+type LineColumnSpan = ((u32, u32), (u32, u32));
+
 /// Remove the statements and branches of `vite_code` from `coverage_map`.
 fn remove_vite_locations(coverage_map: &mut FileCoverage, source: &str, vite_code: &ViteCode) {
-    let starts = |spans: &[Span]| {
+    let line_columns = |spans: &[Span]| -> Vec<LineColumnSpan> {
         spans
             .iter()
             .map(|span| (line_column(source, span.start), line_column(source, span.end)))
-            .collect::<Vec<_>>()
+            .collect()
     };
-    let is_at = |spans: &[((u32, u32), (u32, u32))], loc: &Location| {
+    let is_at = |spans: &[LineColumnSpan], loc: &Location| {
         spans.contains(&((loc.start.line, loc.start.column), (loc.end.line, loc.end.column)))
     };
-    let statements = starts(&vite_code.statements);
-    let branches = starts(&vite_code.branches);
+    let statements = line_columns(&vite_code.statements);
+    let branches = line_columns(&vite_code.branches);
     if statements.is_empty() && branches.is_empty() {
         return;
     }
