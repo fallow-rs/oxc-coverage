@@ -2,14 +2,14 @@
 // providers, and checks the parts of the run that a provider owns.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { root, run, withVitest } from './harness.mjs';
 
-/** The metrics of every file, without the counts of ignored entries. */
+/** The four metrics of every file. Vitest also writes an empty `branchesTrue`. */
 const metrics = (summary) =>
   Object.fromEntries(
     Object.entries(summary).map(([file, { statements, branches, functions, lines }]) => [
@@ -23,7 +23,7 @@ test('Istanbul mode reports what @vitest/coverage-istanbul reports', async () =>
   const actual = await run('oxc-istanbul');
   assert.deepEqual(actual.errors, []);
   assert.deepEqual(actual.coverage, expected.coverage);
-  assert.deepEqual(actual.summary, expected.summary);
+  assert.deepEqual(metrics(actual.summary), metrics(expected.summary));
   assert.equal(actual.lcov, expected.lcov);
 });
 
@@ -63,8 +63,9 @@ for (const provider of ['oxc-istanbul', 'oxc-v8']) {
   test(`${provider}: modules from the file system cache keep their coverage`, async () => {
     const fsModuleCachePath = mkdtempSync(join(tmpdir(), 'vitest-provider-cache-'));
     try {
-      const options = { experimental: { fsModuleCache: true, fsModuleCachePath } };
+      const options = { fsModuleCache: true, fsModuleCachePath };
       const cold = await run(provider, options);
+      assert.notEqual(readdirSync(fsModuleCachePath).length, 0, 'Vitest filled the cache');
       const warm = await run(provider, options);
       assert.deepEqual(warm.errors, []);
       assert.deepEqual(warm.coverage, cold.coverage);
@@ -86,8 +87,8 @@ test('the HTML report is native, or from @vitest/istanbul-lib-report for other o
     async ({ vitest, reportsDirectory }) => {
       await vitest.start();
       const has = (path) => existsSync(join(reportsDirectory, path));
-      assert.ok(has('native/index.html') && !has('native/base.css'));
-      assert.ok(has('fallback/index.html') && has('fallback/base.css'));
+      assert.ok(has('native/index.html') && has('native/coverage-tokens.css'));
+      assert.ok(has('fallback/index.html') && !has('fallback/coverage-tokens.css'));
     },
   );
 });

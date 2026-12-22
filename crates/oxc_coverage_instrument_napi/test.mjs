@@ -23,7 +23,7 @@ import { existsSync, statSync, readFileSync, writeFileSync, rmSync, mkdirSync, m
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import vitestCoverage from '@vitest/istanbul-lib-coverage';
+import * as vitestCoverage from '@vitest/istanbul-lib-coverage';
 import { writeReports } from './vitest-provider/reports.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -3132,7 +3132,7 @@ globalThis.__result = {
     });
     assert.match(readFileSync(join(directory, 'lcov.info'), 'utf8'), /^SF:f\.js$/m);
     assert(existsSync(join(directory, 'index.html')));
-    assert.equal(existsSync(join(directory, 'base.css')), !supportsHtmlReport());
+    assert.equal(existsSync(join(directory, 'coverage-tokens.css')), supportsHtmlReport());
     assert.equal(messages.length, supportsHtmlReport() ? 0 : 1);
     console.log(`  [PASS] Vitest provider html report (${messages.length ? 'fallback' : 'native'})`);
   } finally {

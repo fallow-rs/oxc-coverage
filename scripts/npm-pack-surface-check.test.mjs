@@ -41,6 +41,9 @@ const makeFixture = () => {
   mkdirSync(resolve(fixture, '.github/workflows'), { recursive: true });
   cpSync(sourceScript, script);
   cpSync(resolve(sourceNapiDir, 'package.json'), resolve(napiDir, 'package.json'));
+  cpSync(resolve(sourceNapiDir, 'vitest-provider'), resolve(napiDir, 'vitest-provider'), {
+    recursive: true,
+  });
   cpSync(
     resolve(rootDir, '.github/workflows/release-npm.yml'),
     resolve(fixture, '.github/workflows/release-npm.yml'),
@@ -60,7 +63,7 @@ const makeFixture = () => {
   writeFileSync(
     npm,
     `#!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 if (process.env.FAIL_IF_NPM === '1') {
   console.error('metadata-only validation invoked npm');
   process.exit(99);
@@ -70,6 +73,10 @@ let files = manifest.files ?? [];
 if (process.env.OMIT_PACK_PACKAGE === manifest.name) {
   files = files.filter((file) => file !== process.env.OMIT_PACK_FILE);
 }
+const isDirectory = (file) => statSync(file, { throwIfNoEntry: false })?.isDirectory();
+files = files.flatMap((file) =>
+  isDirectory(file) ? readdirSync(file).map((name) => \`\${file}/\${name}\`) : [file],
+);
 console.log(JSON.stringify([{ files: files.map((file) => ({ path: \`package/\${file}\` })) }]));
 `,
   );

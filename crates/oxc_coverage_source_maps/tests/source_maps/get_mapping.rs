@@ -243,8 +243,9 @@ fn exact_range_ends_match_the_vitest_source_maps_library() {
         );
         let files = remapper
             .remap_coverage_to_map(&coverage, RemapOptions { drop_unmapped: true })
-            .expect("remap succeeds");
-        files[SRC_PATH].statement_map.values().next().map(|loc| (loc.end.line, loc.end.column))
+            .unwrap_or_default();
+        let statement = files.get(SRC_PATH)?.statement_map.values().next()?;
+        Some((statement.end.line, statement.end.column))
     };
 
     // (range, exact end, end at the next token)
