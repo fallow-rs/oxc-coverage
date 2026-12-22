@@ -164,13 +164,13 @@ try {
       'stale root pin that a member inherits',
       'Cargo.toml',
       rootManifest.replace('0.4.2', '0.1.0'),
-      /Cargo\.toml:5: pin 'oxc_coverage_types = "0\.1\.0"' != local oxc_coverage_types version "0\.4\.2"/,
+      /Cargo\.toml \[workspace\.dependencies\]: pin 'oxc_coverage_types = "0\.1\.0"' != local oxc_coverage_types version "0\.4\.2"/,
     ),
     expectPinFailure(
       'root entry without a path',
       'Cargo.toml',
       rootManifest.replace(/= \{.*\}/, '= "0.1.0"'),
-      /Cargo\.toml:5: dep 'oxc_coverage_types' is a workspace crate but has no path/,
+      /Cargo\.toml \[workspace\.dependencies\]: dep 'oxc_coverage_types' is a workspace crate but has no path/,
     ),
     expectPinFailure(
       'stale literal pin in a target table',
@@ -181,6 +181,31 @@ oxc_coverage_types = { version = "0.1.0", path = "../oxc_coverage_types" }
 `,
       /oxc_coverage_instrument_napi: pin 'oxc_coverage_types = "0\.1\.0"'/,
     ),
+    expectPinFailure(
+      'stale root pin under an alias',
+      'Cargo.toml',
+      `${rootManifest}types = { package = "oxc_coverage_types", version = "0.1.0", path = "crates/oxc_coverage_types" }\n`,
+      /pin 'types = "0\.1\.0"' != local oxc_coverage_types version "0\.4\.2"/,
+    ),
+    expectPinFailure(
+      'root path that only ends in the name of a workspace crate',
+      'Cargo.toml',
+      rootManifest.replace('crates/oxc_coverage_types', 'missing/oxc_coverage_types'),
+      /path 'missing\/oxc_coverage_types' resolves to no workspace crate/,
+    ),
+    (async () => {
+      const root = makeFixture();
+      writeFileSync(
+        resolve(root, 'Cargo.toml'),
+        `${rootManifest}\n[workspace.package]\nversion = "0.4.2"\n`,
+      );
+      writeFileSync(
+        resolve(root, 'crates/oxc_coverage_types/Cargo.toml'),
+        '[package]\nname = "oxc_coverage_types"\nversion.workspace = true\n',
+      );
+      const result = await runCheck(root);
+      assert.equal(result.status, 0, `inherited crate version: ${result.stderr}`);
+    })(),
     expectDriftFailure(
       'published npm version drift',
       'crates/oxc_coverage_instrument_napi/package.json',

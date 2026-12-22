@@ -55,8 +55,28 @@ def dependency_entries(manifest):
             yield from scope.get(table, {}).items()
 
 
+def inherits_workspace(value):
+    return isinstance(value, dict) and value.get("workspace") is True
+
+
+workspace = tomllib.loads((root / "Cargo.toml").read_text()).get("workspace", {})
+
+
+def crate_version(name, version):
+    """Resolve `version.workspace = true` through [workspace.package]."""
+    if not inherits_workspace(version):
+        return version
+    inherited = workspace.get("package", {}).get("version")
+    if inherited is None:
+        sys.exit(
+            f"version-sync FAILED: {name} inherits its version, but the root "
+            f"Cargo.toml has no [workspace.package] version"
+        )
+    return inherited
+
+
 # --- Load every workspace crate manifest -----------------------------------
-crates = {}  # cargo_name -> {version, publish, dir, path}
+crates = {}  # cargo_name -> {version, publish, dir, deps}
 for manifest in sorted(crates_dir.glob("*/Cargo.toml")):
     data = tomllib.loads(manifest.read_text())
     pkg = data.get("package", {})
@@ -64,9 +84,9 @@ for manifest in sorted(crates_dir.glob("*/Cargo.toml")):
     if not name:
         continue
     crates[name] = {
-        "version": pkg.get("version"),
+        "version": crate_version(name, pkg.get("version")),
         "publish": pkg.get("publish", True),  # default True == publishable
-        "dir": manifest.parent.name,
+        "dir": manifest.parent.resolve(),
         "deps": list(dependency_entries(data)),
     }
 
@@ -160,39 +180,28 @@ def check_platform_emnapi_versions(manifest):
                 )
 
 
-def inherits_workspace(spec):
-    return isinstance(spec, dict) and spec.get("workspace") is True
+def dependency_crate(key, spec):
+    """Name the crate of a dependency entry. `package` overrides the key."""
+    return spec.get("package", key) if isinstance(spec, dict) else key
 
 
-def root_pin_label(root_text, dep_name):
-    """Name the line of a [workspace.dependencies] entry in the root manifest."""
-    table = None
-    for number, line in enumerate(root_text.splitlines(), start=1):
-        header = re.match(r"\s*\[([^\[\]]+)\]", line)
-        if header:
-            table = header.group(1).strip()
-            found = table == f"workspace.dependencies.{dep_name}"
-        else:
-            found = table == "workspace.dependencies" and re.match(
-                rf"\s*{re.escape(dep_name)}\s*[=.]", line
-            )
-        if found:
-            return f"Cargo.toml:{number}"
-    return "Cargo.toml"
-
-
-def check_pin(label, dep_name, spec, needs_version):
+def check_pin(label, manifest_dir, key, spec, needs_version):
     """Compare one literal internal pin with the version of its target crate."""
+    crate = dependency_crate(key, spec)
+    if not crate.startswith("oxc_coverage_"):
+        return
     path = spec.get("path") if isinstance(spec, dict) else None
     if path is None:
         # Without a path, cargo builds the crates.io release of a workspace crate.
-        if dep_name in crates:
-            failures.append(f"{label}: dep '{dep_name}' is a workspace crate but has no path")
+        if crate in crates:
+            failures.append(f"{label}: dep '{key}' is a workspace crate but has no path")
         return
-    target_dir = pathlib.PurePosixPath(path).name  # ../oxc_coverage_x -> oxc_coverage_x
-    target_name = dir_to_name.get(target_dir)
+    target_name = dir_to_name.get((manifest_dir / path).resolve())
     if target_name is None:
-        failures.append(f"{label}: dep '{dep_name}' path '{path}' resolves to no workspace crate")
+        failures.append(f"{label}: dep '{key}' path '{path}' resolves to no workspace crate")
+        return
+    if target_name != crate:
+        failures.append(f"{label}: dep '{key}' path '{path}' is {target_name}, not {crate}")
         return
     target_version = crates[target_name]["version"]
     version = spec.get("version")
@@ -201,50 +210,41 @@ def check_pin(label, dep_name, spec, needs_version):
         # is published to crates.io (path deps need no version pin then).
         if needs_version:
             failures.append(
-                f"{label}: a publishable crate pins '{dep_name}' by path with no version; "
+                f"{label}: a publishable crate pins '{key}' by path with no version; "
                 f"add version = \"{target_version}\""
             )
         return
     if version != target_version:
         failures.append(
-            f"{label}: pin '{dep_name} = \"{version}\"' != local "
+            f"{label}: pin '{key} = \"{version}\"' != local "
             f"{target_name} version \"{target_version}\" (update the pin)"
         )
 
 
 def check_pins():
     # 1. internal version pins == dependency crate's local version
-    root_text = (root / "Cargo.toml").read_text()
-    root_pins = {
-        name: spec
-        for name, spec in tomllib.loads(root_text)
-        .get("workspace", {})
-        .get("dependencies", {})
-        .items()
-        if name.startswith("oxc_coverage_")
-    }
+    root_pins = workspace.get("dependencies", {})
     inherited_by_publishable = set()
     for name, c in crates.items():
-        for dep_name, spec in c["deps"]:
-            if not dep_name.startswith("oxc_coverage_"):
-                continue
+        for key, spec in c["deps"]:
             if not inherits_workspace(spec):
-                check_pin(name, dep_name, spec, c["publish"] is not False)
-            elif dep_name not in root_pins:
+                check_pin(name, c["dir"], key, spec, c["publish"] is not False)
+            elif key not in root_pins:
                 failures.append(
-                    f"{name}: dep '{dep_name}' inherits from the workspace, but the root "
+                    f"{name}: dep '{key}' inherits from the workspace, but the root "
                     f"Cargo.toml has no [workspace.dependencies] entry for it"
                 )
             elif c["publish"] is not False:
-                inherited_by_publishable.add(dep_name)
+                inherited_by_publishable.add(key)
 
     # Each root pin is checked once, not once for each member that inherits it.
-    for dep_name, spec in root_pins.items():
+    for key, spec in root_pins.items():
         check_pin(
-            root_pin_label(root_text, dep_name),
-            dep_name,
+            "Cargo.toml [workspace.dependencies]",
+            root,
+            key,
             spec,
-            dep_name in inherited_by_publishable,
+            key in inherited_by_publishable,
         )
 
     # 2. publish-completeness: every publishable crate is in the release workflow
@@ -326,7 +326,7 @@ def check_published():
             with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
                 tf.extractall(td, filter="data")
             pub_src = pathlib.Path(td) / f"{name}-{version}" / "src"
-            local_src = crates_dir / c["dir"] / "src"
+            local_src = c["dir"] / "src"
             if not pub_src.exists() or not local_src.exists():
                 failures.append(f"{name} {version}: missing src/ for comparison")
                 continue
