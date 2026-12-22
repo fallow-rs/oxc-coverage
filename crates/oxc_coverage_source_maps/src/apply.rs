@@ -284,14 +284,16 @@ fn fan_out_functions(
             id.clone(),
             FnEntry { name: function.name.clone(), line: loc.start.line, decl, loc },
         );
-        if let Some(hits) = coverage.f.get(key) {
-            output.f.insert(id.clone(), *hits);
-        }
+        // The overlay copies the id, so coverage without an overlay pays one
+        // `Option` check and no allocation.
         if let (Some(input_overlay), Some(output_overlay)) =
             (coverage.x_fallow_function_map.as_ref(), output.x_fallow_function_map.as_mut())
             && let Some(identity) = input_overlay.get(key)
         {
-            output_overlay.insert(id, identity.clone());
+            output_overlay.insert(id.clone(), identity.clone());
+        }
+        if let Some(hits) = coverage.f.get(key) {
+            output.f.insert(id, *hits);
         }
     }
 }
