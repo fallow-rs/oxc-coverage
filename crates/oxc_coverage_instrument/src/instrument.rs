@@ -631,7 +631,6 @@ pub fn instrument(
         source,
         options.compat == Some(CompatProfile::Istanbul),
     );
-    let unhandled_pragmas = locate_unhandled_pragmas(source, unhandled_pragmas);
     // The strip pass inside `prepare_scoping` rewrites the body of a concise
     // arrow whose expression is a TypeScript wrapper (`(x: number) => x as T`)
     // down to the inner expression, which is all the span that survives. Giving
@@ -711,13 +710,9 @@ pub fn instrument(
 
 /// Give each unhandled pragma the line and column of its comment.
 fn locate_unhandled_pragmas(
-    source: &str,
+    lines: &LineIndex,
     pragmas: Vec<kernel::UnhandledPragma>,
 ) -> Vec<UnhandledPragma> {
-    if pragmas.is_empty() {
-        return Vec::new();
-    }
-    let lines = LineIndex::new(source);
     pragmas
         .into_iter()
         .map(|pragma| {
@@ -736,7 +731,7 @@ struct InstrumentProgramInput<'src, 'arena, 'a> {
     program: &'a mut Program<'arena>,
     scoping: Scoping,
     pragmas: PragmaMap,
-    unhandled_pragmas: Vec<UnhandledPragma>,
+    unhandled_pragmas: Vec<kernel::UnhandledPragma>,
     /// Arrows whose concise body was already wrapped in a block before a
     /// span-rewriting pass ran. Empty when no such pass ran.
     pre_expanded_arrows: PreExpandedArrows,
@@ -768,6 +763,8 @@ fn instrument_program_with_pragmas(
     } = input;
     validate_coverage_variable(options)?;
     wall_time_hooks::validate_options(options)?;
+    let lines = LineIndex::new(source);
+    let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
     if pragmas.ignore_file {
         // This return skips the traverse, and the traverse is what turns a
         // wrapped concise arrow body back into a `return`. Any caller that
@@ -791,7 +788,6 @@ fn instrument_program_with_pragmas(
         });
     }
 
-    let lines = LineIndex::new(source);
     // Empty in a build without the extension.
     let extension_suffixes = wall_time_hooks::reserved_binding_suffixes(options);
     let bindings = CoverageBindings::resolve(filename, &scoping, extension_suffixes);
@@ -956,7 +952,6 @@ pub fn instrument_program<'arena>(
         source_text,
         options.compat == Some(CompatProfile::Istanbul),
     );
-    let unhandled_pragmas = locate_unhandled_pragmas(source_text, unhandled_pragmas);
     let prepared_input_source_map = prepare_input_source_map(options);
     instrument_program_with_pragmas(InstrumentProgramInput {
         allocator,
@@ -1265,11 +1260,7 @@ pub fn collect_for_v8_to_istanbul(
 type LineColumnSpan = ((u32, u32), (u32, u32));
 
 /// Remove the statements and branches of `vite_code` from `coverage_map`.
-fn remove_vite_locations(
-    coverage_map: &mut FileCoverage,
-    lines: &LineIndex<'_>,
-    vite_code: &ViteCode,
-) {
+fn remove_vite_locations(coverage_map: &mut FileCoverage, lines: &LineIndex, vite_code: &ViteCode) {
     if vite_code.statements.is_empty() && vite_code.branches.is_empty() {
         return;
     }

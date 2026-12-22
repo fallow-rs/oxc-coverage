@@ -125,7 +125,7 @@ const fn empty_location() -> Location {
 /// `drop_unmapped`, so both paths give the same coverage map.
 pub struct EagerGate<'s> {
     remapper: &'s PositionRemapper,
-    lines: &'s LineIndex<'s>,
+    lines: &'s LineIndex,
     statement_ids: BTreeMap<EagerMergeKey, usize>,
     function_ids: BTreeMap<EagerMergeKey, usize>,
     branch_ids: BTreeMap<BranchKey, usize>,
@@ -137,7 +137,7 @@ pub struct EagerGate<'s> {
 }
 
 impl<'s> EagerGate<'s> {
-    pub const fn new(remapper: &'s PositionRemapper, lines: &'s LineIndex<'s>) -> Self {
+    pub const fn new(remapper: &'s PositionRemapper, lines: &'s LineIndex) -> Self {
         Self {
             remapper,
             lines,
@@ -285,11 +285,7 @@ const fn branch_type(kind: BranchKind) -> &'static str {
 }
 
 /// Convert the kernel records to the Istanbul coverage map of `path`.
-pub fn file_coverage(
-    path: &str,
-    metadata: CoverageMetadata,
-    lines: &LineIndex<'_>,
-) -> FileCoverage {
+pub fn file_coverage(path: &str, metadata: CoverageMetadata, lines: &LineIndex) -> FileCoverage {
     let CoverageMetadata { statements, functions, branches, logical_branch_ids, .. } = metadata;
     let statement_locs = statements.into_iter().map(|span| lines.location(span)).collect();
     let fn_entries = functions
