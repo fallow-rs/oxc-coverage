@@ -14,7 +14,7 @@ use super::bindings::Binding;
 
 /// Which counter map a [`PendingInsertion`] belongs to.
 #[derive(Clone, Copy)]
-pub(super) enum CounterType {
+pub enum CounterType {
     /// `cov_fn().s[counter_id]`.
     Statement,
     /// Left arm of a logical assignment, `cov_fn().b[counter_id][0]`.
@@ -23,7 +23,7 @@ pub(super) enum CounterType {
 
 /// A counter that has to be emitted as a sibling statement rather than wrapped
 /// around its own expression slot.
-pub(super) struct PendingInsertion {
+pub struct PendingInsertion {
     /// `span.start` of the statement the counter is emitted in front of.
     pub(super) target_start: u32,
     /// Index into the map named by `counter_type`.
@@ -35,7 +35,7 @@ pub(super) struct PendingInsertion {
 /// with the per-slot indices so the AST builders take one value instead of
 /// threading three or four primitives through every call site.
 #[derive(Clone, Copy)]
-pub(super) enum CounterKind<'a> {
+pub enum CounterKind<'a> {
     /// `cov_fn().s[id]` or `cov_fn().f[id]` slot, `kind` being `"s"` or `"f"`.
     Slot { cov_fn: Binding<'a>, kind: &'static str, id: usize },
     /// `cov_fn().b[branch_id][path_idx]` slot.
@@ -137,7 +137,7 @@ fn build_counter_expr<'a>(
 
 /// Build a counter increment statement for the current scope of the
 /// traversal.
-pub(super) fn build_counter_stmt<'a>(
+pub fn build_counter_stmt<'a>(
     kind: CounterKind<'a>,
     ctx: &mut TraverseCtx<'a, CoverageState>,
 ) -> Statement<'a> {
@@ -147,7 +147,7 @@ pub(super) fn build_counter_stmt<'a>(
 
 /// Build a counter increment statement that goes into `scope`, which is not
 /// the current scope of the traversal.
-pub(super) fn build_counter_stmt_in<'a>(
+pub fn build_counter_stmt_in<'a>(
     kind: CounterKind<'a>,
     scope: ScopeId,
     ctx: &mut TraverseCtx<'a, CoverageState>,
@@ -161,7 +161,7 @@ pub(super) fn build_counter_stmt_in<'a>(
 /// that scope. `parent` is the scope that holds `stmt`. `None` is the current
 /// scope of the traversal. `counters` builds the counter statements for the
 /// scope of the block.
-pub(super) fn wrap_in_block_with_counters<'a>(
+pub fn wrap_in_block_with_counters<'a>(
     stmt: &mut Statement<'a>,
     parent: Option<ScopeId>,
     ctx: &mut TraverseCtx<'a, CoverageState>,
@@ -183,7 +183,7 @@ pub(super) fn wrap_in_block_with_counters<'a>(
 /// `counter` increments the `kind` slot. This is the shape istanbul uses to
 /// attach a counter to an expression slot: statement init, ternary arm,
 /// logical-assignment right-hand side, branch leaf.
-pub(super) fn prepend_counter<'a>(
+pub fn prepend_counter<'a>(
     target: &mut Expression<'a>,
     kind: CounterKind<'a>,
     ctx: &mut TraverseCtx<'a, CoverageState>,
@@ -198,21 +198,18 @@ pub(super) fn prepend_counter<'a>(
 
 /// Numeric literal for a coverage-map index. Ids are bounded by the number of
 /// AST nodes in one file, so the saturating narrowing is unreachable.
-pub(super) fn index_literal<'a>(
-    ctx: &TraverseCtx<'a, CoverageState>,
-    index: usize,
-) -> Expression<'a> {
+pub fn index_literal<'a>(ctx: &TraverseCtx<'a, CoverageState>, index: usize) -> Expression<'a> {
     let index = f64::from(u32::try_from(index).unwrap_or(u32::MAX));
     Expression::new_numeric_literal(SPAN, index, None, oxc_syntax::number::NumberBase::Decimal, ctx)
 }
 
 /// Placeholder expression for `mem::replace`, never reachable in the output.
-pub(super) fn dummy_expr<'a>(ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
+pub fn dummy_expr<'a>(ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
     Expression::new_numeric_literal(SPAN, 0.0, None, oxc_syntax::number::NumberBase::Decimal, ctx)
 }
 
 /// Inject a branch counter into a statement, wrapping in a block if necessary.
-pub(super) fn inject_branch_counter_into_statement<'a>(
+pub fn inject_branch_counter_into_statement<'a>(
     stmt: &mut Statement<'a>,
     kind: CounterKind<'a>,
     ctx: &mut TraverseCtx<'a, CoverageState>,

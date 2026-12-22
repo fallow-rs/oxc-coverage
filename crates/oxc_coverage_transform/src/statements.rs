@@ -255,7 +255,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
 ///   `enter_variable_declarator`
 /// - imports, exports and type-only declarations: skipped entirely
 /// - `BlockStatement` / `EmptyStatement`: never counted
-pub(super) fn is_container_statement(stmt: &Statement<'_>) -> bool {
+pub fn is_container_statement(stmt: &Statement<'_>) -> bool {
     matches!(
         stmt,
         Statement::BlockStatement(_)
@@ -295,7 +295,7 @@ pub(super) fn is_container_statement(stmt: &Statement<'_>) -> bool {
 /// the declaration is in a position with no sibling slot (`for (var x = ..;)`,
 /// `for (var x of ..)`, `for (var x in ..)`), in which case callers must
 /// keep the sequence-expression wrap.
-pub(super) fn enclosing_var_decl_hoist_target(ctx: &TraverseCtx<'_, CoverageState>) -> Option<u32> {
+pub fn enclosing_var_decl_hoist_target(ctx: &TraverseCtx<'_, CoverageState>) -> Option<u32> {
     let mut iter = ctx.ancestors();
     let var_decl_span = match iter.next()? {
         Ancestor::VariableDeclarationDeclarations(a) => *a.span(),

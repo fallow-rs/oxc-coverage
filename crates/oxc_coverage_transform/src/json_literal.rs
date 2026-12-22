@@ -22,7 +22,7 @@ const MAX_DEPTH: usize = 128;
 /// Returns `None` when `text` is not JSON, when it nests deeper than
 /// [`MAX_DEPTH`], or when a string has a surrogate with no pair, which a
 /// string literal of the AST cannot hold.
-pub(super) fn json_expression<'a>(text: &str, ast: &AstBuilder<'a>) -> Option<Expression<'a>> {
+pub fn json_expression<'a>(text: &str, ast: &AstBuilder<'a>) -> Option<Expression<'a>> {
     let mut reader = Reader { text, at: 0, ast };
     let value = reader.value(0)?;
     reader.skip_whitespace();

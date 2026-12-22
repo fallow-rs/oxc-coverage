@@ -10,7 +10,7 @@ use super::metadata::{BranchKind, BranchRecord, FunctionRecord};
 /// One branch arm collected before the branch id is chosen. A missing
 /// `location_span` is an arm with no source location. `body_span` is the code
 /// the arm runs and can differ from the reported location.
-pub(super) struct PendingArm {
+pub struct PendingArm {
     pub(super) location_span: Option<Span>,
     pub(super) body_span: Span,
 }
@@ -34,7 +34,7 @@ impl PendingArm {
 }
 
 /// A branch whose arms are collected but whose id is not yet assigned.
-pub(super) struct PendingBranch {
+pub struct PendingBranch {
     pub(super) kind: BranchKind,
     pub(super) umbrella_span: Span,
     /// `false` for a logical expression, an optional-chain link and a logical
@@ -47,7 +47,7 @@ pub(super) struct PendingBranch {
 
 /// The branch id and the surviving slot of each input arm, returned by
 /// [`CoverageTransform::register_branch`].
-pub(super) struct BranchRegistration {
+pub struct BranchRegistration {
     pub(super) branch_id: usize,
     /// `path_indices[k]` is the slot for input arm `k`, or `None` when the
     /// host dropped the arm. Contiguous over surviving arms. For a shared id,
@@ -158,6 +158,6 @@ impl<'a, H: TransformHooks<'a>> CoverageTransform<'a, H> {
 /// metadata pass inserts. Registering a branch for one would inflate the
 /// branch denominator with a location that maps back to L1:C0 and that the
 /// user cannot act on.
-pub(super) fn is_synthetic_span(span: Span) -> bool {
+pub fn is_synthetic_span(span: Span) -> bool {
     span.start == 0 && span.end == 0
 }

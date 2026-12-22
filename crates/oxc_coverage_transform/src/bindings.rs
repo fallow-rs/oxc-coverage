@@ -120,7 +120,7 @@ const fn djb31_word(bytes: [u8; 8]) -> u64 {
 /// transform declared for it, so every identifier that names it is a resolved
 /// reference.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Binding<'a> {
+pub struct Binding<'a> {
     pub(super) name: &'a str,
     pub(super) symbol: SymbolId,
 }
@@ -164,7 +164,7 @@ impl<'a> Binding<'a> {
 /// The truthy-value helper exists when `report_logic` is set, because every
 /// logical operand then calls it. The optional-chain helper is declared at its
 /// first use, so a program with no tracked `?.` link gets no helper.
-pub(super) struct TransformBindings<'a> {
+pub struct TransformBindings<'a> {
     coverage_function: Binding<'a>,
     truthy: Option<TruthyBindings<'a>>,
     optional_chain_name: Option<&'a str>,
@@ -172,7 +172,7 @@ pub(super) struct TransformBindings<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct TruthyBindings<'a> {
+pub struct TruthyBindings<'a> {
     pub(super) helper: Binding<'a>,
     pub(super) temp: Binding<'a>,
 }
