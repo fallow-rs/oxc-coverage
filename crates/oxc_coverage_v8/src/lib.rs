@@ -38,6 +38,7 @@
 //! positions back to the original source.
 
 mod merge;
+mod range_index;
 mod source_index;
 mod source_map_url;
 
@@ -46,6 +47,7 @@ use std::collections::BTreeMap;
 use oxc_coverage_types::{FileCoverage, Location};
 use serde::{Deserialize, Serialize};
 
+use crate::range_index::RangeIndex;
 use crate::source_index::SourceIndex;
 
 pub use crate::merge::merge_script_functions;
@@ -183,6 +185,7 @@ struct CoverageContext<'a> {
     arm_ranges: &'a [V8CoverageRange],
     /// Every V8 range, narrowest first.
     container_ranges: &'a [CoverageRangeWithMode],
+    container_index: &'a RangeIndex,
     /// Class member code.
     member_spans: &'a [MemberSpan],
     wrapper_length_utf16: u32,
@@ -205,20 +208,18 @@ impl CoverageContext<'_> {
     /// to the statement. That range then gives the count.
     fn count_for_statement(&self, loc: &Location) -> u32 {
         let (start, end) = self.location_utf16_span(loc);
-        self.container_ranges
-            .iter()
-            .find(|entry| {
-                let range = entry.range;
-                let is_value =
-                    entry.is_function && range.start_offset == start && range.end_offset <= end;
-                range.start_offset <= start
-                    && range.end_offset > start
-                    && !is_value
-                    && entry.initializer.is_none_or(|initializer| {
-                        self.initializer_runs(initializer, range, start, end)
-                    })
-            })
-            .map_or_else(|| self.count_for_location(loc), |entry| entry.range.count)
+        self.first_container(start, |entry| {
+            let range = entry.range;
+            let is_value =
+                entry.is_function && range.start_offset == start && range.end_offset <= end;
+            range.start_offset <= start
+                && range.end_offset > start
+                && !is_value
+                && entry
+                    .initializer
+                    .is_none_or(|initializer| self.initializer_runs(initializer, range, start, end))
+        })
+        .map_or_else(|| self.count_for_location(loc), |entry| entry.range.count)
     }
 
     /// The count of the smallest range that contains the location. A range
@@ -238,6 +239,18 @@ impl CoverageContext<'_> {
         self.smallest_container(start, end, true).map_or(0, |entry| entry.range.count)
     }
 
+    /// The smallest range that contains `offset`, or ends there, and passes
+    /// `test`.
+    fn first_container(
+        &self,
+        offset: u32,
+        test: impl Fn(&CoverageRangeWithMode) -> bool,
+    ) -> Option<CoverageRangeWithMode> {
+        self.container_index
+            .first_containing(offset, |position| test(&self.container_ranges[position]))
+            .map(|position| self.container_ranges[position])
+    }
+
     /// The smallest range that contains `[start, end)`.
     ///
     /// With `strict`, a range equal to `[start, end)` does not count as a
@@ -251,18 +264,15 @@ impl CoverageContext<'_> {
         end: u32,
         strict: bool,
     ) -> Option<CoverageRangeWithMode> {
-        self.container_ranges
-            .iter()
-            .find(|entry| {
-                let range = entry.range;
-                range.start_offset <= start
-                    && range.end_offset >= end
-                    && (!strict || range.start_offset < start || range.end_offset > end)
-                    && entry.initializer.is_none_or(|initializer| {
-                        self.initializer_runs(initializer, range, start, end)
-                    })
-            })
-            .copied()
+        self.first_container(start, |entry| {
+            let range = entry.range;
+            range.start_offset <= start
+                && range.end_offset >= end
+                && (!strict || range.start_offset < start || range.end_offset > end)
+                && entry
+                    .initializer
+                    .is_none_or(|initializer| self.initializer_runs(initializer, range, start, end))
+        })
     }
 
     /// False when the class member code at `[start, end)` does not run in
@@ -558,6 +568,8 @@ pub fn apply_v8_coverage_with_class_members(
         .collect();
     container_ranges
         .sort_by_key(|entry| entry.range.end_offset.saturating_sub(entry.range.start_offset));
+    let container_index =
+        RangeIndex::new(&container_ranges.iter().map(|entry| entry.range).collect::<Vec<_>>());
     let to_members = |spans: &[(u32, u32)], code| {
         spans
             .iter()
@@ -578,6 +590,7 @@ pub fn apply_v8_coverage_with_class_members(
         source_index: &source_index,
         arm_ranges: &arm_ranges,
         container_ranges: &container_ranges,
+        container_index: &container_index,
         member_spans: &member_spans,
         wrapper_length_utf16,
     };
