@@ -198,7 +198,7 @@ const prepare = (project, oxcSpecifier, vitestOverride) => {
 const writeBenchConfig = (project, cwd, adapterImportLine, withProviders) => {
   writeFileSync(
     join(cwd, BENCH_CONFIG),
-    `import { appendFileSync, mkdirSync } from 'node:fs';
+    `import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { IstanbulCoverageProvider } from '@vitest/coverage-istanbul/dist/provider.js';
 import { V8CoverageProvider } from '@vitest/coverage-v8/dist/provider.js';
@@ -218,7 +218,7 @@ const customProviderModule = ${withProviders ? `{
 // provider converts and remaps there. getCoverageMapForUncoveredFiles
 // instruments the included files that no test loaded. generateReports runs
 // the reporters.
-const steps = { readMs: 0, finishMs: 0, untestedMs: 0, generateMs: 0, reportMs: 0 };
+const steps = { readMs: 0, finishMs: 0, untestedMs: 0, generateMs: 0, reportMs: 0, jsonMs: 0, workerBytes: 0 };
 const timed = async (key, fn) => {
   const start = performance.now();
   try {
@@ -227,11 +227,40 @@ const timed = async (key, fn) => {
     steps[key] += performance.now() - start;
   }
 };
+// JSON between the workers, JavaScript, and the native code. It counts only in
+// the two steps below, so the JSON of Vite and of the tests stays out.
+let countJson = false;
+for (const name of ['parse', 'stringify']) {
+  const original = JSON[name];
+  JSON[name] = (...args) => {
+    if (!countJson) return original(...args);
+    const start = performance.now();
+    try {
+      return original(...args);
+    } finally {
+      steps.jsonMs += performance.now() - start;
+    }
+  };
+}
+const timedWithJson = async (key, fn) => {
+  countJson = true;
+  try {
+    return await timed(key, fn);
+  } finally {
+    countJson = false;
+  }
+};
+const countWorkerBytes = (provider) => {
+  const directory = provider.coverageFilesDirectory;
+  if (!existsSync(directory)) return;
+  for (const file of readdirSync(directory)) steps.workerBytes += statSync(directory + '/' + file).size;
+};
 for (const Provider of [IstanbulCoverageProvider, V8CoverageProvider]) {
   const proto = Provider.prototype;
   const { generateCoverage, readCoverageFiles, getCoverageMapForUncoveredFiles, generateReports } = proto;
   proto.generateCoverage = function (...args) {
-    return timed('generateMs', () => generateCoverage.apply(this, args));
+    countWorkerBytes(this);
+    return timedWithJson('generateMs', () => generateCoverage.apply(this, args));
   };
   proto.readCoverageFiles = function (options) {
     const onFinished = (...args) => timed('finishMs', () => options.onFinished(...args));
@@ -241,7 +270,7 @@ for (const Provider of [IstanbulCoverageProvider, V8CoverageProvider]) {
     return timed('untestedMs', () => getCoverageMapForUncoveredFiles.apply(this, args));
   };
   proto.generateReports = function (...args) {
-    return timed('reportMs', () => generateReports.apply(this, args));
+    return timedWithJson('reportMs', () => generateReports.apply(this, args));
   };
 }
 
@@ -252,10 +281,11 @@ if (customProviderModule) {
   const proto = Object.getPrototypeOf(await module.getProvider());
   const { generateCoverage, generateReports, onFileTransform } = proto;
   proto.generateCoverage = function (...args) {
-    return timed('generateMs', () => generateCoverage.apply(this, args));
+    countWorkerBytes(this);
+    return timedWithJson('generateMs', () => generateCoverage.apply(this, args));
   };
   proto.generateReports = function (...args) {
-    return timed('reportMs', () => generateReports.apply(this, args));
+    return timedWithJson('reportMs', () => generateReports.apply(this, args));
   };
   if (onFileTransform) {
     proto.onFileTransform = function (...args) {
@@ -341,7 +371,7 @@ const clearCaches = (cwd) => {
 };
 
 const STATS_FILE = 'stats.jsonl';
-const STAT_KEYS = ['transformMs', 'transformedFiles', 'oxcCalls', 'readMs', 'finishMs', 'untestedMs', 'generateMs', 'reportMs'];
+const STAT_KEYS = ['transformMs', 'transformedFiles', 'oxcCalls', 'readMs', 'finishMs', 'untestedMs', 'generateMs', 'reportMs', 'jsonMs', 'workerBytes'];
 
 // Sum the lines that each Vitest process appended to .coverage-bench/stats.jsonl.
 const readStats = (cwd) => {
@@ -441,16 +471,16 @@ const providerTables = (results) => {
   const seconds = (value) => `${value.median.toFixed(1)} s (${value.min.toFixed(1)} to ${value.max.toFixed(1)})`;
   const lines = [
     '',
-    'The custom providers against the providers of Vitest (median, with the lowest and highest run). "Transform" is the transform hook, summed over all files; it includes untested files, which "Merge" also contains. "Merge" is `generateCoverage`: read, merge, convert, and remap the coverage of the run. "Reports" is `generateReports`:',
+    'The custom providers against the providers of Vitest (median, with the lowest and highest run). "Transform" is the transform hook, summed over all files; it includes untested files, which "Merge" also contains. "Merge" is `generateCoverage`: read, merge, convert, and remap the coverage of the run. "Reports" is `generateReports`. "JSON" is the time in `JSON.parse` and `JSON.stringify` during these two steps. "Worker files" is the size of the coverage that the workers wrote:',
     '',
-    '| Project | Provider | Transform | Merge | Reports | Wall time |',
-    '|:--|:--|--:|--:|--:|--:|',
+    '| Project | Provider | Transform | Merge | Reports | JSON | Worker files | Wall time |',
+    '|:--|:--|--:|--:|--:|--:|--:|--:|',
   ];
   for (const r of results) {
     for (const mode of Object.keys(PHASE_LABELS).filter((name) => r.phases[name])) {
-      const { transformMs, generateMs, reportMs } = r.phases[mode];
+      const { transformMs, generateMs, reportMs, jsonMs, workerBytes } = r.phases[mode];
       const transform = mode === 'istanbul' || mode === PROVIDER_MODE ? cell(transformMs) : 'none';
-      lines.push(`| ${r.project.name} | ${PHASE_LABELS[mode]} | ${transform} | ${cell(generateMs)} | ${cell(reportMs)} | ${seconds(r.wall[mode])} |`);
+      lines.push(`| ${r.project.name} | ${PHASE_LABELS[mode]} | ${transform} | ${cell(generateMs)} | ${cell(reportMs)} | ${cell(jsonMs)} | ${(workerBytes.median / 1e6).toFixed(1)} MB | ${seconds(r.wall[mode])} |`);
     }
   }
   lines.push('', 'Coverage totals of the custom providers (covered/total). The Istanbul totals must be equal:', '');
@@ -508,7 +538,7 @@ const main = () => {
       phases: Object.fromEntries(
         ['istanbul', 'v8', ...extraModes].map((mode) => [
           mode,
-          Object.fromEntries(['transformMs', 'generateMs', 'reportMs'].map((key) => [key, spread(pick(mode, key))])),
+          Object.fromEntries(['transformMs', 'generateMs', 'reportMs', 'jsonMs', 'workerBytes'].map((key) => [key, spread(pick(mode, key))])),
         ]),
       ),
       steps: Object.fromEntries(

@@ -52,15 +52,23 @@ test('V8 mode reports the metrics that @vitest/coverage-v8 reports', async () =>
   assert.deepEqual(metrics(actual.summary), metrics(expected.summary));
 });
 
-for (const provider of ['oxc-istanbul', 'oxc-v8']) {
-  test(`${provider}: a threshold fails only above the coverage`, async () => {
-    const { pct } = (await run(provider)).summary.total.statements;
-    const at = await run(provider, { coverage: { thresholds: { statements: pct } } });
-    assert.equal(at.exitCode, 0);
-
-    const above = await run(provider, { coverage: { thresholds: { statements: pct + 0.01 } } });
-    assert.equal(above.exitCode, 1);
-    assert.match(above.errors.join('\n'), /Coverage for statements .* does not meet/);
+for (const [reference, provider] of [
+  ['istanbul', 'oxc-istanbul'],
+  ['v8', 'oxc-v8'],
+]) {
+  test(`${provider}: a threshold fails where it fails with ${reference}`, async () => {
+    const { pct } = (await run(reference)).summary.total.statements;
+    for (const [statements, exitCode] of [
+      [pct, 0],
+      [pct + 0.01, 1],
+    ]) {
+      const options = { coverage: { thresholds: { statements } } };
+      const expected = await run(reference, options);
+      const actual = await run(provider, options);
+      assert.equal(expected.exitCode, exitCode);
+      assert.equal(actual.exitCode, exitCode);
+      assert.deepEqual(actual.errors, expected.errors);
+    }
   });
 
   test(`${provider}: a watch rerun reports what the first run reports`, async () => {
