@@ -13,9 +13,8 @@ use oxc_ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
 
-use oxc_coverage_types::UnhandledPragma;
-
-use crate::source_text;
+use super::metadata::UnhandledPragma;
+use super::source_text;
 
 /// Narrow a byte index to the `u32` offset width `oxc_span::Span` uses.
 /// Saturating rather than wrapping, so a pathological source cannot produce
@@ -49,7 +48,9 @@ pub struct PragmaMap {
     /// not visit, such as the call in `/* istanbul ignore next */ f().g()`.
     /// See [`PragmaMap::get_for_node`].
     wrapper_owned: BTreeSet<u32>,
-    /// Whether the entire file should be ignored.
+    /// Whether the file has an ignore-file hint. The host checks this flag:
+    /// it does not call `instrument_counters` or `insert_coverage_setup` for
+    /// such a file.
     pub ignore_file: bool,
     /// See [`PragmaMap::ignore_ranges`].
     ignore_first_statement: bool,
@@ -147,7 +148,7 @@ impl PragmaMap {
     /// Istanbul wraps some values in a counter with Babel's `replaceWith`,
     /// which moves the leading comments of the value to the wrapper. The value
     /// itself then has no pragma. `ignore start` ranges stay in effect.
-    pub(crate) fn consume_next(&mut self, start: u32) {
+    pub(super) fn consume_next(&mut self, start: u32) {
         if self.ignores.get(&start) == Some(&IgnoreType::Next) {
             self.ignores.remove(&start);
         }
@@ -415,8 +416,7 @@ impl PragmaCollect {
                 }
             }
             PragmaResult::Unknown(comment_text) => {
-                let (line, column) = source_text::line_column(source, comment.span.start);
-                self.unhandled.push(UnhandledPragma { comment: comment_text, line, column });
+                self.unhandled.push(UnhandledPragma { comment: comment_text, span: comment.span });
             }
         }
     }

@@ -34,19 +34,13 @@ pub struct CoverageMaps {
 pub fn build_file_coverage(maps: CoverageMaps) -> FileCoverage {
     let CoverageMaps { path, statement_locs, fn_entries, branch_entries, logical_branch_ids } =
         maps;
-    let statement_map: BTreeMap<String, Location> =
-        statement_locs.into_iter().enumerate().map(|(i, loc)| (i.to_string(), loc)).collect();
-    let fn_map: BTreeMap<String, FnEntry> =
-        fn_entries.into_iter().enumerate().map(|(i, e)| (i.to_string(), e)).collect();
+    let statement_map: BTreeMap<String, Location> = keyed_by_id(statement_locs).collect();
+    let fn_map: BTreeMap<String, FnEntry> = keyed_by_id(fn_entries).collect();
     // Drop branches that never got any path locations (e.g. both `if` arms
     // suppressed by pragmas). Original ids are preserved so generated
     // counter ids still line up with the public maps.
-    let branch_map: BTreeMap<String, BranchEntry> = branch_entries
-        .into_iter()
-        .enumerate()
-        .filter(|(_, entry)| !entry.locations.is_empty())
-        .map(|(i, entry)| (i.to_string(), entry))
-        .collect();
+    let branch_map: BTreeMap<String, BranchEntry> =
+        keyed_by_id(branch_entries).filter(|(_, entry)| !entry.locations.is_empty()).collect();
 
     let s = statement_map.keys().map(|k| (k.clone(), 0)).collect();
     let f = fn_map.keys().map(|k| (k.clone(), 0)).collect();
@@ -66,6 +60,43 @@ pub fn build_file_coverage(maps: CoverageMaps) -> FileCoverage {
         input_source_map: None,
         x_fallow_function_map: None,
     }
+}
+
+/// The ids below `count` in the order of their decimal strings:
+/// `0, 1, 10, 100, 11, ..., 2, 20, ...`.
+fn ids_in_key_order(count: usize) -> impl Iterator<Item = usize> {
+    let last = count.saturating_sub(1);
+    let mut next = 1_usize;
+    (0..count).map(move |position| {
+        if position == 0 {
+            return 0;
+        }
+        let id = next;
+        if next.saturating_mul(10) <= last {
+            next = next.saturating_mul(10);
+        } else {
+            if next >= last {
+                next /= 10;
+            }
+            next = next.saturating_add(1);
+            while next.is_multiple_of(10) {
+                next /= 10;
+            }
+        }
+        id
+    })
+}
+
+/// Pair each entry with its index as a decimal string, in the order of the
+/// strings.
+///
+/// A `BTreeMap` sorts the entries that it collects. The index order is not the
+/// string order (`10` sorts before `9`), so entries in index order cost a
+/// merge sort with string comparisons. Entries in string order cost one
+/// comparison each.
+fn keyed_by_id<T>(entries: Vec<T>) -> impl Iterator<Item = (String, T)> {
+    let mut slots: Vec<Option<T>> = entries.into_iter().map(Some).collect();
+    ids_in_key_order(slots.len()).filter_map(move |id| Some((id.to_string(), slots[id].take()?)))
 }
 
 /// Build the optional truthy (`bT`) hit map: one zeroed hit Vec per logical
@@ -89,4 +120,19 @@ fn build_truthy_hit_map(
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ids_in_key_order;
+
+    #[test]
+    fn ids_in_key_order_match_the_order_of_the_decimal_strings() {
+        for count in (0..=1234).chain([9_999, 10_000, 10_001]) {
+            let mut expected: Vec<String> = (0..count).map(|id: usize| id.to_string()).collect();
+            expected.sort();
+            let actual: Vec<String> = ids_in_key_order(count).map(|id| id.to_string()).collect();
+            assert_eq!(actual, expected, "count {count}");
+        }
+    }
 }

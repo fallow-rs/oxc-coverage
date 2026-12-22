@@ -7,15 +7,16 @@ use oxc_ast::ast::*;
 use oxc_span::{GetSpan, SPAN, Span};
 use oxc_traverse::TraverseCtx;
 
-use crate::pragma::IgnoreType;
+use super::pragma::IgnoreType;
 
 use super::counters::{CounterKind, build_counter_stmt, dummy_expr, prepend_counter};
 use super::coverage_map::is_synthetic_span;
+use super::hooks::TransformHooks;
 use super::ignore::{consume_value_pragma, method_ignored_by_pragma};
 use super::names::{callback_argument_name, method_label, property_key_to_name};
 use super::{CoverageState, CoverageTransform};
 
-impl<'arena> CoverageTransform<'_, 'arena> {
+impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Register the `fnMap` entry for a function and queue its counter for the
     /// body hook, or record that its subtree is suppressed.
     pub(super) fn register_function_entry(
@@ -32,7 +33,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             && func
                 .id
                 .as_ref()
-                .is_some_and(|id| self.ignore_class_methods.contains(&id.name.to_string()));
+                .is_some_and(|id| self.options.ignore_class_methods.contains(&id.name.to_string()));
         // Istanbul cascades pragma and `ignoreClassMethods` skips into the body.
         let pragma_skip = has_pragma
             || self.skip_next
@@ -99,7 +100,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
     ) {
         let Some(body) = &value.body else { return };
         let name = match label {
-            Some(label) if !self.istanbul_compat => label,
+            Some(label) if !self.options.istanbul_compat => label,
             _ => format!("(anonymous_{})", self.function_count),
         };
         let decl = self.method_decl_span(member, key, computed);
@@ -112,7 +113,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
     pub(super) fn insert_function_counter(
         &mut self,
         body: &mut FunctionBody<'arena>,
-        ctx: &TraverseCtx<'arena, CoverageState>,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) -> Option<usize> {
         if self.in_ignored_subtree() {
             return None;
@@ -120,7 +121,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // Popped unconditionally to stay balanced with `register_function_entry`;
         // only a registered function (`Some`) gets a counter.
         if let Some(Some(fn_id)) = self.pending_fn_counters.pop() {
-            let cov_fn = self.cov_fn_name;
+            let cov_fn = self.cov_fn;
             let counter = build_counter_stmt(CounterKind::func(cov_fn, fn_id), ctx);
             body.statements.insert(0, counter);
             return Some(fn_id);
@@ -156,12 +157,15 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             return;
         }
 
-        let name = if self.istanbul_compat {
+        let name = if self.options.istanbul_compat {
             format!("(anonymous_{})", self.function_count)
         } else {
             inferred_name
                 .or_else(|| {
-                    self.name_callback_arguments.then(|| callback_argument_name(ctx)).flatten()
+                    self.options
+                        .name_callback_arguments
+                        .then(|| callback_argument_name(ctx))
+                        .flatten()
                 })
                 .unwrap_or_else(|| format!("(anonymous_{})", self.function_count))
         };
@@ -221,7 +225,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // declared identifier, because an own name comes first. A class
         // export needs no name: its constructor (if any) takes the name of
         // its key, and a class without a constructor has no `fnMap` entry.
-        if self.istanbul_compat {
+        if self.options.istanbul_compat {
             return;
         }
         match &decl.declaration {
@@ -248,7 +252,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             method,
             &ctx.state.pragmas,
             self.skip_next,
-            self.istanbul_compat,
+            self.options.istanbul_compat,
         ) {
             self.ignored_prop_stack.push(true);
             self.skip_next = false;
@@ -258,7 +262,9 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         if parent_ignored {
             return;
         }
-        if matches!(method.key, PropertyKey::PrivateIdentifier(_)) && !self.record_private_methods {
+        if matches!(method.key, PropertyKey::PrivateIdentifier(_))
+            && !self.options.record_private_methods
+        {
             // istanbul-lib-instrument instruments private method bodies for
             // statement coverage but does not surface them in `fnMap`. The V8
             // collect path records them, and continues below.
@@ -266,7 +272,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             return;
         }
         let name = property_key_to_name(&method.key);
-        if name.as_ref().is_some_and(|name| self.ignore_class_methods.contains(name)) {
+        if name.as_ref().is_some_and(|name| self.options.ignore_class_methods.contains(name)) {
             if let Some(ignored) = self.ignored_prop_stack.last_mut() {
                 *ignored = true;
             }
@@ -290,7 +296,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
     /// uses the whole key instead when it is not computed (`bar` in
     /// `class C { static bar() {} }`).
     fn method_decl_span(&self, method: Span, key: &PropertyKey<'arena>, computed: bool) -> Span {
-        if !self.istanbul_compat && !computed {
+        if !self.options.istanbul_compat && !computed {
             return key.span();
         }
         Span::new(method.start, method.start.saturating_add(1))
@@ -328,7 +334,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         }
 
         if let Some(stmt_id) = self.add_statement(span) {
-            prepend_counter(value, CounterKind::stmt(self.cov_fn_name, stmt_id), ctx);
+            prepend_counter(value, CounterKind::stmt(self.cov_fn, stmt_id), ctx);
         }
     }
 
@@ -345,7 +351,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             prop.value.without_parentheses(),
             Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
         );
-        let has_ignore_next = if self.istanbul_compat {
+        let has_ignore_next = if self.options.istanbul_compat {
             // Istanbul visits an object method but not a data property, so a
             // pragma at the start of the property ignores only a method. Babel
             // attaches a pragma after a modifier or in a computed key to the

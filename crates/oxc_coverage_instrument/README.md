@@ -96,27 +96,59 @@ The npm package enables both extensions.
 ### Experimental AST API
 
 Enable the `ast-api` crate feature to instrument a `Program` and `Scoping`
-already owned by an Oxc host. `instrument_program` injects counters into that
-AST and returns the updated scoping, coverage map, serialized map, unhandled
-pragmas, and setup preamble. It does not parse or generate code.
+already owned by an Oxc host. `instrument_program` injects the counters and the
+coverage setup into that AST. It returns the updated scoping, the coverage map,
+the serialized map, the unhandled pragmas, and an `instrumented` flag. It does
+not parse or generate code.
 
 The host owns the surrounding pipeline. TypeScript and JSX must already be in
 the intended transform state, and parser or output options do not run those
-phases inside this entry point. The returned preamble is source metadata, not an
-AST fragment. Insert or emit it after the hashbang and directive prologue, then
-rebuild semantic state so its declaration is connected to the injected counter
-references.
+phases inside this entry point.
+
+The returned program is complete. The setup statements follow the hashbang and
+the directive prologue, and every inserted identifier has a symbol or a
+reference in the returned scoping. A later Oxc transform or the code generator
+can use the program and the scoping as they are. The inserted nodes have empty
+spans, so the code generator adds no source-map segment for them.
+
+When `InstrumentOptions::wall_time` is set, the wall-time helpers are parsed
+from text and the function rebuilds the scoping one time.
 
 ```toml
 [dependencies]
-oxc_coverage_instrument = { version = "0.12", features = ["ast-api"] }
+oxc_coverage_instrument = { version = "0.22", features = ["ast-api"] }
 ```
 
-The source-to-source `instrument` function uses the same internal AST pass and
-continues to own parsing, optional TypeScript lowering, preamble insertion,
-codegen, and output source-map generation. It inserts the emitted setup after
-the hashbang and directive prologue, then shifts only the following generated
-source-map lines. The setup does not require another parse or semantic pass.
+#### Migration from `0.22`
+
+Releases up to `0.22` returned the setup as text in
+`InstrumentProgramResult::preamble`. The host had to print the program, insert
+that text after the hashbang and the directives, and build the semantic data
+again. That field is gone, and `InstrumentError::PreambleError` is deprecated
+because no code path returns it.
+
+```rust,ignore
+// 0.22 and earlier
+let result = instrument_program(&allocator, &mut program, scoping, source, path, &options)?;
+let body = Codegen::new().build(&program).code;
+let code = match &result.preamble {
+    Some(preamble) => insert_after_directives(&body, preamble),
+    None => body,
+};
+// The scoping does not know the declarations of the preamble. A later
+// transform needs a new parse and a new semantic pass of `code`.
+
+// Now
+let result = instrument_program(&allocator, &mut program, scoping, source, path, &options)?;
+// `result.instrumented` is `false` for a file with an ignore-file hint.
+// The program has the setup, and `result.scoping` describes the program.
+let code = Codegen::new().with_scoping(Some(result.scoping)).build(&program).code;
+```
+
+The source-to-source `instrument` function uses the same AST pass and owns
+parsing, optional TypeScript lowering, codegen, and output source-map
+generation. It parses one time, builds the semantic data one time, and prints
+one time.
 
 ### Composing the input source map eagerly
 

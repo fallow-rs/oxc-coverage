@@ -6,17 +6,20 @@ use std::mem;
 
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::*;
-use oxc_span::{GetSpan, SPAN};
+use oxc_span::GetSpan;
+use oxc_syntax::scope::ScopeId;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
 use super::counters::{
-    CounterKind, CounterType, PendingInsertion, build_counter_stmt, prepend_counter,
+    CounterKind, CounterType, PendingInsertion, build_counter_stmt, build_counter_stmt_in,
+    prepend_counter, wrap_in_block_with_counters,
 };
 use super::coverage_map::is_synthetic_span;
+use super::hooks::TransformHooks;
 use super::ignore::consume_value_pragma;
 use super::{CoverageState, CoverageTransform};
 
-impl<'arena> CoverageTransform<'_, 'arena> {
+impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Register the statement counter for `stmt`, or record that its subtree is
     /// suppressed by a pragma.
     pub(super) fn register_statement_counter(
@@ -79,13 +82,13 @@ impl<'arena> CoverageTransform<'_, 'arena> {
     pub(super) fn insert_pending_statement_counters(
         &mut self,
         stmts: &mut ArenaVec<'arena, Statement<'arena>>,
-        ctx: &TraverseCtx<'arena, CoverageState>,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
         if self.pending_insertions.is_empty() {
             return;
         }
 
-        let cov_fn = self.cov_fn_name;
+        let cov_fn = self.cov_fn;
         let mut insertions_by_target = BTreeMap::new();
         for stmt in stmts.iter() {
             let span = stmt.span();
@@ -197,7 +200,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         }
 
         if let Some(stmt_id) = self.add_statement(init_span) {
-            prepend_counter(init, CounterKind::stmt(self.cov_fn_name, stmt_id), ctx);
+            prepend_counter(init, CounterKind::stmt(self.cov_fn, stmt_id), ctx);
         }
     }
 
@@ -209,9 +212,14 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         }
     }
 
+    /// Wrap a loop or `with` body that is not a block in a block that holds
+    /// its pending counters. `parent` is the scope of the loop or `with`
+    /// statement when it has one. `None` is the current scope of the
+    /// traversal.
     pub(super) fn inject_pending_counters_into_statement_child(
         &mut self,
         body: &mut Statement<'arena>,
+        parent: Option<ScopeId>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
         if matches!(body, Statement::BlockStatement(_)) {
@@ -229,15 +237,13 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             return;
         }
 
-        let cov_fn = self.cov_fn_name;
-        let scope_id = ctx.create_child_scope_of_current(oxc_syntax::scope::ScopeFlags::empty());
-        let original = mem::replace(body, Statement::new_empty_statement(SPAN, ctx));
-        let mut stmts = ArenaVec::new_in(ctx);
-        for insertion in pending {
-            stmts.push(build_counter_stmt(CounterKind::from_pending(cov_fn, &insertion), ctx));
-        }
-        stmts.push(original);
-        *body = Statement::new_block_statement_with_scope_id(SPAN, stmts, scope_id, ctx);
+        let cov_fn = self.cov_fn;
+        wrap_in_block_with_counters(body, parent, ctx, |scope, stmts, ctx| {
+            for insertion in pending {
+                let kind = CounterKind::from_pending(cov_fn, &insertion);
+                stmts.push(build_counter_stmt_in(kind, scope, ctx));
+            }
+        });
     }
 }
 

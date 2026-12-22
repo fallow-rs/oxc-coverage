@@ -5,9 +5,10 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_traverse::TraverseCtx;
 
+use super::hooks::TransformHooks;
 use super::{CoverageState, CoverageTransform};
 
-impl<'arena> CoverageTransform<'_, 'arena> {
+impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Record `name` for the function or arrow that is `value`, through
     /// parentheses. Any other value gets no name.
     ///
@@ -16,7 +17,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
     /// a class body or a later statement has a different start.
     pub(super) fn infer_name_for_value(&mut self, value: &Expression<'_>, name: Option<String>) {
         let Some(name) = name else { return };
-        if self.istanbul_compat {
+        if self.options.istanbul_compat {
             return;
         }
         let value = value.without_parentheses();
@@ -47,8 +48,8 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         if let Some(name) = inferred_name {
             return name;
         }
-        if !self.istanbul_compat
-            && self.name_callback_arguments
+        if !self.options.istanbul_compat
+            && self.options.name_callback_arguments
             && let Some(name) = callback_argument_name(ctx)
         {
             return name;

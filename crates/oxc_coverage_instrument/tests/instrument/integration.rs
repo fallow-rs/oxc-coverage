@@ -1086,6 +1086,97 @@ fn preamble_invokes_setup_once_and_counters_use_cached_coverage() {
     assert_eq!(output.stdout.trim(), r#"{"keys":[],"f":2,"s":2}"#);
 }
 
+/// JavaScript that prints `value` as JSON and does not use the `JSON` object.
+const SERIALIZE_WITHOUT_JSON: &str = r#"
+const quote = (text) => {
+  let out = '"';
+  for (let i = 0; i < text.length; i++) out += '\\u' + text.charCodeAt(i).toString(16).padStart(4, '0');
+  return out + '"';
+};
+const serialize = (value) =>
+  value === null ? 'null'
+  : Array.isArray(value) ? '[' + value.map(serialize).join(',') + ']'
+  : typeof value === 'object'
+    ? '{' + Object.keys(value).map((key) => quote(key) + ':' + serialize(value[key])).join(',') + '}'
+  : typeof value === 'string' ? quote(value)
+  : String(value);
+"#;
+
+#[test]
+fn setup_needs_no_json_object_when_the_program_declares_json() {
+    // The setup runs before the program body. A lexical `JSON` of the program
+    // is then in its temporal dead zone, and a function declaration of a
+    // script replaces the `JSON` property of the global object. The path
+    // needs every kind of JSON escape.
+    let filename = "C:\\dir\\\"a\"\n\u{1}\u{e9}\u{1f600}.js";
+    for declaration in ["const JSON = { parse: null };", "function JSON() {}"] {
+        let source = format!("{declaration}\nfunction __proto__() {{ return 1; }}\n__proto__();");
+        let result = instrument(&source, filename, &InstrumentOptions::default()).unwrap();
+        assert!(!result.code.contains("JSON.parse("), "{declaration}: {}", result.code);
+
+        let output = run_node_eval(&format!(
+            "{}\n{SERIALIZE_WITHOUT_JSON}\nconsole.log(serialize(globalThis.__coverage__[{}]));",
+            result.code,
+            serde_json::to_string(filename).unwrap(),
+        ));
+        assert!(output.ok, "{declaration}: instrumented runtime failed: {}", output.stderr);
+
+        let mut installed: serde_json::Value = serde_json::from_str(output.stdout.trim()).unwrap();
+        let fields = installed.as_object_mut().expect("coverage object");
+        assert!(fields.remove("hash").is_some(), "{declaration}: the setup adds the hash");
+        // The function ran one time. The serialized map has the initial counts.
+        let ran = fields["fnMap"]
+            .as_object()
+            .and_then(|functions| functions.iter().find(|(_, entry)| entry["name"] == "__proto__"))
+            .map(|(id, _)| fields["f"][id.as_str()].clone());
+        assert_eq!(ran, Some(serde_json::json!(1)), "{declaration}");
+        let mut expected: serde_json::Value =
+            serde_json::from_str(&result.coverage_map_json).unwrap();
+        for counts in ["s", "f", "b"] {
+            expected[counts] = installed[counts].clone();
+        }
+        assert_eq!(installed, expected, "{declaration}");
+    }
+}
+
+#[test]
+fn setup_keeps_coverage_data_with_characters_special_in_a_template_literal() {
+    let filename = "C:\\dir\\a`b${c}</script>.js";
+    let result =
+        instrument("function f() { return 1; }\nf();", filename, &InstrumentOptions::default())
+            .unwrap();
+    assert_reparses(&result.code, "special.js");
+    let output = run_node_eval(&format!(
+        "{}\nconst path = {};\nconst file = globalThis.__coverage__[path];\nconsole.log(file.path === path, file.f[0]);",
+        result.code,
+        serde_json::to_string(filename).unwrap()
+    ));
+
+    assert!(output.ok, "instrumented runtime failed: {}", output.stderr);
+    assert_eq!(output.stdout.trim(), "true 1");
+}
+
+#[test]
+fn setup_keeps_a_function_name_with_characters_special_in_a_template_literal() {
+    // The file name needs no escape, so the function name alone decides that
+    // the coverage data gets its escapes.
+    let source =
+        "const o = { 'a`b${c}\\d\\r\\n\"e'() { return 1; } };\no['a`b${c}\\d\\r\\n\"e']();";
+    let result = instrument_js(source);
+    assert_reparses(&result.code, "special-name.js");
+    let output = run_node_eval(&format!(
+        "{}\nconst file = globalThis.__coverage__['test.js'];\nconsole.log(JSON.stringify([file.fnMap[0].name, file.f[0]]));",
+        result.code
+    ));
+
+    assert!(output.ok, "instrumented runtime failed: {}", output.stderr);
+    assert_eq!(
+        output.stdout.trim(),
+        serde_json::to_string(&(result.coverage_map.fn_map["0"].name.as_str(), 1)).unwrap()
+    );
+    assert!(result.coverage_map.fn_map["0"].name.contains('`'), "{:?}", result.coverage_map.fn_map);
+}
+
 #[test]
 fn top_level_coverage_binding_collision_is_uniquified() {
     let filename = "top-level-collision.cjs";

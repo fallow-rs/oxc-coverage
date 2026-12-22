@@ -6,6 +6,7 @@ members = [
     "crates/oxc_coverage_report",
     "crates/oxc_coverage_reports",
     "crates/oxc_coverage_source_maps",
+    "crates/oxc_coverage_transform",
     "crates/oxc_coverage_types",
     "crates/oxc_coverage_v8",
 ]

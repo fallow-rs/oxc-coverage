@@ -8,13 +8,16 @@ use oxc_span::{GetSpan, SPAN, Span};
 use oxc_syntax::operator::LogicalOperator;
 use oxc_traverse::TraverseCtx;
 
-use crate::pragma::{IgnoreType, PragmaMap};
+use super::pragma::{IgnoreType, PragmaMap};
 
+use super::bindings::Binding;
 use super::counters::{CounterKind, dummy_expr, index_literal, prepend_counter};
 use super::coverage_map::{PendingArm, PendingBranch, is_synthetic_span};
+use super::hooks::TransformHooks;
+use super::metadata::BranchKind;
 use super::{CoverageState, CoverageTransform};
 
-impl<'arena> CoverageTransform<'_, 'arena> {
+impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Register the `binary-expr` branch for a logical chain and wrap each
     /// surviving leaf operand in its branch counter.
     pub(super) fn instrument_logical_expression(
@@ -53,7 +56,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
                 // registered, or the umbrella is skipped and none are.
                 let arms = leaf_spans.into_iter().map(PendingArm::new).collect();
                 let Some(reg) = self.register_branch(PendingBranch {
-                    branch_type: "binary-expr",
+                    kind: BranchKind::Logical,
                     umbrella_span: expr.span,
                     gate_arms: false,
                     arms,
@@ -61,16 +64,12 @@ impl<'arena> CoverageTransform<'_, 'arena> {
                     return;
                 };
 
-                if self.report_logic {
-                    self.logical_branch_ids.push(reg.branch_id);
+                let truthy_helper = self.bindings.truthy_helper();
+                if truthy_helper.is_some() {
+                    self.metadata.logical_branch_ids.push(reg.branch_id);
                 }
 
-                let mut state = LogicalWrapState::new(
-                    self.cov_fn_name,
-                    self.cov_fn_bt_name,
-                    reg.branch_id,
-                    self.report_logic,
-                );
+                let mut state = LogicalWrapState::new(self.cov_fn, truthy_helper, reg.branch_id);
                 wrap_logical_leaves(expr, &mut state, ctx);
             }
         }
@@ -137,34 +136,33 @@ fn collect_logical_leaves_inner(expr: &Expression, pragmas: &PragmaMap, spans: &
 
 /// Walk state for wrapping the leaves of one logical-expression chain: the
 /// slot identity every leaf shares, plus the arm index the walk is up to.
-pub(super) struct LogicalWrapState<'b> {
-    cov_fn_name: &'b str,
-    cov_fn_bt_name: Option<&'b str>,
+pub(super) struct LogicalWrapState<'a> {
+    cov_fn: Binding<'a>,
+    /// The truthy-value helper, present when `report_logic` is set.
+    truthy_helper: Option<Binding<'a>>,
     branch_id: usize,
-    report_logic: bool,
     path_idx: usize,
 }
 
-impl<'b> LogicalWrapState<'b> {
+impl<'a> LogicalWrapState<'a> {
     pub(super) const fn new(
-        cov_fn_name: &'b str,
-        cov_fn_bt_name: Option<&'b str>,
+        cov_fn: Binding<'a>,
+        truthy_helper: Option<Binding<'a>>,
         branch_id: usize,
-        report_logic: bool,
     ) -> Self {
-        Self { cov_fn_name, cov_fn_bt_name, branch_id, report_logic, path_idx: 0 }
+        Self { cov_fn, truthy_helper, branch_id, path_idx: 0 }
     }
 }
 
-/// `inner` -> `cov_fn_bt(inner, branch_id, path_idx)`, the truthy-tracking
-/// helper call emitted when `report_logic` is enabled.
+/// `inner` -> `cov_fn_bt(inner, branch_id, path_idx)`, the truthy-value
+/// helper call.
 fn build_bt_call<'a>(
     inner: Expression<'a>,
+    helper: Binding<'a>,
     state: &LogicalWrapState<'a>,
-    ctx: &TraverseCtx<'a, CoverageState>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
 ) -> Expression<'a> {
-    let bt_name = state.cov_fn_bt_name.expect("report_logic requires cov_fn_bt_name");
-    let callee = Expression::new_identifier(SPAN, bt_name, ctx);
+    let callee = helper.read(ctx);
     let mut args = ArenaVec::new_in(ctx);
     args.push(Argument::from(inner));
     args.push(Argument::from(index_literal(ctx, state.branch_id)));
@@ -175,16 +173,16 @@ fn build_bt_call<'a>(
 fn wrap_logical_leaf<'a>(
     operand: &mut Expression<'a>,
     state: &mut LogicalWrapState<'a>,
-    ctx: &TraverseCtx<'a, CoverageState>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
 ) {
     prepend_counter(
         operand,
-        CounterKind::branch(state.cov_fn_name, state.branch_id, state.path_idx),
+        CounterKind::branch(state.cov_fn, state.branch_id, state.path_idx),
         ctx,
     );
-    if state.report_logic {
+    if let Some(helper) = state.truthy_helper {
         let branch_wrapped = mem::replace(operand, dummy_expr(ctx));
-        *operand = build_bt_call(branch_wrapped, state, ctx);
+        *operand = build_bt_call(branch_wrapped, helper, state, ctx);
     }
     state.path_idx += 1;
 }

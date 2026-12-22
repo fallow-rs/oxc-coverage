@@ -6,41 +6,74 @@ across all of them. For usage, see the README of the crate you need.
 
 ## Bird's Eye View
 
-Coverage counters are injected at the AST level, and no regular expression
-rewrites the input source. The standalone source-to-source adapter also inserts
-a synthetic AST marker after the directive prologue. After codegen it replaces
-that marker statement with the generated coverage setup and shifts the following
-source-map lines.
+Coverage instrumentation is an AST transform. No regular expression rewrites
+the input source, and no step edits the printed output. The counters and the
+coverage setup are both AST nodes, so the printer writes them and the source
+map in one pass.
 
 ```
 source code (JS/TS)
     |
     v
-oxc_parser          parse to AST
+oxc_parser            parse to AST
     |
     v
-SemanticBuilder     build scope tree
+SemanticBuilder       build scopes, symbols and references
     |
     v
-CoverageTransform   traverse AST, inject ++cov().s[N] counters
+instrument_counters   traverse AST, inject ++cov().s[N] counters
     |
     v
-oxc_codegen         emit instrumented code and source map
+insert_coverage_setup add the declarations the counters call
     |
     v
-setup insertion     replace generated marker, shift source map
+oxc_codegen           emit instrumented code and source map
     |
     v
 instrumented code + coverage map
 ```
 
-`CoverageTransform` is an `oxc_traverse` visitor. It assigns each statement,
-function, and branch an id, records its `Location` in the coverage map, and
-injects the counter expression that increments the matching slot at runtime.
-The standalone adapter adds the setup marker, codegen emits the rewritten AST
-and its source map, then the adapter replaces that marker with the coverage
-setup. The experimental host-owned AST API instead returns the setup preamble
-for the host to insert and connect to semantic state.
+The transform kernel does the two middle steps. It is the directory
+`crates/oxc_coverage_instrument/src/kernel/`, and it uses the Oxc AST, semantic
+and traverse crates only.
+
+- `instrument_counters` is an `oxc_traverse` visitor. It gives each statement,
+  function and branch an id, records its byte span, and injects the counter
+  expression that increments the matching slot at runtime.
+- `insert_coverage_setup` inserts the coverage function and its helpers at the
+  start of the program body, after the hashbang and the directives. The
+  coverage object is one template literal that `JSON.parse` reads, so the size
+  of the setup AST does not grow with the number of counters.
+
+Each generated identifier is a reference to a declared symbol, and each
+generated function and block has a scope. The scoping stays valid for the
+instrumented program, so a later transform or the printer needs no second
+semantic pass. The setup nodes have empty spans. The printer emits no
+source-map segment for an empty span, so the mappings of the original nodes
+need no adjustment.
+
+### Kernel and adapter
+
+| Responsibility | Kernel (`src/kernel/`) | Adapter (rest of `oxc_coverage_instrument`) |
+|:---------------|:-----------------------|:--------------------------------------------|
+| Parse, TypeScript strip, print | no | yes |
+| Counter placement, ids, function names, ignore pragmas | yes | no |
+| Coverage records | byte spans | Istanbul `FileCoverage` with lines and UTF-16 columns |
+| Coverage setup | AST, from JSON text of the host | serializes the `FileCoverage` to that JSON |
+| Scopes, symbols, references of generated code | yes | no |
+| Source maps: output map, input-map composition | no | yes |
+| Eager input-map gate (`compose_input_source_map`) | hook calls only | hook implementation |
+| `x_fallow_functionMap` overlay, wall-time instrumentation | no | yes |
+| V8-to-Istanbul conversion | records only | yes |
+
+The kernel is generic over a `TransformHooks` type. With `()`, the compiler
+removes each hook call. The adapter passes one hooks type that holds the eager
+input-map gate and the wall-time wrapper, each only when its option is set.
+
+`crates/oxc_coverage_transform` is an unpublished crate that compiles the
+kernel directory with the kernel dependencies only. A kernel file that uses an
+adapter dependency does not build there. That crate also holds the host
+contract tests and a benchmark of the kernel steps.
 
 When an `inputSourceMap` is supplied, the instrumenter composes the codegen
 output map with the input map, so downstream remappers (Vitest, nyc, monocart)
@@ -118,9 +151,10 @@ runtime-collected `__coverage__` does.
 
 With the experimental `ast-api` feature, an Oxc host can enter the first box at
 the transform boundary. `instrument_program` accepts a host-owned `Program` and
-`Scoping`, mutates the AST with counters, and returns coverage metadata plus the
-setup preamble. Parsing, TypeScript or JSX lowering, preamble insertion,
-semantic rebuilding, and code generation remain owned by the host.
+`Scoping`. It adds the counters and the coverage setup to the AST, and returns
+the coverage metadata and the scoping of the instrumented program. The host
+keeps the parse, TypeScript or JSX lowering, later transforms and code
+generation. The host parses once and builds semantic data once.
 
 `oxc_coverage_instrument` re-exports the remap, V8, and data-model surfaces, so a
 consumer that only needs the default path can depend on that one crate.
@@ -157,12 +191,16 @@ Four rules keep the boundary.
 
 1. **One gate for each extension.** The code of an extension is in one module,
    and one `cfg` attribute gates that module: `src/function_identity.rs` and
-   `src/transform/wall_time.rs`.
-2. **No extension branch in the traverse.** The visitor calls the wall-time
-   module through `WallTimePass` and `wall_time_hooks`. A core build compiles
-   `src/transform/wall_time_disabled.rs` in its place. That file has the same
-   items with empty bodies. The visitor thus has no `cfg` attribute, and a
-   core build has no wall-time field, branch, or helper text.
+   `src/wall_time.rs`.
+2. **No extension code in the transform kernel.** The sources in `src/kernel/`
+   have no Cargo feature and no extension text. The dependency policy test of
+   `oxc_coverage_transform` enforces this. The kernel calls a `TransformHooks`
+   value, and `src/adapter.rs` passes the calls to the wall-time module
+   through `WallTimePass`. `src/instrument.rs` uses `wall_time_hooks`. A core
+   build compiles `src/wall_time_disabled.rs` in place of `src/wall_time.rs`.
+   That file has the same items with empty bodies. The callers thus have no
+   `cfg` attribute, and a core build has no wall-time field, branch, or helper
+   text.
 3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
    not depend on `oxc_coverage_report` or `oxc_coverage_reports`, so a Fallow
    consumer of the instrumenter does not build a reporter. The `html` reporter
