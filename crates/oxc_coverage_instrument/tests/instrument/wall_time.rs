@@ -160,6 +160,48 @@ console.log(JSON.stringify({{ wrong, isArray: Array.isArray(store().histogram), 
 }
 
 #[test]
+fn histogram_never_throws_into_the_instrumented_function() {
+    let options = wall_time(1.0);
+    // Output of an instrumenter without histograms can share the store entry.
+    let source = "function work(ms) { busy(ms); return 42; }";
+    let code = instrumented(source, "wall_time.js", &options);
+    let id = fn_id(source, "wall_time.js", &options, "work");
+    let data = run_node(
+        &format!("{FAKE_CLOCK_HELPER}\n{code}"),
+        &format!(
+            "\
+const f = globalThis.__fallow_wall_time__['wall_time.js'].f;
+f['{id}'] = {{ samples: 1, totalMs: 6, selfMs: 6, maxTotalMs: 6 }};
+const result = work(6);
+console.log(JSON.stringify({{ result, entry: f['{id}'] }}));"
+        ),
+    );
+    assert_eq!(data["result"], 42);
+    assert_eq!(data["entry"]["samples"], 2);
+    assert_eq!(
+        data["entry"]["histogram"],
+        serde_json::json!([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    );
+
+    // A module binding named `Math` can shadow the global one without `clz32`.
+    let data = run_node(
+        &format!(
+            "{FAKE_CLOCK_HELPER}\nconst work = (function (Math) {{\n{code}\nreturn work;\n}})({{ floor: (v) => v | 0, random: () => 0 }});"
+        ),
+        &format!(
+            "\
+const results = [work(0.25), work(6), work(4095)];
+console.log(JSON.stringify({{ results, histogram: globalThis.__fallow_wall_time__['wall_time.js'].f['{id}'].histogram }}));"
+        ),
+    );
+    assert_eq!(data["results"], serde_json::json!([42, 42, 42]));
+    assert_eq!(
+        data["histogram"],
+        serde_json::json!([0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0])
+    );
+}
+
+#[test]
 fn sync_nested_calls_subtract_child_time_from_parent_self_time() {
     let source = "\
 function inner() { busy(25); return 1; }

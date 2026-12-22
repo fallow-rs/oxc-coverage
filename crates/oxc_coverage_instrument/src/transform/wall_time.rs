@@ -1091,9 +1091,15 @@ pub fn append_wall_time_helpers(buf: &mut String, inputs: &WallTimePreambleInput
         buf,
         "function {p}_pop(segStart, now) {{ var seg = now - segStart; if (!(seg >= 0)) {{ seg = 0; }} var st = {p}_st; var d = st.d - 1; if (d < 0) {{ return seg; }} st.d = d; var child = st.c[d]; if (d > 0) {{ st.c[d - 1] += seg; }} var self = seg - child; return self >= 0 ? self : 0; }}"
     );
+    // A module binding named `Math` can shadow the global one, so `clz32` can be
+    // absent. A throw in `_rec` replaces the result of the instrumented call.
     let _ = writeln!(
         buf,
-        "function {p}_rec(id, total, self) {{ if (!(total >= 0)) {{ total = 0; }} if (!(self >= 0)) {{ self = 0; }} if (self > total) {{ self = total; }} var m = {p}_wt.f; var s = m[id]; if (!s) {{ s = m[id] = {{ samples: 0, totalMs: 0, selfMs: 0, maxTotalMs: 0, histogram: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }}; }} s.samples++; s.totalMs += total; s.selfMs += self; if (total > s.maxTotalMs) {{ s.maxTotalMs = total; }} s.histogram[total < 0.25 ? 0 : total >= 4096 ? 15 : 32 - Math.clz32(total * 4)]++; }}"
+        "var {p}_clz = typeof Math.clz32 === 'function' ? Math.clz32 : function (v) {{ var n = 32; while (v >= 1) {{ v /= 2; n--; }} return n; }};"
+    );
+    let _ = writeln!(
+        buf,
+        "function {p}_rec(id, total, self) {{ if (!(total >= 0)) {{ total = 0; }} if (!(self >= 0)) {{ self = 0; }} if (self > total) {{ self = total; }} var m = {p}_wt.f; var s = m[id]; if (!s) {{ s = m[id] = {{ samples: 0, totalMs: 0, selfMs: 0, maxTotalMs: 0 }}; }} s.samples++; s.totalMs += total; s.selfMs += self; if (total > s.maxTotalMs) {{ s.maxTotalMs = total; }} var h = s.histogram; if (!h) {{ h = s.histogram = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; }} h[total < 0.25 ? 0 : total >= 4096 ? 15 : 32 - {p}_clz(total * 4)]++; }}"
     );
     let _ = writeln!(
         buf,
