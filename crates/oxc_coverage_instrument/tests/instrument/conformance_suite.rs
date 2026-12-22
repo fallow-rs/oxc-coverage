@@ -10,10 +10,11 @@
 //! serialized coverage map.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use oxc_coverage_instrument::{InstrumentOptions, instrument};
+use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, instrument};
 
 /// Deserialized Istanbul reference data (from generate-reference.mjs output).
 ///
@@ -70,7 +71,7 @@ fn load_fixture(filename: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("Missing fixture {path}: {e}"))
 }
 
-fn instrument_fixture(filename: &str) -> oxc_coverage_instrument::InstrumentResult {
+fn instrument_fixture(filename: &str) -> InstrumentResult {
     let source = load_fixture(filename);
     let options = InstrumentOptions {
         strip_typescript: std::path::Path::new(filename)
@@ -82,6 +83,18 @@ fn instrument_fixture(filename: &str) -> oxc_coverage_instrument::InstrumentResu
         .unwrap_or_else(|e| panic!("Instrumentation failed for {filename}: {e}"))
 }
 
+/// The Istanbul reference and the instrumented output of one fixture.
+struct ConformanceCase {
+    reference: IstanbulReference,
+    result: InstrumentResult,
+}
+
+impl ConformanceCase {
+    fn load(fixture: &str, filename: &str) -> Self {
+        Self { reference: load_reference(fixture), result: instrument_fixture(filename) }
+    }
+}
+
 macro_rules! conformance_test {
     ($test_name:ident, $fixture:literal) => {
         conformance_test!($test_name, $fixture, ".js");
@@ -90,10 +103,20 @@ macro_rules! conformance_test {
         mod $test_name {
             use super::*;
 
+            /// Loads the fixture on the first call and shares it between the tests.
+            ///
+            /// A panic in the initializer leaves a `OnceLock` empty, so each test
+            /// loads the fixture again and reports the full error. A `LazyLock`
+            /// reports only that the value is poisoned.
+            fn case() -> &'static ConformanceCase {
+                static CASE: OnceLock<ConformanceCase> = OnceLock::new();
+                CASE.get_or_init(|| ConformanceCase::load($fixture, concat!($fixture, $extension)))
+            }
+
             #[test]
             fn function_count_matches_istanbul() {
-                let reference = load_reference($fixture);
-                let coverage = instrument_fixture(concat!($fixture, $extension)).coverage_map;
+                let ConformanceCase { reference, result } = case();
+                let coverage = &result.coverage_map;
 
                 assert_eq!(
                     coverage.fn_map.len(),
@@ -107,8 +130,8 @@ macro_rules! conformance_test {
 
             #[test]
             fn branch_count_matches_istanbul() {
-                let reference = load_reference($fixture);
-                let coverage = instrument_fixture(concat!($fixture, $extension)).coverage_map;
+                let ConformanceCase { reference, result } = case();
+                let coverage = &result.coverage_map;
 
                 assert_eq!(
                     coverage.branch_map.len(),
@@ -122,8 +145,8 @@ macro_rules! conformance_test {
 
             #[test]
             fn branch_types_match_istanbul() {
-                let reference = load_reference($fixture);
-                let coverage = instrument_fixture(concat!($fixture, $extension)).coverage_map;
+                let ConformanceCase { reference, result } = case();
+                let coverage = &result.coverage_map;
 
                 let mut our_types: Vec<&str> =
                     coverage.branch_map.values().map(|b| b.branch_type.as_str()).collect();
@@ -140,8 +163,8 @@ macro_rules! conformance_test {
 
             #[test]
             fn branch_location_counts_match_istanbul() {
-                let reference = load_reference($fixture);
-                let coverage = instrument_fixture(concat!($fixture, $extension)).coverage_map;
+                let ConformanceCase { reference, result } = case();
+                let coverage = &result.coverage_map;
 
                 let our_branches: Vec<usize> =
                     coverage.branch_map.values().map(|b| b.locations.len()).collect();
@@ -156,8 +179,8 @@ macro_rules! conformance_test {
 
             #[test]
             fn statement_count_matches_istanbul() {
-                let reference = load_reference($fixture);
-                let coverage = instrument_fixture(concat!($fixture, $extension)).coverage_map;
+                let ConformanceCase { reference, result } = case();
+                let coverage = &result.coverage_map;
 
                 assert_eq!(
                     coverage.statement_map.len(),
@@ -171,7 +194,7 @@ macro_rules! conformance_test {
 
             #[test]
             fn json_structure_valid() {
-                let result = instrument_fixture(concat!($fixture, $extension));
+                let result = &case().result;
                 let json = serde_json::to_value(&result.coverage_map).unwrap();
 
                 assert!(json["path"].is_string(), "{}: missing path", $fixture);
@@ -204,7 +227,7 @@ macro_rules! conformance_test {
 
             #[test]
             fn output_is_valid_js() {
-                let result = instrument_fixture(concat!($fixture, $extension));
+                let result = &case().result;
                 let allocator = oxc_allocator::Allocator::default();
                 let source_type = oxc_span::SourceType::from_path(concat!($fixture, $extension))
                     .unwrap_or_default();
