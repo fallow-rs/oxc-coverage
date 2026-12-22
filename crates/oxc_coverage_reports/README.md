@@ -18,6 +18,8 @@ formats. `Format` selects a reporter at runtime, typically from a CLI flag.
   and dashboard tools.
 - `lcov`: an LCOV tracefile consumed by Codecov, Coveralls, the GitLab
   merge-request widget, and the `lcov` and `genhtml` toolchain.
+  `lcov::write_dialect` with `LcovDialect::Istanbul` writes what
+  `istanbul-reports` `lcovonly` writes.
 - `cobertura`: Cobertura XML consumed by the GitLab merge-request widget,
   Jenkins, Azure DevOps, and Codecov.
 - `html`: a self-contained directory of HTML pages with a per-file source gutter,

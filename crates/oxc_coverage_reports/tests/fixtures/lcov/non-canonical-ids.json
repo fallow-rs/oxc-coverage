@@ -1,0 +1,477 @@
+{
+  "root": "/project",
+  "map": {
+    "/project/src/odd-ids.js": {
+      "path": "/project/src/odd-ids.js",
+      "statementMap": {
+        "1": {
+          "start": {
+            "line": 6,
+            "column": 0
+          },
+          "end": {
+            "line": 6,
+            "column": 1
+          }
+        },
+        "2": {
+          "start": {
+            "line": 5,
+            "column": 0
+          },
+          "end": {
+            "line": 5,
+            "column": 1
+          }
+        },
+        "+1": {
+          "start": {
+            "line": 1,
+            "column": 0
+          },
+          "end": {
+            "line": 1,
+            "column": 1
+          }
+        },
+        "01": {
+          "start": {
+            "line": 2,
+            "column": 0
+          },
+          "end": {
+            "line": 2,
+            "column": 1
+          }
+        },
+        "4294967295": {
+          "start": {
+            "line": 3,
+            "column": 0
+          },
+          "end": {
+            "line": 3,
+            "column": 1
+          }
+        },
+        "4294967296": {
+          "start": {
+            "line": 4,
+            "column": 0
+          },
+          "end": {
+            "line": 4,
+            "column": 1
+          }
+        }
+      },
+      "fnMap": {
+        "1": {
+          "name": "one",
+          "decl": {
+            "start": {
+              "line": 6,
+              "column": 0
+            },
+            "end": {
+              "line": 6,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 6,
+              "column": 0
+            },
+            "end": {
+              "line": 7,
+              "column": 1
+            }
+          },
+          "line": 6
+        },
+        "2": {
+          "name": "two",
+          "decl": {
+            "start": {
+              "line": 5,
+              "column": 0
+            },
+            "end": {
+              "line": 5,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 5,
+              "column": 0
+            },
+            "end": {
+              "line": 6,
+              "column": 1
+            }
+          },
+          "line": 5
+        },
+        "+1": {
+          "name": "plus",
+          "decl": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 1,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "line": 1
+        },
+        "01": {
+          "name": "zero",
+          "decl": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "line": 2
+        },
+        "4294967295": {
+          "name": "max",
+          "decl": {
+            "start": {
+              "line": 3,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 3,
+              "column": 0
+            },
+            "end": {
+              "line": 4,
+              "column": 1
+            }
+          },
+          "line": 3
+        },
+        "4294967296": {
+          "name": "big",
+          "decl": {
+            "start": {
+              "line": 4,
+              "column": 0
+            },
+            "end": {
+              "line": 4,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 4,
+              "column": 0
+            },
+            "end": {
+              "line": 5,
+              "column": 1
+            }
+          },
+          "line": 4
+        }
+      },
+      "branchMap": {
+        "1": {
+          "loc": {
+            "start": {
+              "line": 6,
+              "column": 0
+            },
+            "end": {
+              "line": 8,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 6,
+                "column": 0
+              },
+              "end": {
+                "line": 6,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 7,
+                "column": 0
+              },
+              "end": {
+                "line": 7,
+                "column": 1
+              }
+            }
+          ],
+          "line": 6
+        },
+        "2": {
+          "loc": {
+            "start": {
+              "line": 5,
+              "column": 0
+            },
+            "end": {
+              "line": 7,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 5,
+                "column": 0
+              },
+              "end": {
+                "line": 5,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 6,
+                "column": 0
+              },
+              "end": {
+                "line": 6,
+                "column": 1
+              }
+            }
+          ],
+          "line": 5
+        },
+        "+1": {
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 1,
+                "column": 0
+              },
+              "end": {
+                "line": 1,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 2,
+                "column": 0
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            }
+          ],
+          "line": 1
+        },
+        "01": {
+          "loc": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 4,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 2,
+                "column": 0
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 3,
+                "column": 0
+              },
+              "end": {
+                "line": 3,
+                "column": 1
+              }
+            }
+          ],
+          "line": 2
+        },
+        "4294967295": {
+          "loc": {
+            "start": {
+              "line": 3,
+              "column": 0
+            },
+            "end": {
+              "line": 5,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 3,
+                "column": 0
+              },
+              "end": {
+                "line": 3,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 4,
+                "column": 0
+              },
+              "end": {
+                "line": 4,
+                "column": 1
+              }
+            }
+          ],
+          "line": 3
+        },
+        "4294967296": {
+          "loc": {
+            "start": {
+              "line": 4,
+              "column": 0
+            },
+            "end": {
+              "line": 6,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 4,
+                "column": 0
+              },
+              "end": {
+                "line": 4,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 5,
+                "column": 0
+              },
+              "end": {
+                "line": 5,
+                "column": 1
+              }
+            }
+          ],
+          "line": 4
+        }
+      },
+      "s": {
+        "1": 1,
+        "2": 0,
+        "+1": 1,
+        "01": 0,
+        "4294967295": 0,
+        "4294967296": 1
+      },
+      "f": {
+        "1": 1,
+        "2": 0,
+        "+1": 1,
+        "01": 0,
+        "4294967295": 0,
+        "4294967296": 1
+      },
+      "b": {
+        "1": [
+          2,
+          0
+        ],
+        "2": [
+          0,
+          0
+        ],
+        "+1": [
+          1,
+          0
+        ],
+        "01": [
+          0,
+          1
+        ],
+        "4294967295": [
+          1,
+          0
+        ],
+        "4294967296": [
+          1,
+          1
+        ]
+      }
+    }
+  },
+  "lcov": "TN:\nSF:src/odd-ids.js\nFN:6,one\nFN:5,two\nFN:1,plus\nFN:2,zero\nFN:3,max\nFN:4,big\nFNF:6\nFNH:3\nFNDA:1,one\nFNDA:0,two\nFNDA:1,plus\nFNDA:0,zero\nFNDA:0,max\nFNDA:1,big\nDA:1,1\nDA:2,0\nDA:3,0\nDA:4,1\nDA:5,0\nDA:6,1\nLF:6\nLH:3\nBRDA:6,1,0,2\nBRDA:6,1,1,0\nBRDA:5,2,0,0\nBRDA:5,2,1,0\nBRDA:1,+1,0,1\nBRDA:1,+1,1,0\nBRDA:2,01,0,0\nBRDA:2,01,1,1\nBRDA:3,4294967295,0,1\nBRDA:3,4294967295,1,0\nBRDA:4,4294967296,0,1\nBRDA:4,4294967296,1,1\nBRF:12\nBRH:6\nend_of_record\n"
+}

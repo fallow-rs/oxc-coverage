@@ -1,0 +1,249 @@
+{
+  "root": "/project",
+  "map": {
+    "/project/src/ids.js": {
+      "path": "/project/src/ids.js",
+      "statementMap": {
+        "1": {
+          "start": {
+            "line": 1,
+            "column": 0
+          },
+          "end": {
+            "line": 1,
+            "column": 1
+          }
+        },
+        "2": {
+          "start": {
+            "line": 2,
+            "column": 0
+          },
+          "end": {
+            "line": 2,
+            "column": 1
+          }
+        },
+        "10": {
+          "start": {
+            "line": 10,
+            "column": 0
+          },
+          "end": {
+            "line": 10,
+            "column": 1
+          }
+        }
+      },
+      "fnMap": {
+        "1": {
+          "name": "one",
+          "decl": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 1,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "line": 1
+        },
+        "2": {
+          "name": "two",
+          "decl": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "line": 2
+        },
+        "10": {
+          "name": "ten",
+          "decl": {
+            "start": {
+              "line": 10,
+              "column": 0
+            },
+            "end": {
+              "line": 10,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 10,
+              "column": 0
+            },
+            "end": {
+              "line": 11,
+              "column": 1
+            }
+          },
+          "line": 10
+        }
+      },
+      "branchMap": {
+        "1": {
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 1,
+                "column": 0
+              },
+              "end": {
+                "line": 1,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 2,
+                "column": 0
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            }
+          ],
+          "line": 1
+        },
+        "2": {
+          "loc": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 4,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 2,
+                "column": 0
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 3,
+                "column": 0
+              },
+              "end": {
+                "line": 3,
+                "column": 1
+              }
+            }
+          ],
+          "line": 2
+        },
+        "10": {
+          "loc": {
+            "start": {
+              "line": 10,
+              "column": 0
+            },
+            "end": {
+              "line": 12,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 10,
+                "column": 0
+              },
+              "end": {
+                "line": 10,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 11,
+                "column": 0
+              },
+              "end": {
+                "line": 11,
+                "column": 1
+              }
+            }
+          ],
+          "line": 10
+        }
+      },
+      "s": {
+        "1": 1,
+        "2": 0,
+        "10": 1
+      },
+      "f": {
+        "1": 1,
+        "2": 0,
+        "10": 1
+      },
+      "b": {
+        "1": [
+          1,
+          1
+        ],
+        "2": [
+          0,
+          1
+        ],
+        "10": [
+          1,
+          0
+        ]
+      }
+    }
+  },
+  "lcov": "TN:\nSF:src/ids.js\nFN:1,one\nFN:2,two\nFN:10,ten\nFNF:3\nFNH:2\nFNDA:1,one\nFNDA:0,two\nFNDA:1,ten\nDA:1,1\nDA:2,0\nDA:10,1\nLF:3\nLH:2\nBRDA:1,1,0,1\nBRDA:1,1,1,1\nBRDA:2,2,0,0\nBRDA:2,2,1,1\nBRDA:10,10,0,1\nBRDA:10,10,1,0\nBRF:6\nBRH:4\nend_of_record\n"
+}
