@@ -1,11 +1,12 @@
 //! Merging V8 script coverage of the same script, with the semantics of
 //! `@bcoe/v8-coverage` 1.0.2 `mergeScriptCovs`.
 //!
-//! Functions match by their root range; block coverage wins over function
+//! Functions match by their root range; block coverage replaces function
 //! coverage; matched functions merge as range trees whose counts add up, and
 //! the result is normalized (sorted, adjacent equal ranges joined, ranges equal
 //! to their parent folded in).
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -16,26 +17,44 @@ use crate::{V8CoverageRange, V8FunctionCoverage};
 /// Merges the function coverage of several runs of one script, in order.
 ///
 /// Each element of `scripts` is the function list of one run, with its ranges
-/// in V8's pre-order (parents before children, siblings by start). Counts of
-/// functions with the same root range add up; a count above `u32::MAX` stays at
-/// `u32::MAX`. A single list comes back normalized, and no lists give an empty
-/// result. The result is sorted by root range (start ascending, then end
-/// descending). A function without ranges has no root range and is dropped.
+/// in V8 pre-order (parents before children, siblings by start). Unsorted
+/// ranges are sorted into pre-order before merging.
+///
+/// Functions match by their root range:
+///
+/// - When both block coverage (`is_block_coverage: true`) and function-only
+///   coverage (`is_block_coverage: false`) exist for the same root range, block
+///   coverage replaces the function-only records and discards their counts.
+/// - Matched functions take the `function_name` of the first winning record.
+///   Their counts add up, and counts above `u32::MAX` saturate at `u32::MAX`.
+///   The merged `is_block_coverage` flag is `!(ranges.len() == 1 && ranges[0].count == 0)`,
+///   matching `@bcoe/v8-coverage` 1.0.2.
+/// - A single script (`scripts.len() == 1`) returns each valid function
+///   normalized while preserving its `is_block_coverage` flag and duplicate
+///   root entries. An empty slice returns an empty `Vec`.
+/// - The result is sorted by root range (start ascending, then end descending).
+/// - A function without valid ranges (`start_offset <= end_offset`) has no root
+///   range and is dropped. Invalid child ranges (zero-width, inverted, outside
+///   the root, or overlapping an earlier sibling) are ignored.
+///
+/// Because functions match only by root range, two V8 records that share the
+/// exact same span combine into one function. On Node.js 22,
+/// `<static_initializer>` and `<instance_members_initializer>` can share the
+/// class body span; convert each run separately before merging `FileCoverage`
+/// when you need distinct counts for those initializers.
+#[must_use]
 pub fn merge_script_functions(scripts: &[&[V8FunctionCoverage]]) -> Vec<V8FunctionCoverage> {
     let mut functions: Vec<V8FunctionCoverage> = match scripts {
         [] => Vec::new(),
-        [single] => single
-            .iter()
-            .filter(|function| !function.ranges.is_empty())
-            .cloned()
-            .map(normalize_function)
-            .collect(),
+        [single] => {
+            single.iter().filter_map(|function| normalize_function(function.clone())).collect()
+        }
         _ => {
             let mut order: Vec<(u32, u32)> = Vec::new();
             let mut by_root: FxHashMap<(u32, u32), Vec<&V8FunctionCoverage>> = FxHashMap::default();
             for script in scripts {
                 for function in *script {
-                    let Some(root) = function.ranges.first() else { continue };
+                    let Some(root) = root_range(&function.ranges) else { continue };
                     let key = (root.start_offset, root.end_offset);
                     match by_root.get_mut(&key) {
                         None => {
@@ -50,7 +69,7 @@ pub fn merge_script_functions(scripts: &[&[V8FunctionCoverage]]) -> Vec<V8Functi
                     }
                 }
             }
-            order.iter().map(|key| merge_functions(&by_root[key])).collect()
+            order.iter().filter_map(|key| merge_functions(&by_root[key])).collect()
         }
     };
     functions.sort_by_key(root_order);
@@ -61,38 +80,58 @@ fn compare_ranges(a: &V8CoverageRange, b: &V8CoverageRange) -> std::cmp::Orderin
     a.start_offset.cmp(&b.start_offset).then(b.end_offset.cmp(&a.end_offset))
 }
 
+fn root_range(ranges: &[V8CoverageRange]) -> Option<V8CoverageRange> {
+    ranges
+        .iter()
+        .copied()
+        .filter(|range| range.start_offset <= range.end_offset)
+        .min_by(compare_ranges)
+}
+
+fn sorted_ranges(ranges: &[V8CoverageRange]) -> Cow<'_, [V8CoverageRange]> {
+    if ranges.windows(2).all(|pair| compare_ranges(&pair[0], &pair[1]).is_le()) {
+        Cow::Borrowed(ranges)
+    } else {
+        let mut sorted = ranges.to_vec();
+        sorted.sort_by(compare_ranges);
+        Cow::Owned(sorted)
+    }
+}
+
 fn root_order(function: &V8FunctionCoverage) -> Option<(u32, Reverse<u32>)> {
     function.ranges.first().map(|root| (root.start_offset, Reverse(root.end_offset)))
 }
 
-fn normalize_function(mut function: V8FunctionCoverage) -> V8FunctionCoverage {
+fn normalize_function(mut function: V8FunctionCoverage) -> Option<V8FunctionCoverage> {
     function.ranges.sort_by(compare_ranges);
     let mut arena = Arena::default();
-    if let Some(root) = arena.build_from_sorted_ranges(&function.ranges) {
-        arena.normalize(root);
-        function.ranges = arena.to_ranges(root);
-    }
-    function
+    let root = arena.build_from_sorted_ranges(&function.ranges)?;
+    arena.normalize(root);
+    function.ranges = arena.to_ranges(root);
+    Some(function)
 }
 
-fn merge_functions(functions: &[&V8FunctionCoverage]) -> V8FunctionCoverage {
+fn merge_functions(functions: &[&V8FunctionCoverage]) -> Option<V8FunctionCoverage> {
     if let [single] = functions {
         return normalize_function((*single).clone());
     }
     let mut arena = Arena::default();
     let trees: Vec<usize> = functions
         .iter()
-        .filter_map(|function| arena.build_from_sorted_ranges(&function.ranges))
+        .filter_map(|function| {
+            let ranges = sorted_ranges(&function.ranges);
+            arena.build_from_sorted_ranges(&ranges)
+        })
         .collect();
-    let root = arena.merge_trees(&trees).expect("at least two functions");
+    let root = arena.merge_trees(&trees)?;
     arena.normalize(root);
     let ranges = arena.to_ranges(root);
     let is_block_coverage = !(ranges.len() == 1 && ranges[0].count == 0);
-    V8FunctionCoverage {
+    Some(V8FunctionCoverage {
         function_name: functions[0].function_name.clone(),
         ranges,
         is_block_coverage,
-    }
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -101,6 +140,11 @@ struct Tree {
     end: u32,
     delta: i64,
     children: Vec<usize>,
+}
+
+enum NormalizeStep {
+    Enter(usize),
+    Finish(usize),
 }
 
 #[derive(Default)]
@@ -115,73 +159,104 @@ impl Arena {
     }
 
     /// `RangeTree.fromSortedRanges`.
+    ///
+    /// Keeps a root with `start <= end`. Drops child ranges that are empty,
+    /// inverted, outside the root, or cross an earlier sibling so every tree
+    /// node has strictly nested, non-overlapping positive-width children.
     fn build_from_sorted_ranges(&mut self, ranges: &[V8CoverageRange]) -> Option<usize> {
-        let mut root = None;
+        let mut root: Option<(usize, u32, u32)> = None;
         let mut stack: Vec<(usize, i64)> = Vec::new();
         for range in ranges {
-            let count = i64::from(range.count);
-            let node = self.add(range.start_offset, range.end_offset, count, Vec::new());
-            if root.is_none() {
-                root = Some(node);
-                stack.push((node, count));
+            if range.start_offset > range.end_offset {
                 continue;
             }
-            let (mut parent, mut parent_count);
-            loop {
-                (parent, parent_count) = *stack.last().expect("stack holds the open ranges");
-                if range.start_offset < self.trees[parent].end {
+            let count = i64::from(range.count);
+            let Some((_, root_start, root_end)) = root else {
+                let node = self.add(range.start_offset, range.end_offset, count, Vec::new());
+                root = Some((node, range.start_offset, range.end_offset));
+                stack.push((node, count));
+                continue;
+            };
+            if range.start_offset >= range.end_offset
+                || range.start_offset < root_start
+                || range.end_offset > root_end
+            {
+                continue;
+            }
+            while stack.len() > 1 {
+                let (top, _) = *stack.last().expect("stack holds the open ranges");
+                if range.end_offset <= self.trees[top].end {
                     break;
                 }
                 stack.pop();
-                if stack.is_empty() {
-                    break;
-                }
             }
-            self.trees[node].delta -= parent_count;
+            let (parent, parent_count) = *stack.last().expect("stack holds the root range");
+            if let Some(&prev_child) = self.trees[parent].children.last()
+                && self.trees[prev_child].end > range.start_offset
+            {
+                continue;
+            }
+            let node =
+                self.add(range.start_offset, range.end_offset, count - parent_count, Vec::new());
             self.trees[parent].children.push(node);
             stack.push((node, count));
         }
-        root
+        root.map(|(node, _, _)| node)
     }
 
-    /// `RangeTree.prototype.normalize`.
-    fn normalize(&mut self, id: usize) {
-        let children = std::mem::take(&mut self.trees[id].children);
-        let mut normalized: Vec<usize> = Vec::new();
-        let mut head: Option<usize> = None;
-        let mut tail: Vec<usize> = Vec::new();
-        let mut current_end = 0u32;
-        for child in children {
-            match head {
-                None => head = Some(child),
-                Some(h)
-                    if self.trees[child].delta == self.trees[h].delta
-                        && self.trees[child].start == current_end =>
-                {
-                    tail.push(child);
+    /// `RangeTree.prototype.normalize` (iterative post-order traversal).
+    fn normalize(&mut self, root: usize) {
+        let mut stack = vec![NormalizeStep::Enter(root)];
+        while let Some(step) = stack.pop() {
+            match step {
+                NormalizeStep::Enter(id) => {
+                    let children = std::mem::take(&mut self.trees[id].children);
+                    let mut heads: Vec<usize> = Vec::new();
+                    let mut head: Option<usize> = None;
+                    let mut tail: Vec<usize> = Vec::new();
+                    let mut current_end = 0u32;
+                    for child in children {
+                        match head {
+                            None => head = Some(child),
+                            Some(h)
+                                if self.trees[child].delta == self.trees[h].delta
+                                    && self.trees[child].start == current_end =>
+                            {
+                                tail.push(child);
+                            }
+                            Some(h) => {
+                                self.merge_chain(h, &mut tail);
+                                heads.push(h);
+                                head = Some(child);
+                            }
+                        }
+                        current_end = self.trees[child].end;
+                    }
+                    if let Some(h) = head {
+                        self.merge_chain(h, &mut tail);
+                        heads.push(h);
+                    }
+                    self.trees[id].children = heads;
+                    stack.push(NormalizeStep::Finish(id));
+                    for &h in self.trees[id].children.iter().rev() {
+                        stack.push(NormalizeStep::Enter(h));
+                    }
                 }
-                Some(h) => {
-                    self.end_chain(h, &mut tail, &mut normalized);
-                    head = Some(child);
+                NormalizeStep::Finish(id) => {
+                    if let [only] = self.trees[id].children[..] {
+                        let (start, end) = (self.trees[id].start, self.trees[id].end);
+                        if self.trees[only].start == start && self.trees[only].end == end {
+                            self.trees[id].delta += self.trees[only].delta;
+                            self.trees[id].children =
+                                std::mem::take(&mut self.trees[only].children);
+                        }
+                    }
                 }
             }
-            current_end = self.trees[child].end;
         }
-        if let Some(h) = head {
-            self.end_chain(h, &mut tail, &mut normalized);
-        }
-        if let [only] = normalized[..] {
-            let (start, end) = (self.trees[id].start, self.trees[id].end);
-            if self.trees[only].start == start && self.trees[only].end == end {
-                self.trees[id].delta += self.trees[only].delta;
-                self.trees[id].children = std::mem::take(&mut self.trees[only].children);
-                return;
-            }
-        }
-        self.trees[id].children = normalized;
     }
 
-    fn end_chain(&mut self, head: usize, tail: &mut Vec<usize>, normalized: &mut Vec<usize>) {
+    fn merge_chain(&mut self, head: usize, tail: &mut Vec<usize>) {
         if let Some(&last) = tail.last() {
             self.trees[head].end = self.trees[last].end;
             for tail_tree in tail.drain(..) {
@@ -193,35 +268,49 @@ impl Arena {
                 }
             }
         }
-        self.normalize(head);
-        normalized.push(head);
     }
 
-    /// `RangeTree.prototype.split`: keeps `[start, value)` in `id` and returns
-    /// `[value, end)`.
-    fn split(&mut self, id: usize, value: u32) -> usize {
-        let children = self.trees[id].children.clone();
-        let mut left_len = children.len();
-        let mut mid = None;
-        for (index, &child) in children.iter().enumerate() {
-            let (start, end) = (self.trees[child].start, self.trees[child].end);
-            if start < value && value < end {
-                mid = Some(self.split(child, value));
-                left_len = index + 1;
-                break;
-            } else if start >= value {
-                left_len = index;
-                break;
+    /// `RangeTree.prototype.split`: keeps `[start, value)` in `root` and
+    /// returns `[value, end)`.
+    fn split(&mut self, root: usize, value: u32) -> usize {
+        let mut path: Vec<(usize, usize)> = Vec::new();
+        let mut current = root;
+        loop {
+            let children = &self.trees[current].children;
+            let mut left_len = children.len();
+            let mut descend = None;
+            for (index, &child) in children.iter().enumerate() {
+                let child_tree = &self.trees[child];
+                if child_tree.start < value && value < child_tree.end {
+                    left_len = index + 1;
+                    descend = Some(child);
+                    break;
+                }
+                if child_tree.start >= value {
+                    left_len = index;
+                    break;
+                }
+            }
+            path.push((current, left_len));
+            match descend {
+                Some(child) => current = child,
+                None => break,
             }
         }
-        let mut right: Vec<usize> = self.trees[id].children.split_off(left_len);
-        if let Some(mid) = mid {
-            right.insert(0, mid);
+        let mut mid: Option<usize> = None;
+        while let Some((id, left_len)) = path.pop() {
+            let tail_len = self.trees[id].children.len() - left_len;
+            let mut right = Vec::with_capacity(tail_len + usize::from(mid.is_some()));
+            if let Some(mid_node) = mid {
+                right.push(mid_node);
+            }
+            right.extend(self.trees[id].children.drain(left_len..));
+            let (end, delta) = (self.trees[id].end, self.trees[id].delta);
+            let right_node = self.add(value, end, delta, right);
+            self.trees[id].end = value;
+            mid = Some(right_node);
         }
-        let (end, delta) = (self.trees[id].end, self.trees[id].delta);
-        let result = self.add(value, end, delta, right);
-        self.trees[id].end = value;
-        result
+        mid.expect("path contains at least root")
     }
 
     fn to_ranges(&self, root: usize) -> Vec<V8CoverageRange> {
@@ -230,10 +319,11 @@ impl Arena {
         while let Some((id, parent_count)) = stack.pop() {
             let tree = &self.trees[id];
             let count = parent_count + tree.delta;
+            let clamped = u32::try_from(count.clamp(0, i64::from(u32::MAX))).unwrap_or(0);
             ranges.push(V8CoverageRange {
                 start_offset: tree.start,
                 end_offset: tree.end,
-                count: u32::try_from(count).unwrap_or(u32::MAX),
+                count: clamped,
             });
             for &child in tree.children.iter().rev() {
                 stack.push((child, count));
@@ -242,23 +332,36 @@ impl Arena {
         ranges
     }
 
-    /// `mergeRangeTrees`.
+    fn alloc_merged_node(&mut self, trees: &[usize]) -> usize {
+        let first = trees[0];
+        let delta = trees.iter().map(|&tree| self.trees[tree].delta).sum();
+        let (start, end) = (self.trees[first].start, self.trees[first].end);
+        self.add(start, end, delta, Vec::new())
+    }
+
+    /// `mergeRangeTrees` (iterative top-down merge).
     fn merge_trees(&mut self, trees: &[usize]) -> Option<usize> {
         match trees {
             [] => None,
             [single] => Some(*single),
             _ => {
-                let first = trees[0];
-                let delta = trees.iter().map(|&tree| self.trees[tree].delta).sum();
-                let children = self.merge_children(trees);
-                let (start, end) = (self.trees[first].start, self.trees[first].end);
-                Some(self.add(start, end, delta, children))
+                let root = self.alloc_merged_node(trees);
+                let mut work: Vec<(usize, Vec<usize>)> = vec![(root, trees.to_vec())];
+                while let Some((target, parents)) = work.pop() {
+                    let children = self.merge_children(&parents, &mut work);
+                    self.trees[target].children = children;
+                }
+                Some(root)
             }
         }
     }
 
     /// `mergeRangeTreeChildren`.
-    fn merge_children(&mut self, parents: &[usize]) -> Vec<usize> {
+    fn merge_children(
+        &mut self,
+        parents: &[usize],
+        work: &mut Vec<(usize, Vec<usize>)>,
+    ) -> Vec<usize> {
         let mut result = Vec::new();
         let mut queue = StartQueue::new(self, parents);
         let mut nested = Nested::default();
@@ -267,12 +370,12 @@ impl Arena {
             if let Some((start, end)) = open
                 && end <= offset
             {
-                result.push(self.next_child(start, end, &mut nested));
+                result.push(self.next_child(start, end, &mut nested, work));
                 open = None;
             }
             match open {
                 None => {
-                    let mut open_end = offset + 1;
+                    let mut open_end = offset;
                     for (parent, tree) in events {
                         open_end = open_end.max(self.trees[tree].end);
                         nested.insert(parent, tree);
@@ -292,15 +395,21 @@ impl Arena {
             }
         }
         if let Some((start, end)) = open {
-            result.push(self.next_child(start, end, &mut nested));
+            result.push(self.next_child(start, end, &mut nested, work));
         }
         result
     }
 
-    fn next_child(&mut self, start: u32, end: u32, nested: &mut Nested) -> usize {
+    fn next_child(
+        &mut self,
+        start: u32,
+        end: u32,
+        nested: &mut Nested,
+        work: &mut Vec<(usize, Vec<usize>)>,
+    ) -> usize {
         let groups = std::mem::take(&mut nested.groups);
         nested.order.clear();
-        let mut matching = Vec::new();
+        let mut matching = Vec::with_capacity(groups.len());
         for trees in groups {
             if let [only] = trees[..]
                 && self.trees[only].start == start
@@ -311,7 +420,15 @@ impl Arena {
                 matching.push(self.add(start, end, 0, trees));
             }
         }
-        self.merge_trees(&matching).expect("an open range has trees")
+        match matching.as_slice() {
+            [] => unreachable!("an open range has trees"),
+            [single] => *single,
+            _ => {
+                let id = self.alloc_merged_node(&matching);
+                work.push((id, matching));
+                id
+            }
+        }
     }
 }
 

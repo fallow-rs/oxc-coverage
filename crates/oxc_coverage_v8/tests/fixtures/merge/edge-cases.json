@@ -1,0 +1,254 @@
+{
+  "inputs": [
+    [
+      {
+        "functionName": "fnOnly",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 10,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": false
+      },
+      {
+        "functionName": "blockZero",
+        "ranges": [
+          {
+            "startOffset": 10,
+            "endOffset": 20,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "beforePromote",
+        "ranges": [
+          {
+            "startOffset": 20,
+            "endOffset": 30,
+            "count": 5
+          }
+        ],
+        "isBlockCoverage": false
+      },
+      {
+        "functionName": "dup",
+        "ranges": [
+          {
+            "startOffset": 30,
+            "endOffset": 40,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "dup",
+        "ranges": [
+          {
+            "startOffset": 30,
+            "endOffset": 40,
+            "count": 2
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "<instance_members_initializer>",
+        "ranges": [
+          {
+            "startOffset": 40,
+            "endOffset": 60,
+            "count": 4
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "<static_initializer>",
+        "ranges": [
+          {
+            "startOffset": 40,
+            "endOffset": 60,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ],
+    [
+      {
+        "functionName": "fnOnly",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 10,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": false
+      },
+      {
+        "functionName": "blockZero",
+        "ranges": [
+          {
+            "startOffset": 10,
+            "endOffset": 20,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "afterPromote",
+        "ranges": [
+          {
+            "startOffset": 20,
+            "endOffset": 30,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "<instance_members_initializer>",
+        "ranges": [
+          {
+            "startOffset": 40,
+            "endOffset": 60,
+            "count": 4
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "<static_initializer>",
+        "ranges": [
+          {
+            "startOffset": 40,
+            "endOffset": 60,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ]
+  ],
+  "expected": [
+    {
+      "functionName": "fnOnly",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 10,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "blockZero",
+      "ranges": [
+        {
+          "startOffset": 10,
+          "endOffset": 20,
+          "count": 0
+        }
+      ],
+      "isBlockCoverage": false
+    },
+    {
+      "functionName": "afterPromote",
+      "ranges": [
+        {
+          "startOffset": 20,
+          "endOffset": 30,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "dup",
+      "ranges": [
+        {
+          "startOffset": 30,
+          "endOffset": 40,
+          "count": 3
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "<instance_members_initializer>",
+      "ranges": [
+        {
+          "startOffset": 40,
+          "endOffset": 60,
+          "count": 10
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ],
+  "expectedAtOnce": [
+    {
+      "functionName": "fnOnly",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 10,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "blockZero",
+      "ranges": [
+        {
+          "startOffset": 10,
+          "endOffset": 20,
+          "count": 0
+        }
+      ],
+      "isBlockCoverage": false
+    },
+    {
+      "functionName": "afterPromote",
+      "ranges": [
+        {
+          "startOffset": 20,
+          "endOffset": 30,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "dup",
+      "ranges": [
+        {
+          "startOffset": 30,
+          "endOffset": 40,
+          "count": 3
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "<instance_members_initializer>",
+      "ranges": [
+        {
+          "startOffset": 40,
+          "endOffset": 60,
+          "count": 10
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ]
+}
