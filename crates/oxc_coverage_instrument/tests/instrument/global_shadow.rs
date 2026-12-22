@@ -50,7 +50,9 @@ fn a_script_can_declare_the_names_of_the_global_object() {
         "class globalThis {}",
         "var globalThis = 42;",
         "function globalThis() {}",
+        "var globalThis; function globalThis() {}",
         "const globalThis = 1, global = 2, self = 3;",
+        "var globalThis = 1, global = 2, self = 3;",
         "function globalThis() {}\nfunction global() {}\nfunction self() {}",
     ] {
         // `this` is `undefined` in the setup of a strict script.
@@ -147,6 +149,7 @@ fn a_module_can_declare_global_this_under_a_policy_that_blocks_eval() {
             "import { a as globalThis } from 'data:text/javascript,export const a = 42';",
             "import * as globalThis from 'data:text/javascript,export const a = 42';",
             "const globalThis = 1, self = 2;",
+            "var globalThis = 1, self = 2;",
         ],
     );
 }
@@ -157,7 +160,63 @@ fn a_module_can_declare_every_name_of_the_global_object() {
         &[],
         &[
             "const globalThis = 1, global = 2, self = 3;",
+            "var globalThis = 1, global = 2, self = 3;",
             "import { a as globalThis, a as global, a as self } from 'data:text/javascript,export const a = 42';",
         ],
     );
+}
+
+/// Run each script in a new `vm` context that blocks code generation from
+/// strings. `sandbox` is the object literal that gives the context its globals.
+fn assert_scripts_count_in_context(sandbox: &str, sources: &[&str]) {
+    let scripts: Vec<String> = sources
+        .iter()
+        .map(|source| {
+            let options = InstrumentOptions::default();
+            instrumented(source, "shadow.js", InstrumentSourceType::Script, options)
+        })
+        .collect();
+    let script = format!(
+        "const vm = require('node:vm');\n\
+         const results = {}.map((code) => {{\n\
+           const lines = [];\n\
+           const console = {{ log: (line) => lines.push(line) }};\n\
+           const context = vm.createContext(\n\
+             {{ console, ...{sandbox} }}, {{ codeGeneration: {{ strings: false }} }});\n\
+           try {{ vm.runInContext(code, context); }} catch (error) {{ lines.push(String(error)); }}\n\
+           return [lines, context.__coverage__?.['shadow.js'].s[0]];\n\
+         }});\n\
+         console.log(JSON.stringify(results));",
+        serde_json::to_string(&scripts).expect("serialize the scripts"),
+    );
+    let output = Command::new("node")
+        .args(["--input-type=commonjs", "--eval", &script])
+        .output()
+        .expect("node must be available");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let results: Vec<serde_json::Value> =
+        serde_json::from_slice(&output.stdout).expect("one result for each script");
+    assert_eq!(results.len(), sources.len());
+    for (result, source) in results.iter().zip(sources) {
+        assert_eq!(result, &serde_json::json!([["ok"], 1]), "{source}");
+    }
+}
+
+#[test]
+fn a_property_named_global_does_not_receive_the_coverage() {
+    assert_scripts_count_in_context(
+        "{ global: {} }",
+        &[
+            "var globalThis; console.log('ok');",
+            "'use strict'; var globalThis; console.log('ok');",
+            "console.log('ok'); const globalThis = 42;",
+            "console.log('ok'); function globalThis() {}",
+        ],
+    );
+}
+
+#[test]
+fn a_strict_script_with_a_global_this_var_generates_no_code() {
+    assert_scripts_count_in_context("{}", &["'use strict'; var globalThis; console.log('ok');"]);
 }

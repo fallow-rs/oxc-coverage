@@ -80,6 +80,11 @@ fn cases() -> Vec<Case> {
             options: default().with_report_logic(true),
         },
         Case {
+            name: "program var named like a global of the setup",
+            source: "var globalThis, self;\nconsole.log('ok');",
+            options: default(),
+        },
+        Case {
             name: "custom coverage variable",
             source: "label: for (const item of [1, 2]) { if (item) continue label; }",
             options: default().with_coverage_variable("__custom_coverage__".to_string()),
@@ -276,28 +281,26 @@ fn no_setup_reference_resolves_to_a_binding_of_the_program() {
 }
 
 /// A `declare` statement describes the host global, so the setup still reads
-/// it. The symbol of the statement stays in the scoping of the TypeScript
-/// transform.
+/// it. A host can run the TypeScript transform after the instrumentation. The
+/// statement is then in the program, and each read resolves to its symbol.
 #[test]
-fn a_typescript_declare_statement_does_not_shadow_a_global() {
+fn a_setup_read_resolves_to_a_typescript_declare_statement() {
     let allocator = Allocator::default();
-    let source = "declare const globalThis: { answer: number };\nconsole.log(1);";
-    let mut parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
-    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
-    let lowered = Transformer::new(&allocator, Path::new("a.ts"), &TransformOptions::default())
-        .build_with_scoping(scoping, &mut parsed.program);
-    let result = instrument_program(
-        &allocator,
-        &mut parsed.program,
-        lowered.scoping,
-        source,
-        "a.ts",
-        &InstrumentOptions::default(),
-    )
-    .expect("instrument the program");
+    let source = "declare const globalThis: any, Object: any, Array: any;\nconsole.log(1 || 2);";
+    let options = InstrumentOptions::default().with_report_logic(true);
+    let (mut program, result) =
+        instrument_as_host_with_type(&allocator, source, "a.ts", SourceType::ts(), &options);
 
-    let unresolved = result.scoping.root_unresolved_references();
-    assert_eq!(unresolved.get("globalThis").map(|references| references.len()), Some(2));
+    let maintained = semantic_facts(&program, &result.scoping);
+    let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
+    assert_eq!(maintained, semantic_facts(&program, &rebuilt));
+
+    let lowered = Transformer::new(&allocator, Path::new("a.ts"), &TransformOptions::default())
+        .build_with_scoping(rebuilt, &mut program);
+    let code = print(&program, lowered.scoping, source);
+    for read in ["? globalThis : typeof global", " Object.values(", "Array.isArray("] {
+        assert!(code.contains(read), "{read}: {code}");
+    }
 }
 
 /// The conformance corpus has the constructs that get a counter. Each of them

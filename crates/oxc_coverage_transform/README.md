@@ -47,11 +47,16 @@ no backslash, backtick, `$`, or carriage return uses
 `CoverageJson::without_template_escapes` and saves that pass.
 
 The setup finds the global object through `globalThis`, `global`, `self`, and
-then `this`. It leaves out each name that the program declares as a root
-binding. When the program declares `globalThis`, the last step is
-`this || cov_fn.constructor("return this")()`. That call needs `unsafe-eval`
-under a content security policy. It runs only in strict code, on a host that
-has none of the other names.
+then `this`. A program can declare these names as root bindings:
+
+- The setup leaves a name out when a lexical declaration, an import or a
+  function declares it. It keeps a name that only a `var` declares.
+- When the program declares `globalThis`, the setup reads `this` before
+  `global` and `self`. The last step is `cov_fn.constructor("return this")()`.
+
+That last step needs `unsafe-eval` under a content security policy. It runs
+only in strict code, and only when each name of the chain is left out or
+`undefined`.
 
 `tests/host_contract.rs` runs these steps. `tests/bundler_pipeline.rs` runs
 them after a TypeScript transform, as a bundler does. `benches/ast_kernel.rs`

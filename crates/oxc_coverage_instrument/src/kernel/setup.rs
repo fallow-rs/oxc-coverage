@@ -33,11 +33,11 @@
 //! object literal.
 //!
 //! The setup reads globals of the host: `globalThis`, `global`, `self`,
-//! `Object` and `Array`. A program can shadow each name with a root binding.
-//! A lexical binding is in its temporal dead zone when the setup runs, and a
-//! `var` or a function of a script replaces the property of the global object.
-//! The setup reads no shadowed name. It leaves a shadowed name out of the chain
-//! that finds the global object, and it gets `Object` and `Array` from the
+//! `Object` and `Array`. A program can shadow each name with a root binding
+//! that is not usable when the setup runs. A lexical binding is then in its
+//! temporal dead zone, and a function of a script replaces the property of the
+//! global object. The setup leaves such a name out of the chain that finds the
+//! global object. It gets a shadowed `Object` or `Array` from the
 //! `constructor` property of a literal.
 
 use std::borrow::Cow;
@@ -54,7 +54,7 @@ use oxc_syntax::{
     },
     reference::{Reference, ReferenceFlags},
     scope::{ScopeFlags, ScopeId},
-    symbol::{SymbolFlags, SymbolId},
+    symbol::SymbolFlags,
 };
 
 use super::bindings::{Binding, SetupBindings};
@@ -210,6 +210,35 @@ struct Nodes<'a> {
     ast: AstBuilder<'a>,
 }
 
+/// How a root binding of the program shadows a global of the host. The order is
+/// from the weakest to the strongest effect on the setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shadow {
+    /// No declaration exists at run time. A TypeScript `declare` statement
+    /// describes the global of the host, but its symbol is in the scoping.
+    None,
+    /// Only `var` declarations. When the setup runs, the name has the value of
+    /// the host in a script, and is `undefined` in a module.
+    Var,
+    /// A lexical declaration, an import or a function. When the setup runs, the
+    /// name is in its temporal dead zone or has a value of the program.
+    Value,
+}
+
+impl Shadow {
+    fn of_declaration(flags: SymbolFlags) -> Self {
+        let other_values =
+            (SymbolFlags::Value | SymbolFlags::Import) - SymbolFlags::FunctionScopedVariable;
+        if flags.is_ambient() || !flags.can_be_referenced_by_value() {
+            Self::None
+        } else if flags.intersects(other_values) {
+            Self::Value
+        } else {
+            Self::Var
+        }
+    }
+}
+
 struct SetupBuilder<'a, 's> {
     nodes: &'s Nodes<'a>,
     scoping: &'s mut Scoping,
@@ -338,24 +367,52 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     }
 
     /// `typeof globalThis !== "undefined" ? globalThis : ...`, then `global`,
-    /// then `self`, then `this`. The chain has no name that the program
-    /// shadows.
+    /// then `self`, then `this`.
     ///
-    /// `this` is `undefined` in strict code. When the program shadows
-    /// `globalThis`, the last operand is thus
-    /// `this || cov_fn.constructor("return this")()`. A content security policy
-    /// without `unsafe-eval` rejects that call. The call runs only in strict
-    /// code, and only when the host has none of the names in the chain.
+    /// The chain has no name with a [`Shadow::Value`] declaration. It keeps a
+    /// name with only `var` declarations. In a script, the `var` has the value
+    /// of the host until its initializer runs. In a module or a function
+    /// wrapper it is `undefined`, and `typeof` selects the next operand.
+    ///
+    /// When the program declares `globalThis` at run time, the operand after
+    /// `globalThis` is `this || (<global, then self>)`. The `this` of sloppy
+    /// code is the global object, and a property named `global` can be another
+    /// object. The last operand is then `cov_fn.constructor("return this")()`,
+    /// which a content security policy without `unsafe-eval` rejects. That call
+    /// runs only when all of these conditions are true:
+    ///
+    /// - The program declares `globalThis`, and the chain does not keep it or it
+    ///   is `undefined`.
+    /// - The setup is strict code, as in a module, so `this` is `undefined`.
+    /// - `global` and `self` are each left out of the chain or `undefined`.
     fn global_object(&mut self, function: Binding<'a>, scope: ScopeId) -> Expression<'a> {
         let n = self.nodes;
-        let mut selected = Expression::new_this_expression(SPAN, &n.ast);
-        if self.is_shadowed("globalThis") {
+        let this = Expression::new_this_expression(SPAN, &n.ast);
+        let rest = if self.shadow("globalThis") == Shadow::None {
+            self.first_defined(&["global", "self"], this, scope)
+        } else {
             let function_constructor = n.member(self.read(function, scope), "constructor");
             let global_getter = n.call(function_constructor, [n.string("return this")]);
-            selected = n.logical(selected, LogicalOperator::Or, n.call(global_getter, []));
-        }
-        for name in ["self", "global", "globalThis"] {
-            if self.is_shadowed(name) {
+            let last = n.call(global_getter, []);
+            let named = self.first_defined(&["global", "self"], last, scope);
+            n.logical(this, LogicalOperator::Or, named)
+        };
+        self.first_defined(&["globalThis"], rest, scope)
+    }
+
+    /// `typeof <name> !== "undefined" ? <name> : ...` for each name in order,
+    /// then `otherwise`. A name with a [`Shadow::Value`] declaration is left
+    /// out.
+    fn first_defined(
+        &mut self,
+        names: &[&'static str],
+        otherwise: Expression<'a>,
+        scope: ScopeId,
+    ) -> Expression<'a> {
+        let n = self.nodes;
+        let mut selected = otherwise;
+        for &name in names.iter().rev() {
+            if self.shadow(name) == Shadow::Value {
                 continue;
             }
             let operand = self.global(name, scope);
@@ -373,7 +430,7 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     /// The `Object` constructor of the host: `Object`, or `({}).constructor`
     /// when the program shadows that name.
     fn object_constructor(&mut self, scope: ScopeId) -> Expression<'a> {
-        if !self.is_shadowed("Object") {
+        if self.shadow("Object") == Shadow::None {
             return self.global("Object", scope);
         }
         let ast = &self.nodes.ast;
@@ -384,7 +441,7 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     /// The `Array` constructor of the host: `Array`, or `[].constructor` when
     /// the program shadows that name.
     fn array_constructor(&mut self, scope: ScopeId) -> Expression<'a> {
-        if !self.is_shadowed("Array") {
+        if self.shadow("Array") == Shadow::None {
             return self.global("Array", scope);
         }
         let ast = &self.nodes.ast;
@@ -605,33 +662,39 @@ impl<'a, 's> SetupBuilder<'a, 's> {
 
     /// The root binding of the program with the name `name`, if it is a value.
     /// A setup function declares no binding with the name of a global it reads.
-    fn program_binding(&self, name: &'static str) -> Option<SymbolId> {
+    fn program_binding(&self, name: &'static str) -> Option<Binding<'a>> {
         self.scoping
             .get_root_binding(Ident::from(name))
             .filter(|&symbol| self.scoping.symbol_flags(symbol).can_be_referenced_by_value())
+            .map(|symbol| Binding { name, symbol })
     }
 
-    /// True when the program hides the global `name` from the setup.
-    ///
-    /// A TypeScript `declare` statement describes a global and declares no
-    /// binding at run time, but its symbol stays in the scoping after the
-    /// TypeScript transform. One symbol can have several declarations, so each
-    /// one is tested.
-    fn is_shadowed(&self, name: &'static str) -> bool {
-        let exists_at_run_time =
-            |flags: SymbolFlags| flags.can_be_referenced_by_value() && !flags.is_ambient();
-        self.program_binding(name).is_some_and(|symbol| {
-            match self.scoping.symbol_redeclarations(symbol) {
-                [] => exists_at_run_time(self.scoping.symbol_flags(symbol)),
-                declarations => declarations.iter().any(|it| exists_at_run_time(it.flags)),
-            }
-        })
+    /// How the program shadows the global `name` at run time. One symbol can
+    /// have several declarations, so each one is tested.
+    fn shadow(&self, name: &'static str) -> Shadow {
+        let Some(Binding { symbol, .. }) = self.program_binding(name) else {
+            return Shadow::None;
+        };
+        match self.scoping.symbol_redeclarations(symbol) {
+            [] => Shadow::of_declaration(self.scoping.symbol_flags(symbol)),
+            declarations => declarations
+                .iter()
+                .map(|declaration| Shadow::of_declaration(declaration.flags))
+                .max()
+                .unwrap_or(Shadow::None),
+        }
     }
 
-    /// Read a global of the host. The program does not shadow `name`, so the
-    /// reference is unresolved.
+    /// Read a global such as `Object`. The reference resolves to a binding of
+    /// the program with that name when one exists, as it does in a new semantic
+    /// pass, and is unresolved otherwise. That binding is a `var` or a
+    /// TypeScript `declare` statement: the setup does not read a name that
+    /// another declaration shadows.
     fn global(&mut self, name: &'static str, scope: ScopeId) -> Expression<'a> {
         let n = self.nodes;
+        if let Some(binding) = self.program_binding(name) {
+            return self.read(binding, scope);
+        }
         let reference = self.scoping.create_reference(Reference::new(
             NodeId::DUMMY,
             scope,
