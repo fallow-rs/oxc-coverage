@@ -21,7 +21,9 @@
 //!
 //! The key of a file is its [`FileCoverage::path`][path]. When two files carry the
 //! same path, the second one gets a number, for example `src/x.js (2)`, because a
-//! JSON object with a repeated key loses a file when a consumer parses it.
+//! JSON object with a repeated key loses a file when a consumer parses it. The
+//! aggregate owns the key `total`, so a file with the path `total` gets the key
+//! `total (2)`.
 //!
 //! [path]: oxc_coverage_types::FileCoverage::path
 
@@ -30,6 +32,9 @@ use std::io;
 
 use oxc_coverage_report::{CoverageSummary, Metric, NodeKind, ReportNode, Visitor, walk};
 use serde::Serialize;
+
+/// Key of the aggregate over all files.
+const TOTAL_KEY: &str = "total";
 
 /// Write a json-summary report to `out`.
 ///
@@ -159,7 +164,7 @@ impl Visitor for FileCollector {
             };
             let mut key = path.to_owned();
             let mut ordinal = 2_u32;
-            while self.files.contains_key(&key) {
+            while key == TOTAL_KEY || self.files.contains_key(&key) {
                 key = format!("{path} ({ordinal})");
                 ordinal += 1;
             }
@@ -208,6 +213,15 @@ mod tests {
         let json = r#"{"/src/x.js":{"path":"src/x.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"src/x.js":{"path":"src/x.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
         let out = render(json);
         assert!(out.contains("\"src/x.js\":") && out.contains("\"src/x.js (2)\":"), "got: {out}");
+    }
+
+    #[test]
+    fn a_file_named_total_does_not_replace_the_aggregate() {
+        let json = r#"{"/total":{"path":"/total","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}}},"fnMap":{},"branchMap":{},"s":{"0":0},"f":{},"b":{}},"total":{"path":"total","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}}},"fnMap":{},"branchMap":{},"s":{"0":1},"f":{},"b":{}}}"#;
+        let summary: serde_json::Value = serde_json::from_str(&render(json)).unwrap();
+        assert_eq!(summary["total"]["lines"]["pct"], 50.0);
+        assert_eq!(summary["/total"]["lines"]["pct"], 0.0);
+        assert_eq!(summary["total (2)"]["lines"]["pct"], 100.0);
     }
 
     #[test]
