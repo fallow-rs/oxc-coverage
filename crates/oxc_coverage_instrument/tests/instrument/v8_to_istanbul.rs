@@ -1521,6 +1521,20 @@ fn real_v8_conditional_with_an_await_counts_both_arms() {
     assert_eq!(fc.b["0"], [1, 1]);
 }
 
+/// The default function never ran, which is what `@vitest/coverage-v8` reports.
+#[test]
+fn real_v8_default_function_counts_its_own_calls() {
+    let source = "function f(a = () => 0) { return a; }\nf(1);\n";
+    let functions = [
+        function("", vec![range(0, 44, 1)], true),
+        function("f", vec![range(0, 37, 1)], true),
+        function("a", vec![range(15, 22, 0)], false),
+    ];
+    let fc = v8_to_istanbul(source, "default.js", &functions, 0).unwrap();
+
+    assert_eq!(fc.b["0"], [0]);
+}
+
 /// The code around the user code is the output of Vite 8 for the module runner.
 #[test]
 fn ignore_vite_code_leaves_out_what_vite_adds() {

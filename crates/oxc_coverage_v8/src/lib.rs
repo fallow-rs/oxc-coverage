@@ -369,12 +369,18 @@ impl CoverageContext<'_> {
     ///
     /// V8 removes a child range whose count equals the count of its parent
     /// range, so an arm with no range of its own runs as often as its parent.
-    fn inherited_arm_count(&self, arm_loc: &Location, body_byte_span: Option<(u32, u32)>) -> u32 {
+    /// Without `strict`, a function that is the whole arm gives its own count.
+    fn inherited_arm_count(
+        &self,
+        arm_loc: &Location,
+        body_byte_span: Option<(u32, u32)>,
+        strict: bool,
+    ) -> u32 {
         if body_byte_span.is_some_and(|(start, end)| start >= end) {
             return 0;
         }
         let (arm_start, arm_end) = self.arm_utf16_span(arm_loc, body_byte_span);
-        self.smallest_block_range_count(arm_start, arm_end, true).unwrap_or(0)
+        self.smallest_block_range_count(arm_start, arm_end, strict).unwrap_or(0)
     }
 
     /// The count of the smallest range that contains `[start, end)`, when that
@@ -467,7 +473,9 @@ impl CoverageContext<'_> {
 ///   value get the count of the smallest range that contains the arm.
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
-/// count of its function, not the number of calls that used the default. An
+/// count of its function, not the number of calls that used the default. When
+/// the default value is itself a function, the arm gets the number of calls of
+/// that function. An
 /// `optional-chain` arm with no range gets 0. V8 has no range for the right
 /// side of a logical assignment (`||=`, `&&=`, `??=`), so that arm gets 0.
 /// When a pragma removes one arm
@@ -602,6 +610,9 @@ fn apply_function_counts(file_coverage: &mut FileCoverage, context: &CoverageCon
 enum MissingArmRule {
     /// The arm gets the count of the smallest range that contains it.
     Inherit,
+    /// As `Inherit`, but the arm can be a function. The function then gives
+    /// the count.
+    InheritOrCalls,
     /// The arm gets the count of the branch parent minus the other arms.
     Remainder,
     /// No V8 range gives the arm a count.
@@ -621,7 +632,8 @@ impl MissingArmRule {
             // span gives a range to inherit from.
             "if" if body_byte_span.is_some() && !empty_body => Self::Inherit,
             "cond-expr" if complete => Self::Remainder,
-            "cond-expr" | "binary-expr" | "default-arg" | "switch" if !empty_body => Self::Inherit,
+            "default-arg" if !empty_body => Self::InheritOrCalls,
+            "cond-expr" | "binary-expr" | "switch" if !empty_body => Self::Inherit,
             _ => Self::Zero,
         }
     }
@@ -657,7 +669,10 @@ fn apply_branch_counts(
                     body,
                     complete,
                 ) {
-                    MissingArmRule::Inherit => Some(context.inherited_arm_count(loc, body)),
+                    MissingArmRule::Inherit => Some(context.inherited_arm_count(loc, body, true)),
+                    MissingArmRule::InheritOrCalls => {
+                        Some(context.inherited_arm_count(loc, body, false))
+                    }
                     MissingArmRule::Remainder => {
                         has_remainder_arm = true;
                         None
