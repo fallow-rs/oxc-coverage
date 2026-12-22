@@ -1217,6 +1217,7 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_codegen",
  "oxc_coverage_source_maps",
+ "oxc_coverage_transform",
  "oxc_coverage_types",
  "oxc_coverage_v8",
  "oxc_parser",

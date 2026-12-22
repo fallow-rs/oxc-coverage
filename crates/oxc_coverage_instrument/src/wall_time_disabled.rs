@@ -8,9 +8,8 @@ use std::marker::PhantomData;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{ArrowFunctionExpression, FunctionBody};
+use oxc_coverage_transform::CoverageState;
 use oxc_traverse::TraverseCtx;
-
-use crate::kernel::CoverageState;
 
 /// Zero-sized counterpart of the wall-time part of the transform hooks.
 pub struct WallTimePass<'a>(PhantomData<&'a ()>);

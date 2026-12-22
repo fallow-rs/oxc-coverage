@@ -36,6 +36,7 @@ features = ["fallow"]
 
 [dependencies]
 oxc_coverage_source_maps = { workspace = true }
+oxc_coverage_transform = { workspace = true }
 oxc_coverage_types = { workspace = true }
 oxc_coverage_v8 = { workspace = true }
 

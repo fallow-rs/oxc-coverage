@@ -8,6 +8,11 @@ use oxc_ast::{AstKind, ast::Program};
 use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_coverage_source_maps::RangeEnds;
+use oxc_coverage_transform::{
+    self as kernel, CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap, PreExpandedArrows,
+    SetupInputs, TransformInput, TransformOutput, djb31_hex, insert_coverage_setup,
+    instrument_counters, pre_expand_concise_arrow_bodies,
+};
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, UnhandledPragma};
 use oxc_coverage_v8::ClassMemberSpans;
 use oxc_parser::{Parser, ParserReturn};
@@ -22,11 +27,6 @@ use crate::coverage_builder::build_file_coverage;
 use crate::coverage_json::coverage_json;
 #[cfg(feature = "function-identity")]
 use crate::function_identity::build_function_identity_map;
-use crate::kernel::{
-    self, CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap, PreExpandedArrows,
-    SetupInputs, TransformInput, TransformOutput, djb31_hex, insert_coverage_setup,
-    instrument_counters, pre_expand_concise_arrow_bodies,
-};
 use crate::source_text::LineIndex;
 use crate::v8_to_istanbul::V8ToIstanbulOptions;
 use crate::vite_code::ViteCode;

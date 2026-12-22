@@ -190,11 +190,6 @@ mod coverage_json;
 #[cfg(feature = "function-identity")]
 mod function_identity;
 mod instrument;
-#[expect(
-    unused_imports,
-    reason = "the kernel exports its whole host API, and this crate uses a part of it"
-)]
-mod kernel;
 mod source_text;
 mod v8_to_istanbul;
 mod vite_code;

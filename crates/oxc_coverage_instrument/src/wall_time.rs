@@ -41,6 +41,7 @@ use std::mem;
 use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
+use oxc_coverage_transform::CoverageState;
 use oxc_parser::Parser;
 use oxc_span::{SPAN, SourceType, Span};
 use oxc_syntax::number::NumberBase;
@@ -51,7 +52,6 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
 use crate::instrument::{InstrumentError, InstrumentOptions};
-use crate::kernel::CoverageState;
 
 /// Global variable name used to store per-file wall-time aggregates.
 pub const WALL_TIME_VARIABLE: &str = "__fallow_wall_time__";
