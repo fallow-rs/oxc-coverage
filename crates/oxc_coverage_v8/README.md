@@ -27,6 +27,8 @@ V8-collected data joins the reporting pipeline at the same point runtime-collect
 - Block coverage. With block coverage enabled, statement, function, and branch
   counts are populated by intersecting V8 ranges with locations recovered from a
   visit-only AST pass.
+- Run merging. `merge_script_functions` adds up the function coverage of several
+  runs of one script, with the semantics of `@bcoe/v8-coverage` `mergeScriptCovs`.
 - Source-map recovery. Inline `//# sourceMappingURL=data:...` trailers are
   decoded automatically by `extract_inline_source_map`; external map references
   are reported by `extract_external_source_mapping_url` and resolve through the

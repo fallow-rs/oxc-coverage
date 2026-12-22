@@ -1,0 +1,451 @@
+{
+  "inputs": [
+    [
+      {
+        "functionName": "overlap",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 60,
+            "count": 2
+          },
+          {
+            "startOffset": 10,
+            "endOffset": 30,
+            "count": 1
+          },
+          {
+            "startOffset": 15,
+            "endOffset": 25,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "sameOffset",
+        "ranges": [
+          {
+            "startOffset": 400,
+            "endOffset": 460,
+            "count": 2
+          },
+          {
+            "startOffset": 410,
+            "endOffset": 430,
+            "count": 1
+          },
+          {
+            "startOffset": 430,
+            "endOffset": 433,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "beforeNextEvent",
+        "ranges": [
+          {
+            "startOffset": 70,
+            "endOffset": 130,
+            "count": 2
+          },
+          {
+            "startOffset": 80,
+            "endOffset": 100,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "afterNextEvent",
+        "ranges": [
+          {
+            "startOffset": 200,
+            "endOffset": 300,
+            "count": 1
+          },
+          {
+            "startOffset": 210,
+            "endOffset": 260,
+            "count": 2
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ],
+    [
+      {
+        "functionName": "overlap",
+        "ranges": [
+          {
+            "startOffset": 0,
+            "endOffset": 60,
+            "count": 3
+          },
+          {
+            "startOffset": 20,
+            "endOffset": 40,
+            "count": 2
+          },
+          {
+            "startOffset": 25,
+            "endOffset": 35,
+            "count": 2
+          },
+          {
+            "startOffset": 36,
+            "endOffset": 38,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "sameOffset",
+        "ranges": [
+          {
+            "startOffset": 400,
+            "endOffset": 460,
+            "count": 3
+          },
+          {
+            "startOffset": 420,
+            "endOffset": 440,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "beforeNextEvent",
+        "ranges": [
+          {
+            "startOffset": 70,
+            "endOffset": 130,
+            "count": 3
+          },
+          {
+            "startOffset": 90,
+            "endOffset": 110,
+            "count": 1
+          },
+          {
+            "startOffset": 115,
+            "endOffset": 120,
+            "count": 0
+          }
+        ],
+        "isBlockCoverage": true
+      },
+      {
+        "functionName": "afterNextEvent",
+        "ranges": [
+          {
+            "startOffset": 200,
+            "endOffset": 300,
+            "count": 1
+          },
+          {
+            "startOffset": 220,
+            "endOffset": 280,
+            "count": 1
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ],
+    [
+      {
+        "functionName": "afterNextEvent",
+        "ranges": [
+          {
+            "startOffset": 200,
+            "endOffset": 300,
+            "count": 1
+          },
+          {
+            "startOffset": 230,
+            "endOffset": 240,
+            "count": 3
+          }
+        ],
+        "isBlockCoverage": true
+      }
+    ]
+  ],
+  "expected": [
+    {
+      "functionName": "overlap",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 60,
+          "count": 5
+        },
+        {
+          "startOffset": 10,
+          "endOffset": 40,
+          "count": 4
+        },
+        {
+          "startOffset": 15,
+          "endOffset": 30,
+          "count": 3
+        },
+        {
+          "startOffset": 20,
+          "endOffset": 25,
+          "count": 2
+        },
+        {
+          "startOffset": 25,
+          "endOffset": 30,
+          "count": 3
+        },
+        {
+          "startOffset": 30,
+          "endOffset": 35,
+          "count": 4
+        },
+        {
+          "startOffset": 36,
+          "endOffset": 38,
+          "count": 3
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "beforeNextEvent",
+      "ranges": [
+        {
+          "startOffset": 70,
+          "endOffset": 130,
+          "count": 5
+        },
+        {
+          "startOffset": 80,
+          "endOffset": 100,
+          "count": 4
+        },
+        {
+          "startOffset": 90,
+          "endOffset": 100,
+          "count": 2
+        },
+        {
+          "startOffset": 100,
+          "endOffset": 110,
+          "count": 3
+        },
+        {
+          "startOffset": 115,
+          "endOffset": 120,
+          "count": 2
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "afterNextEvent",
+      "ranges": [
+        {
+          "startOffset": 200,
+          "endOffset": 300,
+          "count": 3
+        },
+        {
+          "startOffset": 210,
+          "endOffset": 260,
+          "count": 4
+        },
+        {
+          "startOffset": 220,
+          "endOffset": 260,
+          "count": 4
+        },
+        {
+          "startOffset": 230,
+          "endOffset": 240,
+          "count": 6
+        },
+        {
+          "startOffset": 260,
+          "endOffset": 280,
+          "count": 3
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "sameOffset",
+      "ranges": [
+        {
+          "startOffset": 400,
+          "endOffset": 460,
+          "count": 5
+        },
+        {
+          "startOffset": 410,
+          "endOffset": 430,
+          "count": 4
+        },
+        {
+          "startOffset": 420,
+          "endOffset": 430,
+          "count": 2
+        },
+        {
+          "startOffset": 430,
+          "endOffset": 440,
+          "count": 3
+        },
+        {
+          "startOffset": 430,
+          "endOffset": 433,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ],
+  "expectedAtOnce": [
+    {
+      "functionName": "overlap",
+      "ranges": [
+        {
+          "startOffset": 0,
+          "endOffset": 60,
+          "count": 5
+        },
+        {
+          "startOffset": 10,
+          "endOffset": 40,
+          "count": 4
+        },
+        {
+          "startOffset": 15,
+          "endOffset": 30,
+          "count": 3
+        },
+        {
+          "startOffset": 20,
+          "endOffset": 25,
+          "count": 2
+        },
+        {
+          "startOffset": 25,
+          "endOffset": 30,
+          "count": 3
+        },
+        {
+          "startOffset": 30,
+          "endOffset": 35,
+          "count": 4
+        },
+        {
+          "startOffset": 36,
+          "endOffset": 38,
+          "count": 3
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "beforeNextEvent",
+      "ranges": [
+        {
+          "startOffset": 70,
+          "endOffset": 130,
+          "count": 5
+        },
+        {
+          "startOffset": 80,
+          "endOffset": 100,
+          "count": 4
+        },
+        {
+          "startOffset": 90,
+          "endOffset": 100,
+          "count": 2
+        },
+        {
+          "startOffset": 100,
+          "endOffset": 110,
+          "count": 3
+        },
+        {
+          "startOffset": 115,
+          "endOffset": 120,
+          "count": 2
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "afterNextEvent",
+      "ranges": [
+        {
+          "startOffset": 200,
+          "endOffset": 300,
+          "count": 3
+        },
+        {
+          "startOffset": 210,
+          "endOffset": 260,
+          "count": 4
+        },
+        {
+          "startOffset": 220,
+          "endOffset": 260,
+          "count": 4
+        },
+        {
+          "startOffset": 230,
+          "endOffset": 240,
+          "count": 6
+        },
+        {
+          "startOffset": 260,
+          "endOffset": 280,
+          "count": 3
+        }
+      ],
+      "isBlockCoverage": true
+    },
+    {
+      "functionName": "sameOffset",
+      "ranges": [
+        {
+          "startOffset": 400,
+          "endOffset": 460,
+          "count": 5
+        },
+        {
+          "startOffset": 410,
+          "endOffset": 430,
+          "count": 4
+        },
+        {
+          "startOffset": 420,
+          "endOffset": 430,
+          "count": 2
+        },
+        {
+          "startOffset": 430,
+          "endOffset": 440,
+          "count": 3
+        },
+        {
+          "startOffset": 430,
+          "endOffset": 433,
+          "count": 1
+        }
+      ],
+      "isBlockCoverage": true
+    }
+  ]
+}

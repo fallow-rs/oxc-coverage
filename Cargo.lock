@@ -1313,6 +1313,7 @@ version = "0.5.0"
 dependencies = [
  "criterion2",
  "oxc_coverage_types",
+ "rustc-hash",
  "serde",
  "serde_json",
 ]
