@@ -6,8 +6,9 @@ use std::fmt::Write as _;
 use oxc_coverage_report::{Metric, ReportNode};
 
 use super::RenderContext;
-use super::page::{SummaryHeaderInput, pct_class, render_page, render_summary_header};
+use super::page::{PageInput, SummaryHeaderInput, pct_class, render_page, render_summary_header};
 use super::paths::PhysicalPaths;
+use super::wall_time::render_folder_section;
 use crate::escape::{html_attr, html_text};
 
 pub(super) fn render_folder_index(
@@ -31,6 +32,11 @@ pub(super) fn render_folder_index(
         threshold,
     }));
     body.push_str("    <div class=\"pad1\">\n");
+    let wall_time =
+        ctx.wall_time.and_then(|index| render_folder_section(index, node, ctx.physical_paths));
+    if let Some(section) = &wall_time {
+        body.push_str(section);
+    }
     body.push_str(&render_threshold_summary(children, threshold));
     body.push_str(&render_filter_group(children.len()));
     body.push_str("      <table class=\"coverage-summary\" id=\"cov-file-table\">\n");
@@ -42,7 +48,12 @@ pub(super) fn render_folder_index(
     body.push_str("        </tbody>\n");
     body.push_str("      </table>\n");
     body.push_str("    </div>\n");
-    render_page(&title, depth, &body)
+    render_page(&PageInput {
+        title: &title,
+        depth,
+        body: &body,
+        has_wall_time: wall_time.is_some(),
+    })
 }
 
 /// One-line summary above the file table: "N of M files fall below the
