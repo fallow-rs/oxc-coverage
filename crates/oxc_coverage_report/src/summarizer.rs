@@ -32,8 +32,8 @@ const UNNAMED: &str = "(unnamed)";
 /// Every key of `map` becomes one leaf and counts in the totals. When several
 /// keys normalize to one path, the first key in map order keeps the plain name.
 /// The others get a number: `/src/x.js` shows as `x.js`, and `src/x.js` shows as
-/// `x.js (2)`. The number skips a name that another file in the folder owns. So
-/// `relative_path` is unique among the files of the tree. The
+/// `x.js (2)`. The number skips a name that another file or subfolder of the
+/// folder owns. So `relative_path` is unique among the files of the tree. The
 /// [`FileCoverage::path`] of each leaf stays as recorded. A key without a path
 /// segment shows as `(unnamed)`.
 ///
@@ -100,9 +100,13 @@ fn insert(root: &mut FolderBuilder, segments: &[&str], file: FileCoverage) {
     folder.files.entry((*leaf).to_owned()).or_default().push(file);
 }
 
-/// Give each file of one folder its own name, in name order.
-fn name_files(mut files: BTreeMap<String, Vec<FileCoverage>>) -> Vec<(String, FileCoverage)> {
-    let mut named = Vec::with_capacity(files.len());
+/// Give each file of one folder its own name. A numbered name never equals the
+/// name of another file or of a subfolder.
+fn name_files(
+    mut files: BTreeMap<String, Vec<FileCoverage>>,
+    subfolders: &BTreeMap<String, FolderBuilder>,
+) -> BTreeMap<String, FileCoverage> {
+    let mut named = BTreeMap::new();
     while let Some((name, coverages)) = files.pop_first() {
         let mut ordinals = 2_u32..;
         for (index, coverage) in coverages.into_iter().enumerate() {
@@ -114,10 +118,12 @@ fn name_files(mut files: BTreeMap<String, Vec<FileCoverage>>) -> Vec<(String, Fi
                 ordinals
                     .by_ref()
                     .map(|ordinal| format!("{name} ({ordinal})"))
-                    .find(|candidate| !files.contains_key(candidate))
+                    .find(|candidate| {
+                        !files.contains_key(candidate) && !subfolders.contains_key(candidate)
+                    })
                     .expect("a finite folder leaves a number free")
             };
-            named.push((unique, coverage));
+            named.insert(unique, coverage);
         }
     }
     named
@@ -131,6 +137,7 @@ fn build_node(name: String, rel: String, folder: FolderBuilder) -> ReportNode {
     let mut children: Vec<ReportNode> =
         Vec::with_capacity(folder.subfolders.len() + folder.files.len());
     let mut summary = CoverageSummary::default();
+    let files = name_files(folder.files, &folder.subfolders);
 
     for (sub_name, sub_folder) in folder.subfolders {
         let sub_rel = join(&rel, &sub_name);
@@ -138,7 +145,7 @@ fn build_node(name: String, rel: String, folder: FolderBuilder) -> ReportNode {
         summary.merge(&child.summary);
         children.push(child);
     }
-    for (file_name, coverage) in name_files(folder.files) {
+    for (file_name, coverage) in files {
         let file_rel = join(&rel, &file_name);
         let file_summary = CoverageSummary::from_file(&coverage);
         summary.merge(&file_summary);
@@ -250,7 +257,7 @@ mod tests {
 
     #[test]
     fn keys_with_one_normalized_path_stay_separate_files() {
-        let paths = ["/a/x.js", "a//x.js", "a/x.js", "a/x.js (2)", "b/y.js"];
+        let paths = ["/a/x.js", "a//x.js", "a/x.js", "a/x.js (2)", "a/x.js (3)/z.js", "b/y.js"];
         let entries: Vec<String> = paths
             .iter()
             .map(|path| format!("\"{path}\":{}", empty_file(path, path.starts_with("a//"))))
@@ -260,14 +267,15 @@ mod tests {
         assert_eq!(
             leaves(&root),
             [
+                ("a/x.js (3)/z.js", "a/x.js (3)/z.js", 0),
                 ("a/x.js", "/a/x.js", 0),
-                ("a/x.js (3)", "a//x.js", 1),
-                ("a/x.js (4)", "a/x.js", 0),
                 ("a/x.js (2)", "a/x.js (2)", 0),
+                ("a/x.js (4)", "a//x.js", 1),
+                ("a/x.js (5)", "a/x.js", 0),
                 ("b/y.js", "b/y.js", 0),
             ]
         );
-        assert_eq!(root.summary.lines, crate::Metric::new(5, 1));
+        assert_eq!(root.summary.lines, crate::Metric::new(6, 1));
     }
 
     #[test]

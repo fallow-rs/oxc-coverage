@@ -58,8 +58,8 @@ Every key of the coverage map becomes one file node and counts in the totals. Th
 tree uses the non-empty `/`-separated segments of a key, so `/src/x.js` and
 `src/x.js` have the same normalized path. The first key in map order then keeps
 the plain name, and the others get a number: `x.js` and `x.js (2)`. The number
-skips a name that another file in the folder owns. The `path` of each
-`FileCoverage` stays as recorded.
+skips a name that another file or subfolder of the folder owns. The `path` of
+each `FileCoverage` stays as recorded.
 
 Depend on this crate directly when writing a reporter that the suite does not
 already ship.
