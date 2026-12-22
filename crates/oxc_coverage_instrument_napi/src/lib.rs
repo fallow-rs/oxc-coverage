@@ -239,7 +239,7 @@ pub struct WallTimeOptions {
 /// Per-function monotonic wall-time aggregates stored at
 /// `globalThis.__fallow_wall_time__[path].f[fnId]`.
 #[napi(object)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct FunctionWallTime {
     /// Monotonic count of sampled calls that completed.
     pub samples: f64,
@@ -249,6 +249,11 @@ pub struct FunctionWallTime {
     pub self_ms: f64,
     /// Maximum single-call total wall time observed in milliseconds.
     pub max_total_ms: f64,
+    /// Monotonic counts of sampled calls by total wall time, in 16 log2 buckets.
+    ///
+    /// Bucket `0` is below 0.25 ms, bucket `k` is `[2^(k-3), 2^(k-2))` ms, and
+    /// bucket `15` is 4096 ms or more.
+    pub histogram: Vec<f64>,
 }
 
 /// Per-file wall-time entry stored at `globalThis.__fallow_wall_time__[path]`.

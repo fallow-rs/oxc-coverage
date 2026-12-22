@@ -396,7 +396,11 @@ When unset or `false`, the instrumenter emits identical code and coverage maps.
 - Sampled calls write monotonic totals to
   `globalThis.__fallow_wall_time__[path]`. Each entry holds `{ path, hash,
   sampleRate, sampleEvery, f }`. Each `f[id]` holds `{ samples, totalMs,
-  selfMs, maxTotalMs }` under the `fnMap` id from `globalThis.__coverage__`.
+  selfMs, maxTotalMs, histogram }` under the `fnMap` id from
+  `globalThis.__coverage__`.
+- `histogram` is an array of 16 monotonic call counts by total wall time.
+  Bucket `0` counts calls below 0.25 ms. Bucket `k` counts calls in
+  `[2^(k-3), 2^(k-2))` ms. Bucket `15` counts calls of 4096 ms or more.
 - Nested synchronous calls subtract child time from the parent `selfMs`. This
   works inside one file and across files.
 - An `async` function measures `totalMs` until settlement (fulfilled or
