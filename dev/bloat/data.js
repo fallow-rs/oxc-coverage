@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797942135055,
+  "lastUpdate": 1797943055937,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "08fab76386b9f9ba3fb41cef5ca790b45948d3a2",
-          "message": "test: expand codspeed report benchmarks",
-          "timestamp": "2026-06-17T21:32:46+02:00",
-          "tree_id": "1b2d2b9ccb50b58b2c9d378b356e076bddea5d60",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/08fab76386b9f9ba3fb41cef5ca790b45948d3a2"
-        },
-        "date": 1781724880007,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970112,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 109314112,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f4d0feced78691a5f0bd34146ece58aa5724df4c",
+          "message": "refactor(instrument)!: put the Fallow extensions behind Cargo features (#408)\n\n* refactor(instrument)!: put the Fallow extensions behind Cargo features\n\nThe default build of `oxc_coverage_instrument` is now core coverage. It has\nno `sha2` dependency and no wall-time transform.\n\n- The `function-identity` feature adds\n  `InstrumentOptions::function_identity_overlay`. `sha2` is an optional\n  dependency of this feature.\n- The `wall-time` feature adds `InstrumentOptions::wall_time`,\n  `WallTimeOptions`, `WALL_TIME_VARIABLE` and\n  `InstrumentError::InvalidWallTimeSampleRate`.\n- The `fallow` feature enables both.\n\nThe CLI enables `wall-time`. The N-API binding enables `fallow`. The behavior\nof both does not change.\n\nOne `cfg` attribute gates each extension module. A core build compiles\n`wall_time_disabled.rs`, which has the same items with empty bodies. The\ntraverse thus has no wall-time field and no wall-time branch.\n\n`FileCoverage::x_fallow_function_map` stays in `oxc_coverage_types` without a\ngate. A gated public field breaks each struct literal in a build that enables\nthe feature, and a build without the field loses the overlay of a coverage\nfile that it reads and writes.\n\nBREAKING CHANGE: a consumer of the function identity overlay or of wall-time\nsampling must enable the `function-identity`, `wall-time` or `fallow` feature.\n\n* ci: add the feature-matrix profile and the boundary check\n\nA workspace build enables the Fallow extensions, because the CLI and the\nbinding enable them. No workspace profile compiles the core build of the\ninstrumenter.\n\n`./scripts/check.sh feature-matrix` tests and lints the instrumenter with no\nfeature, with each extension, and with all features. It then runs\n`scripts/check-feature-boundaries.mjs`:\n\n- The dependency check reads `cargo tree` for each feature set. A core build\n  must not reach `sha2`. No instrumenter build may reach a reporter crate or\n  an `html` dependency. No reporter build may reach the instrumenter.\n- The binary check builds the `instrument` example with and without the\n  `fallow` feature and searches the executable for extension text. The build\n  with the feature must contain the text, which proves that the search works.\n\nThe Linux `check` job runs the profile. The Binary Size workflow now also\ntracks the size of the instrumenter example for both builds.\n\nARCHITECTURE.md and AGENTS.md describe the boundary and its rules. The README\nof `oxc_coverage_reports` said that the `html` feature is opt-in. The feature\nis on by default, and the README now says so.\n\n* fix(instrument): reserve the `_clz` wall-time helper binding\n\nThe wall-time helper text declares `<cov_fn>_clz` for the histogram bucket.\nThe list of reserved suffixes did not contain `_clz`. A program that declares\na binding with that name got a second declaration of it in the instrumented\noutput.\n\nA unit test now reads each helper name from the helper text and fails when\nits suffix is not reserved.\n\n* perf(source-maps): clone the function id only for an overlay entry\n\n`fan_out_functions` cloned the function id for each function, also when\nthe coverage had no `x_fallow_functionMap` overlay. The `f` insert now\ntakes the id by value. Only an overlay entry clones it.\n\nFor coverage without an overlay, the remap does one `Option` check for\neach function and no allocation.\n\n* test(instrument): check each wall-time helper binding in the output\n\nThe test reads the helper names from the instrumented output. It then\ndeclares each name in the source and checks that the instrumenter picks\nanother coverage function name. A helper that is not in the reserved\nlist fails the test.\n\nThe test replaces the unit test that read the private suffix list.\n\n* ci: tighten the boundary check and name the matrix features\n\nThe boundary check now reads build dependencies also, and has rules for\neach extension alone and for `ast-api`. A leak through one feature or\nthrough a build script fails the check.\n\nThe feature matrix uses `--features fallow,ast-api` and not\n`--all-features`. `--all-features` enables `codspeed`, and that\nbenchmark target runs only under `cargo codspeed`.\n\n`ARCHITECTURE.md` and the agent guides state what the matrix tests and\nwhat it only lints.",
+          "timestamp": "2026-12-22T13:33:42+01:00",
+          "tree_id": "ad1f11c208078b494a7b5aff531aeed2e60c98ae",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/f4d0feced78691a5f0bd34146ece58aa5724df4c"
+        },
+        "date": 1797943055135,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 108766056,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 70421848,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 73205264,
             "unit": "bytes"
           }
         ]
