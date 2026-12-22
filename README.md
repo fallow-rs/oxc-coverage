@@ -148,8 +148,25 @@ instrumenter step. The other columns are the time of the whole `vitest run`:
   excludes one test file that times out in some runs. See the
   [notes per project](examples/vitest-real-projects/#notes-per-project).
 
-With Vitest 5.1, the reasons to use this package are the default profile (next
-section), browser-mode runs, and the tools that still use
+The complete [coverage provider](#use-it-with-vitest) gains more than the
+instrumenter alone, because it also replaces the merge and the remap. Another
+run on 2026-12-22, with Vitest 5.1.2 and 3 cold runs per mode, compared it with
+`@vitest/coverage-istanbul`
+([full results](examples/vitest-real-projects/#coverage-providers)):
+
+| Project | Merge and remap, Vitest | Merge and remap, provider | Run without coverage | Run, `@vitest/coverage-istanbul` | Run, provider |
+|:--|--:|--:|--:|--:|--:|
+| h3 | 0.40 s | 0.03 s | 9.0 s | 10.8 s | 10.4 s |
+| hono | 1.51 s | 0.11 s | 15.6 s | 18.3 s | 17.5 s |
+| date-fns (browser mode) | 1.49 s | 0.11 s | 17.2 s | 28.8 s | 21.5 s |
+| es-toolkit | 0.77 s | 0.22 s | 104.5 s | 110.3 s | 109.6 s |
+
+The coverage totals are equal in all four projects. In browser mode, the run
+with the provider was also shorter than the run with V8 coverage (22.3 s). For
+hono and es-toolkit, the ranges of the whole run overlap.
+
+With Vitest 5.1, the reasons to use this package are the provider, the default
+profile (next section), browser-mode runs, and the tools that still use
 `istanbul-lib-instrument`: Karma, `babel-plugin-istanbul`, and
 `vite-plugin-istanbul`. Against `istanbul-lib-instrument` the instrumenter
 alone is about 30x faster (see [Benchmarks per component](#benchmarks-per-component)).
