@@ -5,11 +5,12 @@ use oxc_ast::ast::*;
 use oxc_span::{GetSpan, Span};
 use oxc_traverse::TraverseCtx;
 
-use crate::pragma::{IgnoreType, PragmaMap};
+use super::pragma::{IgnoreType, PragmaMap};
 
+use super::hooks::TransformHooks;
 use super::{CoverageState, CoverageTransform};
 
-impl CoverageTransform<'_, '_> {
+impl<'a, H: TransformHooks<'a>> CoverageTransform<'a, H> {
     pub(super) fn in_ignored_subtree(&self) -> bool {
         self.ignored_fn_stack.iter().any(|&ignored| ignored)
             || self.ignored_stmt_stack.iter().any(|&ignored| ignored)

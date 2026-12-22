@@ -38,22 +38,20 @@
 use std::fmt::Write;
 use std::mem;
 
-use oxc_allocator::Vec as ArenaVec;
+use oxc_allocator::{Allocator, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
-use oxc_span::SPAN;
+use oxc_parser::Parser;
+use oxc_span::{SPAN, SourceType, Span};
+use oxc_syntax::number::NumberBase;
 use oxc_syntax::operator::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
 };
 use oxc_syntax::scope::ScopeFlags;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
-use oxc_coverage_types::FileCoverage;
-
 use crate::instrument::{InstrumentError, InstrumentOptions};
-
-use super::CoverageState;
-use super::counters::{dummy_expr, index_literal};
+use crate::kernel::CoverageState;
 
 /// Global variable name used to store per-file wall-time aggregates.
 pub const WALL_TIME_VARIABLE: &str = "__fallow_wall_time__";
@@ -116,6 +114,156 @@ const WALL_TIME_BINDING_SUFFIXES: [&str; 22] = [
     "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_i", "_t", "_r",
 ];
 
+/// The wall-time part of the transform hooks: it wraps each eligible function
+/// body once the kernel has placed the function counter.
+///
+/// `wall_time_disabled.rs` defines the same type with empty methods for a
+/// build without the `wall-time` feature.
+pub struct WallTimePass<'a> {
+    /// The helper names. `None` when the caller did not ask for wall-time
+    /// wrappers.
+    names: Option<WallTimeNames<'a>>,
+    /// The function id of each function body the traverse is in. `None` for a
+    /// function with no counter.
+    frames: Vec<Option<usize>>,
+    /// The function id of each arrow whose body the traverse left but whose
+    /// concise body is not yet a `return`.
+    pending_arrows: Vec<Option<usize>>,
+}
+
+impl<'a> WallTimePass<'a> {
+    pub fn new(allocator: &'a Allocator, cov_fn_name: &str, enabled: bool) -> Self {
+        Self {
+            names: enabled.then(|| WallTimeNames::new(allocator, cov_fn_name)),
+            frames: Vec::new(),
+            pending_arrows: Vec::new(),
+        }
+    }
+
+    pub fn enter_function_body(&mut self, function_id: Option<usize>) {
+        if self.names.is_some() {
+            self.frames.push(function_id);
+        }
+    }
+
+    pub fn exit_function_body(
+        &mut self,
+        body: &mut FunctionBody<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        let Some(names) = self.names else { return };
+        let fn_id = self.frames.pop().flatten();
+        match ctx.parent() {
+            // The wrap of an arrow waits until the kernel has turned a
+            // concise body into a `return`. The push is unconditional, so it
+            // stays balanced with the pop on the way out of the arrow.
+            Ancestor::ArrowFunctionExpressionBody(_) => self.pending_arrows.push(fn_id),
+            Ancestor::FunctionBody(func) if !*func.generator() => {
+                if let Some(fn_id) = fn_id
+                    && can_wrap_body(func.params(), body)
+                {
+                    let timed = TimedBody { fn_id, leading: 1, is_async: *func.r#async() };
+                    wrap_body_with_wall_time(body, timed, names, ctx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn exit_arrow_function_expression(
+        &mut self,
+        arrow: &mut ArrowFunctionExpression<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        if let Some(names) = self.names
+            && let Some(fn_id) = self.pending_arrows.pop().flatten()
+            && let Some(body) = arrow.body.as_function_body_mut()
+            && can_wrap_body(&arrow.params, body)
+        {
+            let timed = TimedBody { fn_id, leading: 1, is_async: arrow.r#async };
+            wrap_body_with_wall_time(body, timed, names, ctx);
+        }
+    }
+}
+
+/// The values of the coverage setup that the wall-time helpers name.
+#[derive(Clone, Copy)]
+pub struct HelperSite<'s> {
+    /// The file path, matching `globalThis.__coverage__[path].path`.
+    pub path: &'s str,
+    /// The coverage map hash, matching `globalThis.__coverage__[path].hash`.
+    pub coverage_hash: &'s str,
+    /// Per-file coverage function name; wall-time helper names derive from it.
+    pub cov_fn_name: &'s str,
+    /// Number of `fnMap` entries (size of the countdown array).
+    pub function_count: usize,
+}
+
+/// The wall-time entry points of `instrument.rs`. `wall_time_disabled.rs` has
+/// a no-op counterpart of each.
+pub mod hooks {
+    use oxc_allocator::Allocator;
+    use oxc_ast::ast::Program;
+
+    use super::{
+        HelperSite, InstrumentError, InstrumentOptions, WALL_TIME_BINDING_SUFFIXES,
+        WallTimeHelperInputs, insert_wall_time_helpers,
+    };
+
+    /// Reject an invalid [`InstrumentOptions::wall_time`] sample rate.
+    pub fn validate_options(options: &InstrumentOptions) -> Result<(), InstrumentError> {
+        if let Some(wall_time) = options.wall_time {
+            let _ = wall_time.validated_sample_every()?;
+        }
+        Ok(())
+    }
+
+    /// Whether the transform wraps function bodies.
+    pub const fn is_enabled(options: &InstrumentOptions) -> bool {
+        options.wall_time.is_some()
+    }
+
+    /// Helper suffixes that the coverage function name must not collide with.
+    pub const fn reserved_binding_suffixes(options: &InstrumentOptions) -> &'static [&'static str] {
+        if options.wall_time.is_some() { &WALL_TIME_BINDING_SUFFIXES } else { &[] }
+    }
+
+    /// Insert the wall-time helpers into `program.body` at `index` when
+    /// [`InstrumentOptions::wall_time`] is set.
+    ///
+    /// Returns `true` when the option is set. The caller then has a program
+    /// whose semantic data does not describe the wrappers and the helpers.
+    pub fn insert_helpers<'a>(
+        allocator: &'a Allocator,
+        program: &mut Program<'a>,
+        index: usize,
+        options: &InstrumentOptions,
+        site: &HelperSite<'_>,
+    ) -> Result<bool, InstrumentError> {
+        let Some(wall_time) = options.wall_time else { return Ok(false) };
+        let sample_every = wall_time.validated_sample_every()?;
+        insert_wall_time_helpers(
+            allocator,
+            program,
+            index,
+            &WallTimeHelperInputs { site: *site, sample_every },
+        );
+        Ok(true)
+    }
+}
+
+/// Numeric literal for a function id. Ids are bounded by the number of AST
+/// nodes in one file, so the saturating narrowing is unreachable.
+fn index_literal<'a>(ctx: &TraverseCtx<'a, CoverageState>, index: usize) -> Expression<'a> {
+    let index = f64::from(u32::try_from(index).unwrap_or(u32::MAX));
+    Expression::new_numeric_literal(SPAN, index, None, NumberBase::Decimal, ctx)
+}
+
+/// Placeholder expression for `mem::replace`, never reachable in the output.
+fn dummy_expr<'a>(ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
+    Expression::new_numeric_literal(SPAN, 0.0, None, NumberBase::Decimal, ctx)
+}
+
 /// Arena-interned names of the wall-time helpers of one file.
 #[derive(Clone, Copy)]
 struct WallTimeNames<'a> {
@@ -148,7 +296,7 @@ struct WallTimeNames<'a> {
 }
 
 impl<'a> WallTimeNames<'a> {
-    fn new(allocator: &'a oxc_allocator::Allocator, cov_fn_name: &str) -> Self {
+    fn new(allocator: &'a Allocator, cov_fn_name: &str) -> Self {
         Self {
             countdown: allocator.alloc_str(&format!("{cov_fn_name}_cd")),
             sync_start: allocator.alloc_str(&format!("{cov_fn_name}_ts")),
@@ -176,141 +324,6 @@ struct TimedBody {
     leading: usize,
     /// Whether the function is `async`.
     is_async: bool,
-}
-
-/// Wall-time state of one traverse: the helper names, and the `fnMap` ids of
-/// the bodies that wait for a wrapper.
-///
-/// `wall_time_disabled.rs` defines the same type with empty methods for a
-/// build without the `wall-time` feature.
-pub(super) struct WallTimePass<'a> {
-    /// Arena-interned helper names. `None` when the caller did not ask for
-    /// wall-time wrappers.
-    names: Option<WallTimeNames<'a>>,
-    /// Per-entered-body stack of `fnMap` ids that wait for the wrapper at the
-    /// body exit.
-    frames: Vec<Option<usize>>,
-    /// Per-arrow stack of `fnMap` ids deferred from the body exit to the arrow
-    /// exit, where a concise body is already a `return`.
-    pending_arrows: Vec<Option<usize>>,
-}
-
-impl<'a> WallTimePass<'a> {
-    pub(super) fn new(
-        allocator: &'a oxc_allocator::Allocator,
-        cov_fn_name: &str,
-        enabled: bool,
-    ) -> Self {
-        Self {
-            names: enabled.then(|| WallTimeNames::new(allocator, cov_fn_name)),
-            frames: Vec::new(),
-            pending_arrows: Vec::new(),
-        }
-    }
-
-    /// Record the `fnMap` id of the body that the traverse enters.
-    pub(super) fn enter_function_body(&mut self, fn_id: Option<usize>) {
-        if self.names.is_some() {
-            self.frames.push(fn_id);
-        }
-    }
-
-    /// Wrap the body of a non-generator function. An arrow body waits for
-    /// [`Self::exit_arrow_function_expression`].
-    pub(super) fn exit_function_body(
-        &mut self,
-        body: &mut FunctionBody<'a>,
-        ctx: &mut TraverseCtx<'a, CoverageState>,
-    ) {
-        let Some(names) = self.names else { return };
-        let fn_id = self.frames.pop().flatten();
-        match ctx.parent() {
-            // Push unconditionally to stay balanced with the arrow exit.
-            Ancestor::ArrowFunctionExpressionBody(_) => {
-                self.pending_arrows.push(fn_id);
-            }
-            Ancestor::FunctionBody(func) if !*func.generator() => {
-                if let Some(fn_id) = fn_id
-                    && can_wrap_body(func.params(), body)
-                {
-                    let timed = TimedBody { fn_id, leading: 1, is_async: *func.r#async() };
-                    wrap_body_with_wall_time(body, timed, names, ctx);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Wrap the body of an arrow. The caller converts a concise body to a
-    /// `return` first.
-    pub(super) fn exit_arrow_function_expression(
-        &mut self,
-        arrow: &mut ArrowFunctionExpression<'a>,
-        ctx: &mut TraverseCtx<'a, CoverageState>,
-    ) {
-        if let Some(names) = self.names
-            && let Some(fn_id) = self.pending_arrows.pop().flatten()
-            && let Some(body) = arrow.body.as_function_body_mut()
-            && can_wrap_body(&arrow.params, body)
-        {
-            let timed = TimedBody { fn_id, leading: 1, is_async: arrow.r#async };
-            wrap_body_with_wall_time(body, timed, names, ctx);
-        }
-    }
-}
-
-/// The wall-time entry points of `instrument.rs`.
-///
-/// `wall_time_disabled.rs` defines the same functions as no-ops for a build
-/// without the `wall-time` feature.
-pub mod hooks {
-    use super::{
-        FileCoverage, InstrumentError, InstrumentOptions, PreambleSite, WALL_TIME_BINDING_SUFFIXES,
-        append_wall_time_helpers,
-    };
-
-    /// Reject an invalid [`InstrumentOptions::wall_time`] sample rate.
-    pub fn validate_options(options: &InstrumentOptions) -> Result<(), InstrumentError> {
-        if let Some(wall_time) = options.wall_time {
-            let _ = wall_time.validated_sample_every()?;
-        }
-        Ok(())
-    }
-
-    /// Whether the transform wraps function bodies.
-    pub const fn is_enabled(options: &InstrumentOptions) -> bool {
-        options.wall_time.is_some()
-    }
-
-    /// Helper suffixes that the coverage function name must not collide with.
-    pub const fn reserved_binding_suffixes(options: &InstrumentOptions) -> &'static [&'static str] {
-        if options.wall_time.is_some() { &WALL_TIME_BINDING_SUFFIXES } else { &[] }
-    }
-
-    /// Append the wall-time helpers to the coverage setup when
-    /// [`InstrumentOptions::wall_time`] is set.
-    pub fn append_preamble(
-        preamble: &mut String,
-        options: &InstrumentOptions,
-        coverage_map: &FileCoverage,
-        coverage_hash: &str,
-        cov_fn_name: &str,
-        transform_fn_count: usize,
-    ) -> Result<(), InstrumentError> {
-        let Some(wall_time) = options.wall_time else { return Ok(()) };
-        let sample_every = wall_time.validated_sample_every()?;
-        append_wall_time_helpers(
-            preamble,
-            &PreambleSite {
-                path: &coverage_map.path,
-                coverage_hash,
-                cov_fn_name,
-                function_count: transform_fn_count.max(coverage_map.fn_map.len()),
-                sample_every,
-            },
-        );
-        Ok(())
-    }
 }
 
 /// Wrap `body` in `try { .. } finally { .. }` with inline sampling and
@@ -1224,32 +1237,67 @@ fn vec_of<'a, T, const N: usize>(
     out
 }
 
-/// Inputs to [`append_wall_time_helpers`].
-struct PreambleSite<'a> {
-    /// The file path, matching `globalThis.__coverage__[path].path`.
-    path: &'a str,
-    /// The coverage map hash, matching `globalThis.__coverage__[path].hash`.
-    coverage_hash: &'a str,
-    /// Per-file coverage function name; wall-time helper names derive from it.
-    cov_fn_name: &'a str,
-    /// Number of `fnMap` entries (size of the countdown array).
-    function_count: usize,
+/// Inputs to [`insert_wall_time_helpers`].
+#[derive(Clone, Copy)]
+struct WallTimeHelperInputs<'a> {
+    /// The values of the coverage setup that the helpers name.
+    site: HelperSite<'a>,
     /// Integer sampling stride (`1` samples every call, `100` samples 1 in 100).
     sample_every: u32,
 }
 
-/// Append the global wall-time store setup, shared sync stack, and timing
-/// helpers to the preamble.
+/// Insert the wall-time helpers into `program.body` at `index`, which is the
+/// position after the coverage setup.
+///
+/// The helpers are fixed text apart from the interpolated names and values,
+/// so the function parses that text into the arena of the program. It then
+/// clears every span, because a helper node has no position in the source of
+/// the program and must get no source-map segment.
+///
+/// The function registers no scope, symbol or reference for the helpers. A
+/// caller that returns semantic data rebuilds it after this call.
+fn insert_wall_time_helpers<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+    index: usize,
+    inputs: &WallTimeHelperInputs<'_>,
+) {
+    if inputs.site.function_count == 0 {
+        return;
+    }
+    let source = allocator.alloc_str(&wall_time_helper_source(inputs));
+    let mut parsed = Parser::new(allocator, source, SourceType::cjs()).parse();
+    debug_assert!(!parsed.diagnostics.has_errors(), "the wall-time helper text parses");
+    SpanEraser.visit_program(&mut parsed.program);
+    let index = index.min(program.body.len());
+    let mut rest = program.body.split_off(index);
+    program.body.extend(parsed.program.body);
+    program.body.append(&mut rest);
+}
+
+/// Sets every span to the empty span.
+struct SpanEraser;
+
+impl VisitMut<'_> for SpanEraser {
+    fn visit_span(&mut self, it: &mut Span) {
+        *it = SPAN;
+    }
+}
+
+/// The global wall-time store setup, the shared sync stack, and the timing
+/// helpers, as source text.
 ///
 /// The countdown array is initialized last so any hoisted function called
 /// during an ES module import cycle sees `undefined` and skips timing cleanly.
 /// Each countdown starts at a random value in `1..=sample_every` to avoid
 /// phase-locking callers and callees or always sampling the cold first call.
-fn append_wall_time_helpers(buf: &mut String, inputs: &PreambleSite<'_>) {
-    let PreambleSite { path, coverage_hash, cov_fn_name, function_count, sample_every } = *inputs;
-    if function_count == 0 {
-        return;
-    }
+fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
+    let WallTimeHelperInputs {
+        site: HelperSite { path, coverage_hash, cov_fn_name, function_count },
+        sample_every,
+    } = *inputs;
+    let mut text = String::with_capacity(6144);
+    let buf = &mut text;
     let path_json = serde_json::to_string(path).expect("serializing a &str to JSON is infallible");
     let hash_json =
         serde_json::to_string(coverage_hash).expect("serializing a &str to JSON is infallible");
@@ -1336,4 +1384,5 @@ fn append_wall_time_helpers(buf: &mut String, inputs: &PreambleSite<'_>) {
         buf,
         "var {p}_cd = new Int32Array({n}); for (var {p}_i = 0; {p}_i < {n}; {p}_i++) {{ {p}_cd[{p}_i] = 1 + Math.floor(Math.random() * {every}); }}"
     );
+    text
 }

@@ -4,38 +4,35 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
-use oxc_ast::{
-    AstKind,
-    ast::{Expression, Program, Statement},
-    builder::AstBuilder,
-};
+use oxc_ast::{AstKind, ast::Program};
 use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_coverage_source_maps::RangeEnds;
-use oxc_coverage_types::{FileCoverage, Location, UnhandledPragma};
+use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, UnhandledPragma};
 use oxc_coverage_v8::ClassMemberSpans;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::{Scoping, SemanticBuilder};
-use oxc_span::{GetSpan, SPAN, SourceType, Span};
+use oxc_span::{GetSpan, SourceType, Span};
 use oxc_transformer::{
     DecoratorOptions, JsxOptions, TransformOptions, Transformer, TypeScriptOptions,
 };
-use oxc_traverse::traverse_mut;
 
-use crate::arrow_body::{PreExpandedArrows, pre_expand_concise_arrow_bodies};
+use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
 use crate::coverage_builder::{CoverageMaps, build_file_coverage};
+use crate::coverage_json::coverage_json;
 #[cfg(feature = "function-identity")]
 use crate::function_identity::build_function_identity_map;
-use crate::pragma::PragmaMap;
-use crate::source_text::line_column;
-use crate::transform::{
-    CoverageState, CoverageTransform, PreambleInputs, TransformInit, djb31_hex,
-    generate_cov_fn_name, generate_preamble_source, wall_time_hooks,
+use crate::kernel::{
+    self, CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap, PreExpandedArrows,
+    SetupInputs, TransformInput, TransformOutput, djb31_hex, insert_coverage_setup,
+    instrument_counters, pre_expand_concise_arrow_bodies,
 };
-#[cfg(feature = "wall-time")]
-pub use crate::transform::{WALL_TIME_VARIABLE, WallTimeOptions};
+use crate::source_text::LineIndex;
 use crate::v8_to_istanbul::V8ToIstanbulOptions;
 use crate::vite_code::ViteCode;
+use crate::wall_time::{HelperSite, WallTimePass, hooks as wall_time_hooks};
+#[cfg(feature = "wall-time")]
+pub use crate::wall_time::{WALL_TIME_VARIABLE, WallTimeOptions};
 
 /// Parser source type supplied explicitly by an embedding host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,7 +457,7 @@ pub struct InstrumentResult {
     /// Istanbul-compatible coverage map for this file.
     pub coverage_map: FileCoverage,
     /// Pre-serialized JSON of `coverage_map`. Produced once internally for the
-    /// preamble's `coverageData` literal and the hash guard, then exposed here
+    /// coverage data of the setup and the hash guard, then exposed here
     /// so language bindings (napi-rs, etc.) and downstream JSON sinks can avoid
     /// a second serialization of the same `BTreeMap` tree.
     pub coverage_map_json: String,
@@ -478,26 +475,30 @@ pub struct InstrumentResult {
 
 /// Result of the experimental AST-level instrumentation entry point.
 ///
-/// The program contains coverage counters after the call, but not the coverage
-/// setup preamble. A host must insert or emit `preamble` after the source's
-/// hashbang and directive prologue, then update semantic state for that new
-/// declaration. `scoping` describes the counter-mutated program before that
-/// host-owned insertion.
+/// After the call, the program contains the coverage counters and, at the
+/// start of its body, the coverage setup that declares the bindings the
+/// counters call. `scoping` describes that program, so a host can run the
+/// next transform, or print the program, without a new semantic pass.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct InstrumentProgramResult {
-    /// Semantic scoping returned by `oxc_traverse` after counter injection.
+    /// Semantic scoping of the instrumented program. Every scope, symbol and
+    /// reference that the instrumentation adds is registered.
+    ///
+    /// With `InstrumentOptions::wall_time`, this is the result of a new
+    /// semantic pass over the instrumented program, so the ids differ from
+    /// the ids of the scoping the host passed in.
     pub scoping: Scoping,
     /// Istanbul-compatible coverage metadata for the mutated program.
     pub coverage_map: FileCoverage,
-    /// Pre-serialized form of `coverage_map` used by the setup preamble.
+    /// Pre-serialized form of `coverage_map`, as embedded in the setup.
     pub coverage_map_json: String,
-    /// The hash of `coverage_map_json` that the setup preamble stores as `hash`
-    /// on the runtime coverage object.
+    /// The hash of `coverage_map_json` that the setup stores as `hash` on the
+    /// runtime coverage object.
     pub coverage_hash: String,
-    /// Coverage setup source to insert after hashbang and directives. `None`
-    /// when an ignore-file pragma suppresses the whole program.
-    pub preamble: Option<String>,
+    /// `false` when an ignore-file pragma suppresses the whole program. The
+    /// program is then unchanged and `coverage_map` is empty.
+    pub instrumented: bool,
     /// Coverage pragma comments that were found but not handled.
     pub unhandled_pragmas: Vec<UnhandledPragma>,
 }
@@ -537,7 +538,50 @@ fn is_safe_coverage_variable(s: &str) -> bool {
 /// numbers, all with first-party serde implementations that cannot fail at
 /// runtime, so the serialization is infallible.
 fn serialize_coverage_map(coverage_map: &FileCoverage) -> String {
-    serde_json::to_string(coverage_map).expect("FileCoverage serializes to JSON infallibly")
+    let json = coverage_json(coverage_map);
+    debug_assert_eq!(
+        Some(&json),
+        serde_json::to_string(coverage_map).ok().as_ref(),
+        "the coverage JSON writer and serde_json give different text"
+    );
+    json
+}
+
+/// True when the JSON text of `coverage` can have a character that needs an
+/// escape in a template literal: a backslash, a backtick, a `$`, or a carriage
+/// return.
+///
+/// Such a character comes only from a string. The JSON writer adds a backslash
+/// for a quote, a backslash, or a control character, and it writes a backtick
+/// and a `$` as they are. Locations and counters are numbers, and each map key
+/// is a decimal counter id. The coverage setup then needs no pass over the
+/// JSON text, which is the largest part of the output for a large file.
+///
+/// Each pattern names every field, so a new field does not compile until this
+/// function classifies it.
+fn may_need_template_escape(coverage: &FileCoverage) -> bool {
+    fn can_escape(text: &str) -> bool {
+        text.bytes().any(|byte| byte < 0x20 || matches!(byte, b'"' | b'\\' | b'`' | b'$'))
+    }
+    let FileCoverage {
+        path,
+        statement_map: _,
+        fn_map,
+        branch_map,
+        s: _,
+        f: _,
+        b: _,
+        b_t: _,
+        input_source_map,
+        x_fallow_function_map,
+    } = coverage;
+    input_source_map.is_some()
+        || x_fallow_function_map.is_some()
+        || can_escape(path)
+        || fn_map.values().any(|FnEntry { name, line: _, decl: _, loc: _ }| can_escape(name))
+        || branch_map.values().any(|BranchEntry { branch_type, loc: _, line: _, locations: _ }| {
+            can_escape(branch_type)
+        })
 }
 
 /// Instrument a JavaScript/TypeScript source file for coverage collection.
@@ -558,8 +602,6 @@ fn serialize_coverage_map(coverage_map: &FileCoverage) -> String {
 /// - [`InstrumentError::TransformError`] if
 ///   [`InstrumentOptions::strip_typescript`] is set and the strip pass reports
 ///   an error
-/// - [`InstrumentError::PreambleError`] if the generated coverage setup cannot
-///   be placed after the directive prologue
 ///
 /// # Example
 ///
@@ -589,6 +631,7 @@ pub fn instrument(
         source,
         options.compat == Some(CompatProfile::Istanbul),
     );
+    let unhandled_pragmas = locate_unhandled_pragmas(source, unhandled_pragmas);
     // The strip pass inside `prepare_scoping` rewrites the body of a concise
     // arrow whose expression is a TypeScript wrapper (`(x: number) => x as T`)
     // down to the inner expression, which is all the span that survives. Giving
@@ -620,61 +663,37 @@ pub fn instrument(
         filename,
         options,
         prepared_input_source_map: prepared_input_source_map.as_ref(),
+        host_owns_scoping: false,
     })?;
     let InstrumentProgramResult {
         scoping,
         coverage_map,
         coverage_map_json,
         coverage_hash,
-        preamble,
+        instrumented,
         unhandled_pragmas,
     } = program_result;
 
-    let Some(preamble) = preamble else {
-        if !options.strip_typescript {
-            return Ok(InstrumentResult {
-                code: source.to_string(),
-                coverage_map,
-                coverage_map_json,
-                coverage_hash,
-                source_map: None,
-                unhandled_pragmas,
-            });
-        }
-        let emitted = emit_code(EmitInputs {
-            allocator: &allocator,
-            program: &mut parsed.program,
-            scoping,
-            source,
-            filename,
-            preamble: None,
-            options,
-        })?;
+    if !instrumented && !options.strip_typescript {
         return Ok(InstrumentResult {
-            code: emitted.code,
+            code: source.to_string(),
             coverage_map,
             coverage_map_json,
             coverage_hash,
             source_map: None,
             unhandled_pragmas,
         });
-    };
-    let emitted = emit_code(EmitInputs {
-        allocator: &allocator,
-        program: &mut parsed.program,
+    }
+    let emitted = emit_code(
+        &parsed.program,
         scoping,
         source,
-        filename,
-        preamble: Some(&preamble),
-        options,
-    })?;
+        (instrumented && options.source_map).then_some(filename),
+    );
     let source_map = emitted.source_map.as_deref().map(|sm| {
         oxc_coverage_source_maps::finalize_generated_source_map(
             sm,
-            emitted.preamble_shift.map(|shift| oxc_coverage_source_maps::GeneratedLineShift {
-                first_following_line: shift.first_following_line,
-                line_delta: shift.line_delta,
-            }),
+            None,
             prepared_input_source_map.as_ref().filter(|_| options.compose_output_source_map),
             options.input_source_map.as_deref().filter(|_| options.compose_output_source_map),
         )
@@ -690,6 +709,28 @@ pub fn instrument(
     })
 }
 
+/// Give each unhandled pragma the line and column of its comment.
+fn locate_unhandled_pragmas(
+    source: &str,
+    pragmas: Vec<kernel::UnhandledPragma>,
+) -> Vec<UnhandledPragma> {
+    if pragmas.is_empty() {
+        return Vec::new();
+    }
+    let lines = LineIndex::new(source);
+    pragmas
+        .into_iter()
+        .map(|pragma| {
+            let position = lines.position(pragma.span.start);
+            UnhandledPragma {
+                comment: pragma.comment,
+                line: position.line,
+                column: position.column,
+            }
+        })
+        .collect()
+}
+
 struct InstrumentProgramInput<'src, 'arena, 'a> {
     allocator: &'arena Allocator,
     program: &'a mut Program<'arena>,
@@ -703,6 +744,10 @@ struct InstrumentProgramInput<'src, 'arena, 'a> {
     filename: &'a str,
     options: &'a InstrumentOptions,
     prepared_input_source_map: Option<&'src oxc_coverage_source_maps::PositionRemapper>,
+    /// Whether the caller gives the returned scoping to a host. The wall-time
+    /// helpers register no semantic data, so a host gets the scoping of a new
+    /// semantic pass when they are present.
+    host_owns_scoping: bool,
 }
 
 fn instrument_program_with_pragmas(
@@ -719,6 +764,7 @@ fn instrument_program_with_pragmas(
         filename,
         options,
         prepared_input_source_map,
+        host_owns_scoping,
     } = input;
     validate_coverage_variable(options)?;
     wall_time_hooks::validate_options(options)?;
@@ -740,51 +786,112 @@ fn instrument_program_with_pragmas(
             coverage_map,
             coverage_map_json,
             coverage_hash,
-            preamble: None,
+            instrumented: false,
             unhandled_pragmas,
         });
     }
 
-    let cov_fn_base = generate_cov_fn_name(filename);
-    let cov_fn_name = resolve_cov_fn_name(&cov_fn_base, &scoping, options);
-    let (transform, scoping) = run_coverage_transform(CoverageTransformRun {
+    let lines = LineIndex::new(source);
+    // Empty in a build without the extension.
+    let extension_suffixes = wall_time_hooks::reserved_binding_suffixes(options);
+    let bindings = CoverageBindings::resolve(filename, &scoping, extension_suffixes);
+    let eager_remapper =
+        options.compose_input_source_map.then_some(prepared_input_source_map).flatten();
+    let hooks = SatelliteHooks {
+        eager: eager_remapper.map(|remapper| EagerGate::new(remapper, &lines)),
+        wall_time: WallTimePass::new(
+            allocator,
+            bindings.coverage_function(),
+            wall_time_hooks::is_enabled(options),
+        ),
+    };
+    let TransformOutput { mut scoping, metadata, setup, hooks } = instrument_counters(
         allocator,
         program,
         scoping,
-        pragmas,
-        pre_expanded_arrows,
-        source,
-        cov_fn_name: &cov_fn_name,
+        TransformInput {
+            pragmas,
+            pre_expanded_arrows,
+            bindings: &bindings,
+            options: kernel_options(options),
+        },
+        hooks,
+    );
+    let transform_fn_count = metadata.functions.len();
+    let mut coverage_map = file_coverage(filename, metadata, &lines);
+    // Before the composition, so the ids of the overlay come from the
+    // positions in `source`, as they do when a caller instruments and then
+    // remaps. The remap does not rewrite the overlay.
+    add_function_identity_overlay(&mut coverage_map, options, &hooks);
+    let coverage_map = compose_coverage_map(coverage_map, options, prepared_input_source_map);
+    // Serialize once and reuse it for the hash guard and the coverage data of
+    // the setup.
+    let coverage_map_json = serialize_coverage_map(&coverage_map);
+    let coverage_hash = djb31_hex(&coverage_map_json);
+    let coverage_json = if may_need_template_escape(&coverage_map) {
+        CoverageJson::new(&coverage_map_json)
+    } else {
+        CoverageJson::without_template_escapes(&coverage_map_json)
+    };
+    let inserted = insert_coverage_setup(
+        allocator,
+        program,
+        &mut scoping,
+        &setup,
+        &SetupInputs {
+            path: &coverage_map.path,
+            hash: &coverage_hash,
+            coverage_variable: &options.coverage_variable,
+            coverage_json,
+        },
+    );
+    let has_helpers = wall_time_hooks::insert_helpers(
+        allocator,
+        program,
+        inserted,
         options,
-        eager_remapper: options
-            .compose_input_source_map
-            .then_some(prepared_input_source_map)
-            .flatten(),
-    });
-    let needs_optional_chain_helper = transform.used_optional_chain_helper;
-    let transform_fn_count = transform.fn_map.len();
-    let coverage_map =
-        finalize_coverage_map(filename, transform, options, prepared_input_source_map);
-    let (coverage_map_json, coverage_hash, preamble) = build_instrument_preamble(
-        &coverage_map,
-        options,
-        &cov_fn_name,
-        needs_optional_chain_helper,
-        transform_fn_count,
+        &HelperSite {
+            path: &coverage_map.path,
+            coverage_hash: &coverage_hash,
+            cov_fn_name: bindings.coverage_function(),
+            function_count: transform_fn_count.max(coverage_map.fn_map.len()),
+        },
     )?;
+    // The helpers register no scope, symbol or reference.
+    if has_helpers && host_owns_scoping {
+        scoping = SemanticBuilder::new().build(program).semantic.into_scoping();
+    }
 
     Ok(InstrumentProgramResult {
         scoping,
         coverage_map,
         coverage_map_json,
         coverage_hash,
-        preamble: Some(preamble),
+        instrumented: true,
         unhandled_pragmas,
     })
 }
 
-/// Inject coverage counters into a host-owned Oxc program without parsing or
-/// code generation.
+/// The transform semantics that `options` select for instrumentation.
+fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
+    let istanbul_compat = options.compat == Some(CompatProfile::Istanbul);
+    kernel::TransformOptions {
+        report_logic: options.report_logic,
+        track_optional_chain: options.track_optional_chain && !istanbul_compat,
+        track_logical_assignment: !istanbul_compat,
+        istanbul_compat,
+        ignore_class_methods: options.ignore_class_methods.clone(),
+        name_callback_arguments: options.name_callback_arguments,
+        if_consequent_location: options.if_consequent_location && !istanbul_compat,
+        // Istanbul gives a private method no fnMap entry.
+        record_private_methods: false,
+        // Only the V8 path reads the arm bodies.
+        record_arm_bodies: false,
+    }
+}
+
+/// Instrument a host-owned Oxc program in place, without parsing or code
+/// generation.
 ///
 /// The supplied `scoping` must describe `program`, and every program span must
 /// refer to `source_text`. The host remains responsible for TypeScript or JSX
@@ -792,10 +899,11 @@ fn instrument_program_with_pragmas(
 /// those phases here. Coverage-shape, source-map composition and naming options
 /// still apply.
 ///
-/// The returned `preamble` is source metadata rather than an AST fragment. It
-/// must be inserted or emitted after the program's hashbang and directives.
-/// Rebuild semantic state after inserting it, because it declares the binding
-/// referenced by the injected counters.
+/// The function adds the coverage counters and inserts the coverage setup at
+/// the start of the program body, after the hashbang and the directives. The
+/// setup nodes have empty spans, so a printer emits no source-map segment for
+/// them and the mappings of the original nodes need no adjustment. The
+/// returned scoping describes the instrumented program.
 ///
 /// # Errors
 ///
@@ -808,6 +916,7 @@ fn instrument_program_with_pragmas(
 ///
 /// ```
 /// use oxc_allocator::Allocator;
+/// use oxc_codegen::Codegen;
 /// use oxc_coverage_instrument::{InstrumentOptions, instrument_program};
 /// use oxc_parser::Parser;
 /// use oxc_semantic::SemanticBuilder;
@@ -827,8 +936,10 @@ fn instrument_program_with_pragmas(
 ///     &InstrumentOptions::default(),
 /// )?;
 ///
-/// assert!(result.preamble.is_some());
+/// assert!(result.instrumented);
 /// assert_eq!(result.coverage_map.fn_map["0"].name, "answer");
+/// let code = Codegen::new().with_scoping(Some(result.scoping)).build(&parsed.program).code;
+/// assert!(code.starts_with("function cov_"));
 /// # Ok::<(), oxc_coverage_instrument::InstrumentError>(())
 /// ```
 #[cfg(feature = "ast-api")]
@@ -845,6 +956,7 @@ pub fn instrument_program<'arena>(
         source_text,
         options.compat == Some(CompatProfile::Istanbul),
     );
+    let unhandled_pragmas = locate_unhandled_pragmas(source_text, unhandled_pragmas);
     let prepared_input_source_map = prepare_input_source_map(options);
     instrument_program_with_pragmas(InstrumentProgramInput {
         allocator,
@@ -860,54 +972,8 @@ pub fn instrument_program<'arena>(
         filename,
         options,
         prepared_input_source_map: prepared_input_source_map.as_ref(),
+        host_owns_scoping: true,
     })
-}
-
-const COVERAGE_BINDING_SUFFIXES: [&str; 4] = ["", "_bt", "_oc", "_temp"];
-
-fn resolve_cov_fn_name(base: &str, scoping: &Scoping, options: &InstrumentOptions) -> String {
-    if coverage_binding_is_available(base, scoping, options) {
-        return base.to_string();
-    }
-
-    let mut suffix = 1_u32;
-    loop {
-        let candidate = format!("{base}_{suffix}");
-        if coverage_binding_is_available(&candidate, scoping, options) {
-            return candidate;
-        }
-        suffix = suffix.checked_add(1).expect("coverage binding suffix space exhausted");
-    }
-}
-
-fn coverage_binding_is_available(
-    candidate: &str,
-    scoping: &Scoping,
-    options: &InstrumentOptions,
-) -> bool {
-    // Empty in a build without the extension, where the compiler knows the
-    // length and removes the second half of the chain.
-    let extension_suffixes = wall_time_hooks::reserved_binding_suffixes(options);
-    let symbol_conflicts = |symbol: &str| {
-        COVERAGE_BINDING_SUFFIXES
-            .iter()
-            .chain(extension_suffixes)
-            .any(|suffix| symbol_is_coverage_binding(symbol, candidate, suffix))
-    };
-    let declared_names_available = scoping
-        .iter_bindings()
-        .all(|(_, bindings)| bindings.keys().all(|symbol| !symbol_conflicts(symbol.as_str())));
-    declared_names_available
-        && scoping
-            .root_unresolved_references()
-            .keys()
-            .all(|symbol| !symbol_conflicts(symbol.as_str()))
-}
-
-fn symbol_is_coverage_binding(symbol: &str, candidate: &str, suffix: &str) -> bool {
-    symbol.len() == candidate.len().saturating_add(suffix.len())
-        && symbol.starts_with(candidate)
-        && symbol.ends_with(suffix)
 }
 
 fn validate_coverage_variable(options: &InstrumentOptions) -> Result<(), InstrumentError> {
@@ -934,89 +1000,6 @@ fn prepare_scoping<'arena>(
         return Ok(scoping);
     }
     strip_typescript_pass(allocator, filename, program, scoping, options)
-}
-
-struct CoverageTransformRun<'src, 'arena, 'a> {
-    allocator: &'arena Allocator,
-    program: &'a mut Program<'arena>,
-    scoping: Scoping,
-    pragmas: PragmaMap,
-    pre_expanded_arrows: PreExpandedArrows,
-    source: &'src str,
-    cov_fn_name: &'src str,
-    options: &'a InstrumentOptions,
-    eager_remapper: Option<&'src oxc_coverage_source_maps::PositionRemapper>,
-}
-
-fn run_coverage_transform<'src, 'arena>(
-    input: CoverageTransformRun<'src, 'arena, '_>,
-) -> (CoverageTransform<'src, 'arena>, Scoping) {
-    let CoverageTransformRun {
-        allocator,
-        program,
-        scoping,
-        pragmas,
-        pre_expanded_arrows,
-        source,
-        cov_fn_name,
-        options,
-        eager_remapper,
-    } = input;
-    let mut transform = CoverageTransform::new(TransformInit {
-        allocator,
-        source,
-        cov_fn_name,
-        report_logic: options.report_logic,
-        track_optional_chain: options.track_optional_chain
-            && options.compat != Some(CompatProfile::Istanbul),
-        track_logical_assignment: options.compat != Some(CompatProfile::Istanbul),
-        istanbul_compat: options.compat == Some(CompatProfile::Istanbul),
-        ignore_class_methods: options.ignore_class_methods.clone(),
-        name_callback_arguments: options.name_callback_arguments,
-        if_consequent_location: options.if_consequent_location
-            && options.compat != Some(CompatProfile::Istanbul),
-        // Istanbul gives a private method no fnMap entry.
-        record_private_methods: false,
-        pre_expanded_arrows,
-        eager_remapper,
-        wall_time: wall_time_hooks::is_enabled(options),
-    });
-    let state = CoverageState { pragmas };
-    let scoping = traverse_mut(&mut transform, allocator, program, scoping, state);
-    (transform, scoping)
-}
-
-fn build_instrument_preamble(
-    coverage_map: &FileCoverage,
-    options: &InstrumentOptions,
-    cov_fn_name: &str,
-    // Whether the transform wrapped any optional-chain link, so the preamble
-    // declares the `cov_fn_oc` helper.
-    needs_optional_chain_helper: bool,
-    transform_fn_count: usize,
-) -> Result<(String, String, String), InstrumentError> {
-    // Serialize once and reuse it for both the hash guard and the coverageData
-    // literal.
-    let coverage_json = serialize_coverage_map(coverage_map);
-    let coverage_hash = djb31_hex(&coverage_json);
-    let mut preamble = generate_preamble_source(&PreambleInputs {
-        coverage: coverage_map,
-        coverage_json: &coverage_json,
-        coverage_hash: &coverage_hash,
-        coverage_var: &options.coverage_variable,
-        cov_fn_name,
-        report_logic: options.report_logic,
-        needs_optional_chain_helper,
-    });
-    wall_time_hooks::append_preamble(
-        &mut preamble,
-        options,
-        coverage_map,
-        &coverage_hash,
-        cov_fn_name,
-        transform_fn_count,
-    )?;
-    Ok((coverage_json, coverage_hash, preamble))
 }
 
 /// Run `oxc_transformer`'s TypeScript-strip pass on the parsed program in
@@ -1104,16 +1087,6 @@ fn empty_coverage(filename: &str) -> FileCoverage {
     })
 }
 
-fn build_coverage_map(filename: &str, transform: CoverageTransform<'_, '_>) -> FileCoverage {
-    build_file_coverage(CoverageMaps {
-        path: filename.to_string(),
-        statement_locs: transform.statement_map,
-        fn_entries: transform.fn_map,
-        branch_entries: transform.branch_map,
-        logical_branch_ids: transform.logical_branch_ids,
-    })
-}
-
 fn prepare_input_source_map(
     options: &InstrumentOptions,
 ) -> Option<oxc_coverage_source_maps::PositionRemapper> {
@@ -1127,25 +1100,44 @@ fn prepare_input_source_map(
         .map(|remapper| remapper.with_range_ends(options.range_ends))
 }
 
-fn finalize_coverage_map(
-    filename: &str,
-    transform: CoverageTransform<'_, '_>,
+/// Add the `x_fallow_functionMap` overlay when
+/// [`InstrumentOptions::function_identity_overlay`] is set.
+///
+/// The eager gate folds two functions with different identities onto one
+/// declaration. The deferred `merge_functions` rule drops the whole overlay
+/// for that conflict, and so does this function.
+#[cfg(feature = "function-identity")]
+fn add_function_identity_overlay(
+    coverage_map: &mut FileCoverage,
+    options: &InstrumentOptions,
+    hooks: &SatelliteHooks<'_, '_>,
+) {
+    if options.function_identity_overlay {
+        let conflict = hooks.eager.as_ref().is_some_and(|eager| eager.function_overlay_conflict);
+        coverage_map.x_fallow_function_map = (!conflict)
+            .then(|| build_function_identity_map(&coverage_map.path, &coverage_map.fn_map));
+    }
+}
+
+/// A build without the `function-identity` feature writes no overlay.
+#[cfg(not(feature = "function-identity"))]
+#[inline]
+const fn add_function_identity_overlay(
+    _coverage_map: &mut FileCoverage,
+    _options: &InstrumentOptions,
+    _hooks: &SatelliteHooks<'_, '_>,
+) {
+}
+
+/// Compose `coverage_map` with the input source map when
+/// [`InstrumentOptions::compose_input_source_map`] is set.
+fn compose_coverage_map(
+    mut coverage_map: FileCoverage,
     options: &InstrumentOptions,
     prepared_input_source_map: Option<&oxc_coverage_source_maps::PositionRemapper>,
 ) -> FileCoverage {
-    #[cfg(feature = "function-identity")]
-    let overlay_conflict = transform.eager_function_overlay_conflict;
-    let mut coverage_map = build_coverage_map(filename, transform);
-    #[cfg(feature = "function-identity")]
-    if options.function_identity_overlay {
-        // Dropped before composition, so the composed result is overlay-free
-        // the way the deferred `merge_functions` conflict rule leaves it.
-        coverage_map.x_fallow_function_map = (!overlay_conflict)
-            .then(|| build_function_identity_map(&coverage_map.path, &coverage_map.fn_map));
-    }
-
     // Fold the embedded `inputSourceMap` in before the map is serialized into
-    // the preamble's `coverageData` literal, so the runtime `__coverage__`
+    // the coverage data of the setup, so the runtime `__coverage__`
     // ships original-source positions and a later `remap_coverage` is a no-op.
     // Ordered after the function-identity overlay so the overlay's ids stay
     // derived from pre-remap positions, which is what instrument-then-remap
@@ -1220,51 +1212,52 @@ pub fn collect_for_v8_to_istanbul(
     };
     pragmas.ignore_ranges(std::mem::take(&mut vite_code.ignored));
     let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
-    let cov_fn_name = generate_cov_fn_name(filename);
     let class_members = ClassMemberCollector::collect(&parsed.program);
 
-    let mut transform = CoverageTransform::new(TransformInit {
-        allocator: &allocator,
-        source,
-        cov_fn_name: &cov_fn_name,
-        report_logic: false,
+    // This path prints no code, so the generated names need no collision
+    // check against the bindings of the program.
+    let bindings = CoverageBindings::unchecked(filename);
+    let transform_options = kernel::TransformOptions {
         // This path emits no runtime helper, only the location maps that V8
         // UTF-16 ranges intersect against.
         track_optional_chain: options.track_optional_chain,
         track_logical_assignment: options.track_logical_assignment,
-        istanbul_compat: false,
         ignore_class_methods: options.ignore_class_methods.clone(),
-        // V8-collect has no options to wire, so it keeps Istanbul naming for
-        // callback arguments. The fnMap names do reach consumers: a caller can
-        // match a function entry on its name, line, decl, and loc.
-        name_callback_arguments: false,
-        // V8-collect has no options to wire. `v8_to_istanbul` resolves arm 0
-        // through the body side-table, so the location shape does not change
-        // the counts.
-        if_consequent_location: false,
         // V8 reports a function range for a private method, so the method
         // needs its own fnMap entry. Without it, a consumer cannot match that
         // range to the method.
         record_private_methods: true,
-        // V8-collect parses and traverses in one step, with no strip pass in
-        // between, so no arrow body is wrapped ahead of the traverse.
-        pre_expanded_arrows: PreExpandedArrows::default(),
-        // V8-collect never composes an input source map; gate is a no-op.
-        eager_remapper: None,
-        // V8-collect emits no code, so it adds no wall-time wrapper.
-        wall_time: false,
-    });
-    let state = CoverageState { pragmas };
-    let _scoping = traverse_mut(&mut transform, &allocator, &mut parsed.program, scoping, state);
+        // `v8_to_istanbul` resolves arm 0 of an `if` through the arm bodies,
+        // so the location shape does not change the counts.
+        record_arm_bodies: true,
+        // The other semantics keep their defaults: Istanbul naming for callback arguments, whose fnMap
+        // names reach consumers that match a function entry on its name, and
+        // the whole `if` as the location of arm 0.
+        ..kernel::TransformOptions::default()
+    };
+    let TransformOutput { metadata, .. } = instrument_counters(
+        &allocator,
+        &mut parsed.program,
+        scoping,
+        TransformInput {
+            pragmas,
+            // V8-collect parses and traverses in one step, with no strip pass
+            // in between, so no arrow body is wrapped ahead of the traverse.
+            pre_expanded_arrows: PreExpandedArrows::default(),
+            bindings: &bindings,
+            options: transform_options,
+        },
+        // V8-collect composes no input source map and emits no code.
+        SatelliteHooks { eager: None, wall_time: WallTimePass::new(&allocator, "", false) },
+    );
 
-    // Built before `branch_map` moves into `build_file_coverage`, which drops
-    // branches with no locations but assigns ids from the pre-filter
-    // `enumerate` index. The keys here use that same index, so they line up
-    // with the surviving entries.
-    let arm_body_byte_spans = collect_arm_body_byte_spans(&transform);
-
-    let mut coverage_map = build_coverage_map(filename, transform);
-    remove_vite_locations(&mut coverage_map, source, &vite_code);
+    // A branch with no arm gets no entry in the coverage map, but keeps its
+    // id. The keys here use the same ids, so they match the entries that
+    // remain.
+    let arm_body_byte_spans = collect_arm_body_byte_spans(&metadata);
+    let lines = LineIndex::new(source);
+    let mut coverage_map = file_coverage(filename, metadata, &lines);
+    remove_vite_locations(&mut coverage_map, &lines, &vite_code);
     Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members })
 }
 
@@ -1272,23 +1265,24 @@ pub fn collect_for_v8_to_istanbul(
 type LineColumnSpan = ((u32, u32), (u32, u32));
 
 /// Remove the statements and branches of `vite_code` from `coverage_map`.
-fn remove_vite_locations(coverage_map: &mut FileCoverage, source: &str, vite_code: &ViteCode) {
-    let line_columns = |spans: &[Span]| -> Vec<LineColumnSpan> {
-        spans
-            .iter()
-            .map(|span| (line_column(source, span.start), line_column(source, span.end)))
-            .collect()
-    };
-    let is_at = |spans: &[LineColumnSpan], loc: &Location| {
-        spans.contains(&((loc.start.line, loc.start.column), (loc.end.line, loc.end.column)))
-    };
-    let statements = line_columns(&vite_code.statements);
-    let branches = line_columns(&vite_code.branches);
-    if statements.is_empty() && branches.is_empty() {
+fn remove_vite_locations(
+    coverage_map: &mut FileCoverage,
+    lines: &LineIndex<'_>,
+    vite_code: &ViteCode,
+) {
+    if vite_code.statements.is_empty() && vite_code.branches.is_empty() {
         return;
     }
-    coverage_map.statement_map.retain(|_, loc| !is_at(&statements, loc));
-    coverage_map.branch_map.retain(|_, branch| !is_at(&branches, &branch.loc));
+    let key = |loc: &Location| -> LineColumnSpan {
+        ((loc.start.line, loc.start.column), (loc.end.line, loc.end.column))
+    };
+    let keys = |spans: &[Span]| -> Vec<LineColumnSpan> {
+        spans.iter().map(|span| key(&lines.location(*span))).collect()
+    };
+    let statements = keys(&vite_code.statements);
+    let branches = keys(&vite_code.branches);
+    coverage_map.statement_map.retain(|_, loc| !statements.contains(&key(loc)));
+    coverage_map.branch_map.retain(|_, branch| !branches.contains(&key(&branch.loc)));
     coverage_map.prune_orphan_counters();
 }
 
@@ -1346,51 +1340,34 @@ impl<'a> Visit<'a> for ClassMemberCollector {
     }
 }
 
-fn collect_arm_body_byte_spans(
-    transform: &CoverageTransform<'_, '_>,
-) -> BTreeMap<String, Vec<(u32, u32)>> {
-    let mut spans: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
-    for (idx, body_spans) in transform.branch_arm_body_byte_spans.iter().enumerate() {
-        let surviving =
-            transform.branch_map.get(idx).is_some_and(|entry| !entry.locations.is_empty());
-        if surviving {
-            spans.insert(idx.to_string(), body_spans.clone());
-        }
-    }
-    spans
-}
-
-struct EmitInputs<'a, 'arena> {
-    allocator: &'arena Allocator,
-    program: &'a mut Program<'arena>,
-    scoping: Scoping,
-    source: &'a str,
-    filename: &'a str,
-    preamble: Option<&'a str>,
-    options: &'a InstrumentOptions,
+fn collect_arm_body_byte_spans(metadata: &CoverageMetadata) -> BTreeMap<String, Vec<(u32, u32)>> {
+    metadata
+        .branch_arm_bodies
+        .iter()
+        .zip(&metadata.branches)
+        .enumerate()
+        .filter(|(_, (_, branch))| !branch.arms.is_empty())
+        .map(|(id, (bodies, _))| {
+            (id.to_string(), bodies.iter().map(|body| (body.start, body.end)).collect())
+        })
+        .collect()
 }
 
 struct EmitResult {
     code: String,
     source_map: Option<String>,
-    preamble_shift: Option<PreambleShift>,
 }
 
-#[derive(Clone, Copy)]
-struct PreambleShift {
-    first_following_line: u32,
-    line_delta: u32,
-}
-
-fn emit_code(inputs: EmitInputs<'_, '_>) -> Result<EmitResult, InstrumentError> {
-    let EmitInputs { allocator, program, scoping, source, filename, preamble, options } = inputs;
-    let preamble_marker = if preamble.is_some() {
-        Some(insert_preamble_marker(allocator, program, source)?)
-    } else {
-        None
-    };
+/// Print `program`. `source_map_path` is the source name of the source map,
+/// and `None` when the caller wants no source map.
+fn emit_code(
+    program: &Program<'_>,
+    scoping: Scoping,
+    source: &str,
+    source_map_path: Option<&str>,
+) -> EmitResult {
     let codegen_options = CodegenOptions {
-        source_map_path: if options.source_map { Some(PathBuf::from(filename)) } else { None },
+        source_map_path: source_map_path.map(PathBuf::from),
         ..CodegenOptions::default()
     };
     let codegen_ret = Codegen::new()
@@ -1398,82 +1375,7 @@ fn emit_code(inputs: EmitInputs<'_, '_>) -> Result<EmitResult, InstrumentError> 
         .with_source_text(source)
         .with_scoping(Some(scoping))
         .build(program);
-    let source_map = codegen_ret.map.map(|sm| sm.to_json_string());
-    let Some(preamble) = preamble else {
-        return Ok(EmitResult { code: codegen_ret.code, source_map, preamble_shift: None });
-    };
-    let marker = preamble_marker.ok_or_else(|| {
-        InstrumentError::PreambleError("coverage setup has no insertion marker".to_string())
-    })?;
-    let (code, preamble_shift) = replace_preamble_marker(&codegen_ret.code, marker, preamble)?;
-    Ok(EmitResult { code, source_map, preamble_shift: Some(preamble_shift) })
-}
-
-const PREAMBLE_MARKER_BASE: &str = "__oxc_coverage_preamble_marker__";
-
-fn insert_preamble_marker<'arena>(
-    allocator: &'arena Allocator,
-    program: &mut Program<'arena>,
-    source: &str,
-) -> Result<&'arena str, InstrumentError> {
-    let mut marker = PREAMBLE_MARKER_BASE.to_string();
-    let mut suffix = 0_u32;
-    while source.contains(&marker) {
-        suffix = suffix.checked_add(1).ok_or_else(|| {
-            InstrumentError::PreambleError("insertion marker suffix exceeds u32".to_string())
-        })?;
-        marker = format!("{PREAMBLE_MARKER_BASE}_{suffix}");
-    }
-    let marker = allocator.alloc_str(&marker);
-    let ast = AstBuilder::new(allocator);
-    let expression = Expression::new_identifier(SPAN, marker, &ast);
-    let statement = Statement::new_expression_statement(SPAN, expression, &ast);
-    // Preserved comments can add output lines before a directive. Making the
-    // marker the first body statement lets codegen place it after every
-    // directive and any comments belonging to that prologue.
-    program.body.insert(0, statement);
-    Ok(marker)
-}
-
-fn replace_preamble_marker(
-    code: &str,
-    marker: &str,
-    preamble: &str,
-) -> Result<(String, PreambleShift), InstrumentError> {
-    let marker_statement = format!("{marker};");
-    let marker_start = code.find(&marker_statement).ok_or_else(|| {
-        InstrumentError::PreambleError("generated output omitted the insertion marker".to_string())
-    })?;
-    let mut marker_end = marker_start.saturating_add(marker_statement.len());
-    if code.as_bytes().get(marker_end) == Some(&b'\n') {
-        marker_end = marker_end.saturating_add(1);
-    }
-    let marker_line = u32::try_from(
-        code[..marker_start].bytes().filter(|byte| *byte == b'\n').count(),
-    )
-    .map_err(|_| InstrumentError::PreambleError("insertion line exceeds u32".to_string()))?;
-    let preamble_lines = u32::try_from(preamble.bytes().filter(|byte| *byte == b'\n').count())
-        .map_err(|_| InstrumentError::PreambleError("setup line count exceeds u32".to_string()))?;
-    if preamble_lines == 0 || !preamble.ends_with('\n') {
-        return Err(InstrumentError::PreambleError(
-            "generated coverage setup must end with a newline".to_string(),
-        ));
-    }
-    let mut output = String::with_capacity(
-        code.len()
-            .saturating_sub(marker_end.saturating_sub(marker_start))
-            .saturating_add(preamble.len()),
-    );
-    output.push_str(&code[..marker_start]);
-    output.push_str(preamble);
-    output.push_str(&code[marker_end..]);
-    Ok((
-        output,
-        PreambleShift {
-            first_following_line: marker_line.saturating_add(1),
-            line_delta: preamble_lines.saturating_sub(1),
-        },
-    ))
+    EmitResult { code: codegen_ret.code, source_map: codegen_ret.map.map(|sm| sm.to_json_string()) }
 }
 
 /// Error type for instrumentation failures.
@@ -1482,7 +1384,9 @@ fn replace_preamble_marker(
 pub enum InstrumentError {
     /// The source could not be parsed.
     ParseError(String),
-    /// The generated coverage setup could not be placed in the emitted output.
+    /// The instrumenter no longer returns this error: the coverage setup is
+    /// part of the AST, so no placement step can fail.
+    #[deprecated(note = "the instrumenter no longer returns this error")]
     PreambleError(String),
     /// The coverage variable is not a standalone safe JavaScript identifier.
     InvalidCoverageVariable(String),
@@ -1502,6 +1406,7 @@ impl std::fmt::Display for InstrumentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ParseError(msg) => write!(f, "parse error: {msg}"),
+            #[expect(deprecated, reason = "the variant stays printable until it is removed")]
             Self::PreambleError(msg) => write!(f, "coverage preamble error: {msg}"),
             Self::TransformError(msgs) => write!(f, "transform error: {}", msgs.join("; ")),
             Self::InvalidCoverageVariable(name) => {

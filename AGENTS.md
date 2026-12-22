@@ -17,6 +17,7 @@ and how to submit a change.
 | `crates/oxc_coverage_v8` | crates.io | V8 inspector range coverage to Istanbul. |
 | `crates/oxc_coverage_report` | crates.io | Summary metrics, report tree, visitor protocol. |
 | `crates/oxc_coverage_reports` | crates.io | `text`, `text-summary`, `json-summary`, `lcov`, `cobertura`, `html`. |
+| `crates/oxc_coverage_transform` | no | Dependency boundary of the transform kernel. It compiles `crates/oxc_coverage_instrument/src/kernel/` alone. |
 | `crates/oxc_coverage_instrument_cli` | no | The `oxc-coverage-instrument` binary. |
 | `crates/oxc_coverage_instrument_napi` | npm | N-API binding and the published npm package. |
 

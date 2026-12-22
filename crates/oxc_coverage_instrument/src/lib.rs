@@ -184,16 +184,27 @@
 //!
 //! - <https://github.com/istanbuljs/istanbuljs/tree/istanbul-lib-instrument-v6.0.3/packages/istanbul-lib-instrument>
 
-mod arrow_body;
+mod adapter;
 mod coverage_builder;
+mod coverage_json;
 #[cfg(feature = "function-identity")]
 mod function_identity;
 mod instrument;
-mod pragma;
+#[expect(
+    unused_imports,
+    reason = "the kernel exports its whole host API, and this crate uses a part of it"
+)]
+mod kernel;
 mod source_text;
-mod transform;
 mod v8_to_istanbul;
 mod vite_code;
+// The wall-time transform is a Fallow extension. A core build compiles the
+// no-op stand-in, so the callers have no `cfg` attribute.
+#[cfg(feature = "wall-time")]
+mod wall_time;
+#[cfg(not(feature = "wall-time"))]
+#[path = "wall_time_disabled.rs"]
+mod wall_time;
 
 pub use instrument::{
     CompatProfile, DecoratorMode, InstrumentError, InstrumentOptions, InstrumentResult,

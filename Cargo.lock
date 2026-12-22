@@ -1304,6 +1304,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_coverage_transform"
+version = "0.0.0"
+dependencies = [
+ "criterion2",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_codegen",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_syntax",
+ "oxc_transformer",
+ "oxc_traverse",
+]
+
+[[package]]
 name = "oxc_coverage_types"
 version = "0.4.2"
 dependencies = [

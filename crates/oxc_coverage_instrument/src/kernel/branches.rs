@@ -8,18 +8,20 @@ use oxc_ast::ast::*;
 use oxc_span::{GetSpan, SPAN, Span};
 use oxc_traverse::{Ancestor, TraverseCtx};
 
-use crate::pragma::IgnoreType;
+use super::pragma::IgnoreType;
 
 use super::counters::{
-    CounterKind, CounterType, PendingInsertion, build_counter_stmt, dummy_expr, index_literal,
+    CounterKind, CounterType, PendingInsertion, build_counter_stmt_in, dummy_expr, index_literal,
     inject_branch_counter_into_statement, prepend_counter,
 };
 use super::coverage_map::{PendingArm, PendingBranch, is_synthetic_span};
+use super::hooks::TransformHooks;
 use super::ignore::{consume_value_pragma, enclosing_destructure_property_pragma, is_ignored_case};
+use super::metadata::BranchKind;
 use super::names::simple_target_name;
 use super::{CoverageState, CoverageTransform};
 
-impl<'arena> CoverageTransform<'_, 'arena> {
+impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Register the `if` branch and inject the counter for each arm the
     /// pragmas leave in place, synthesizing a missing `else` where needed.
     pub(super) fn instrument_if_branches(
@@ -48,7 +50,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // covers without walking the statement map.
         let consequent_body_span = stmt.consequent.span();
         let consequent_location_span =
-            if self.if_consequent_location { consequent_body_span } else { stmt.span };
+            if self.options.if_consequent_location { consequent_body_span } else { stmt.span };
         let synthetic_anchor = consequent_body_span.end;
 
         // Every arm span is a pure pre-mutation read, so the whole arm vector
@@ -56,7 +58,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // its own span, or a zero-width anchor at the consequent's end when the
         // `if` has no (or an already-synthetic) `else`; its V8 body span begins
         // at the consequent's end and includes the `else` transition.
-        let mut arms = Vec::new();
+        let mut arms = Vec::with_capacity(2);
         let mut consequent_arm = None;
         if pragma != Some(IgnoreType::If) {
             consequent_arm = Some(arms.len());
@@ -70,7 +72,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
                 real_alternate.unwrap_or_else(|| Span::new(synthetic_anchor, synthetic_anchor));
             let v8_body_span = Span::new(synthetic_anchor, arm_span.end);
             else_arm = Some(arms.len());
-            if self.istanbul_compat && real_alternate.is_none() {
+            if self.options.istanbul_compat && real_alternate.is_none() {
                 arms.push(PendingArm::empty_with_body(v8_body_span));
             } else {
                 arms.push(PendingArm::with_body(arm_span, v8_body_span));
@@ -81,14 +83,14 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // traversal still recurses; the pragma-arm bookkeeping above and
         // `pop_ignored_if_arms`'s pop stay balanced either way.
         let Some(reg) = self.register_branch(PendingBranch {
-            branch_type: "if",
+            kind: BranchKind::If,
             umbrella_span: stmt.span,
             gate_arms: true,
             arms,
         }) else {
             return;
         };
-        let cov_fn = self.cov_fn_name;
+        let cov_fn = self.cov_fn;
 
         // The synthesized `else {}` must land after the consequent counter.
         if let Some(arm) = consequent_arm
@@ -121,7 +123,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
     pub(super) fn instrument_conditional_branches(
         &mut self,
         expr: &mut ConditionalExpression<'arena>,
-        ctx: &TraverseCtx<'arena, CoverageState>,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
         if self.in_ignored_subtree()
             || ctx.state.pragmas.get_for_node(expr.span.start) == Some(IgnoreType::Next)
@@ -169,7 +171,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         }
 
         let Some(reg) = self.register_branch(PendingBranch {
-            branch_type: "cond-expr",
+            kind: BranchKind::Conditional,
             umbrella_span: expr.span,
             gate_arms: true,
             arms,
@@ -182,7 +184,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         {
             prepend_counter(
                 &mut expr.consequent,
-                CounterKind::branch(self.cov_fn_name, reg.branch_id, path_idx),
+                CounterKind::branch(self.cov_fn, reg.branch_id, path_idx),
                 ctx,
             );
         }
@@ -191,7 +193,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         {
             prepend_counter(
                 &mut expr.alternate,
-                CounterKind::branch(self.cov_fn_name, reg.branch_id, path_idx),
+                CounterKind::branch(self.cov_fn, reg.branch_id, path_idx),
                 ctx,
             );
         }
@@ -202,7 +204,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
     pub(super) fn instrument_switch_cases(
         &mut self,
         stmt: &mut SwitchStatement<'arena>,
-        ctx: &TraverseCtx<'arena, CoverageState>,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
         if self.in_ignored_subtree() {
             return;
@@ -212,12 +214,12 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // surviving case gets here is the slot it reads back through `reg`.
         let mut arms = Vec::new();
         for case in &stmt.cases {
-            if !is_ignored_case(case, &ctx.state.pragmas, self.istanbul_compat) {
+            if !is_ignored_case(case, &ctx.state.pragmas, self.options.istanbul_compat) {
                 arms.push(PendingArm::new(case.span));
             }
         }
         let Some(reg) = self.register_branch(PendingBranch {
-            branch_type: "switch",
+            kind: BranchKind::Switch,
             umbrella_span: stmt.span,
             gate_arms: true,
             arms,
@@ -225,16 +227,18 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             return;
         };
 
-        let cov_fn = self.cov_fn_name;
+        let cov_fn = self.cov_fn;
+        // The cases are in the scope of the `switch`, which the traversal
+        // enters after this hook.
+        let scope = stmt.scope_id();
         let mut arm = 0;
         for case in &mut stmt.cases {
-            if is_ignored_case(case, &ctx.state.pragmas, self.istanbul_compat) {
+            if is_ignored_case(case, &ctx.state.pragmas, self.options.istanbul_compat) {
                 continue;
             }
             if let Some(path_idx) = reg.slot(arm) {
-                let branch_stmt =
-                    build_counter_stmt(CounterKind::branch(cov_fn, reg.branch_id, path_idx), ctx);
-                case.consequent.insert(0, branch_stmt);
+                let kind = CounterKind::branch(cov_fn, reg.branch_id, path_idx);
+                case.consequent.insert(0, build_counter_stmt_in(kind, scope, ctx));
             }
             arm += 1;
         }
@@ -258,7 +262,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // starts at the binding, after any decorator or TypeScript modifier.
         let pattern_span = Span::new(param.pattern.span().start, param.span.end);
         let ignored = ctx.state.pragmas.get(pattern_span.start) == Some(IgnoreType::Next)
-            || (!self.istanbul_compat
+            || (!self.options.istanbul_compat
                 && ctx.state.pragmas.get(param.span.start) == Some(IgnoreType::Next));
         self.ignored_expr_stack.push(ignored);
         if parent_ignored || ignored {
@@ -278,7 +282,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
         let parent_ignored = self.in_ignored_subtree();
-        let ignored = if self.istanbul_compat {
+        let ignored = if self.options.istanbul_compat {
             // Babel attaches a pragma before a shorthand property such as
             // `{ a = 1 }` to the property, which istanbul does not visit.
             let shorthand = matches!(
@@ -359,7 +363,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         self.infer_name_for_value(value, name);
         let value_span = value.without_parentheses().span();
         let Some(reg) = self.register_branch(PendingBranch {
-            branch_type: "default-arg",
+            kind: BranchKind::DefaultArgument,
             umbrella_span,
             gate_arms: true,
             arms: vec![PendingArm::new(value_span)],
@@ -367,20 +371,17 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             return;
         };
         if let Some(path_idx) = reg.slot(0) {
-            prepend_counter(
-                value,
-                CounterKind::branch(self.cov_fn_name, reg.branch_id, path_idx),
-                ctx,
-            );
+            prepend_counter(value, CounterKind::branch(self.cov_fn, reg.branch_id, path_idx), ctx);
         }
     }
 
     pub(super) fn try_instrument_logical_assignment(
         &mut self,
         expr: &mut AssignmentExpression<'arena>,
-        ctx: &TraverseCtx<'arena, CoverageState>,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
-        if !self.track_logical_assignment || !is_logical_assignment_operator(expr.operator) {
+        if !self.options.track_logical_assignment || !is_logical_assignment_operator(expr.operator)
+        {
             return;
         }
         let left_span = expr.left.span();
@@ -389,7 +390,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // insertion at slot 0 and the right is hard-wired to slot 1, so both
         // arms must be registered together or not at all.
         let Some(reg) = self.register_branch(PendingBranch {
-            branch_type: "binary-expr",
+            kind: BranchKind::Logical,
             umbrella_span: expr.span,
             gate_arms: false,
             // V8 gives no range for the right side of a logical assignment.
@@ -406,11 +407,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             counter_id: reg.branch_id,
             counter_type: CounterType::BranchLeft,
         });
-        prepend_counter(
-            &mut expr.right,
-            CounterKind::branch(self.cov_fn_name, reg.branch_id, 1),
-            ctx,
-        );
+        prepend_counter(&mut expr.right, CounterKind::branch(self.cov_fn, reg.branch_id, 1), ctx);
     }
 
     /// Record which arm spans of an `if` are pragma-ignored, so statements
@@ -458,7 +455,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         if let Some(alt) = &mut stmt.alternate {
             inject_branch_counter_into_statement(
                 alt,
-                CounterKind::branch(self.cov_fn_name, branch_id, path_idx),
+                CounterKind::branch(self.cov_fn, branch_id, path_idx),
                 ctx,
             );
         }
@@ -476,7 +473,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         &mut self,
         object: &mut Expression<'arena>,
         link_span: Span,
-        ctx: &TraverseCtx<'arena, CoverageState>,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
         // `gate_arms: false`: the `cov_fn_oc` helper references fixed arm
         // indices 0 and 1, so either both arms are registered or the link is
@@ -484,7 +481,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // arm 1 is the link's full span.
         let anchor = Span::new(link_span.start, link_span.start);
         let Some(reg) = self.register_branch(PendingBranch {
-            branch_type: "optional-chain",
+            kind: BranchKind::OptionalChain,
             umbrella_span: link_span,
             gate_arms: false,
             arms: vec![PendingArm::new(anchor), PendingArm::new(link_span)],
@@ -492,16 +489,17 @@ impl<'arena> CoverageTransform<'_, 'arena> {
             return;
         };
         let branch_id = reg.branch_id;
-        self.used_optional_chain_helper = true;
 
         // `cov_fn_oc(<original>, <branch_id>)` observes the value, increments
         // `b[id][0]` or `b[id][1]` on nullishness, and returns the value
         // unchanged so native `?.` semantics still fire. The three dispatch
-        // points all gate on `track_optional_chain`, which is what sets the name.
-        let oc_name = self
-            .cov_fn_oc_name
+        // points all gate on `track_optional_chain`, which is what makes the
+        // helper available.
+        let helper = self
+            .bindings
+            .optional_chain_helper(ctx)
             .expect("wrap_optional_chain_link runs only when track_optional_chain is on");
-        let callee = Expression::new_identifier(SPAN, oc_name, ctx);
+        let callee = helper.read(ctx);
         let original = mem::replace(object, dummy_expr(ctx));
         let mut args = ArenaVec::new_in(ctx);
         args.push(Argument::from(original));

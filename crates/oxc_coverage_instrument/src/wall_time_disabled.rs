@@ -6,13 +6,14 @@
 
 use std::marker::PhantomData;
 
+use oxc_allocator::Allocator;
 use oxc_ast::ast::{ArrowFunctionExpression, FunctionBody};
 use oxc_traverse::TraverseCtx;
 
-use super::CoverageState;
+use crate::kernel::CoverageState;
 
-/// Zero-sized counterpart of the wall-time traverse state.
-pub(super) struct WallTimePass<'a>(PhantomData<&'a ()>);
+/// Zero-sized counterpart of the wall-time part of the transform hooks.
+pub struct WallTimePass<'a>(PhantomData<&'a ()>);
 
 #[expect(
     clippy::unused_self,
@@ -21,19 +22,15 @@ pub(super) struct WallTimePass<'a>(PhantomData<&'a ()>);
 )]
 impl<'a> WallTimePass<'a> {
     #[inline]
-    pub(super) fn new(
-        _allocator: &'a oxc_allocator::Allocator,
-        _cov_fn_name: &str,
-        _enabled: bool,
-    ) -> Self {
+    pub const fn new(_allocator: &'a Allocator, _cov_fn_name: &str, _enabled: bool) -> Self {
         Self(PhantomData)
     }
 
     #[inline]
-    pub(super) fn enter_function_body(&mut self, _fn_id: Option<usize>) {}
+    pub const fn enter_function_body(&mut self, _function_id: Option<usize>) {}
 
     #[inline]
-    pub(super) fn exit_function_body(
+    pub const fn exit_function_body(
         &mut self,
         _body: &mut FunctionBody<'a>,
         _ctx: &mut TraverseCtx<'a, CoverageState>,
@@ -41,7 +38,7 @@ impl<'a> WallTimePass<'a> {
     }
 
     #[inline]
-    pub(super) fn exit_arrow_function_expression(
+    pub const fn exit_arrow_function_expression(
         &mut self,
         _arrow: &mut ArrowFunctionExpression<'a>,
         _ctx: &mut TraverseCtx<'a, CoverageState>,
@@ -49,10 +46,22 @@ impl<'a> WallTimePass<'a> {
     }
 }
 
+/// Counterpart of the values that the wall-time helpers name. A core build
+/// reads none of them.
+#[expect(dead_code, reason = "keeps the fields of its counterpart in `wall_time.rs`")]
+pub struct HelperSite<'s> {
+    pub path: &'s str,
+    pub coverage_hash: &'s str,
+    pub cov_fn_name: &'s str,
+    pub function_count: usize,
+}
+
 /// No-op counterparts of the wall-time entry points of `instrument.rs`.
 pub mod hooks {
-    use oxc_coverage_types::FileCoverage;
+    use oxc_allocator::Allocator;
+    use oxc_ast::ast::Program;
 
+    use super::HelperSite;
     use crate::instrument::{InstrumentError, InstrumentOptions};
 
     /// A core build has no wall-time option to validate.
@@ -79,20 +88,19 @@ pub mod hooks {
         &[]
     }
 
-    /// A core build appends nothing to the coverage setup.
+    /// A core build inserts nothing after the coverage setup.
     #[inline]
     #[expect(
         clippy::unnecessary_wraps,
         reason = "keeps the signature of its counterpart in `wall_time.rs`"
     )]
-    pub const fn append_preamble(
-        _preamble: &mut String,
+    pub const fn insert_helpers<'a>(
+        _allocator: &'a Allocator,
+        _program: &mut Program<'a>,
+        _index: usize,
         _options: &InstrumentOptions,
-        _coverage_map: &FileCoverage,
-        _coverage_hash: &str,
-        _cov_fn_name: &str,
-        _transform_fn_count: usize,
-    ) -> Result<(), InstrumentError> {
-        Ok(())
+        _site: &HelperSite<'_>,
+    ) -> Result<bool, InstrumentError> {
+        Ok(false)
     }
 }

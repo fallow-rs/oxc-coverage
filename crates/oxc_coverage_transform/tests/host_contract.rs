@@ -1,0 +1,201 @@
+//! A host that uses only the kernel: parse, build semantic data, add the
+//! counters, insert the setup, print.
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{Expression, Statement};
+use oxc_codegen::Codegen;
+use oxc_coverage_transform::{
+    Admission, BranchKind, CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap,
+    PreExpandedArrows, SetupInputs, TransformHooks, TransformInput, TransformOptions,
+    TransformOutput, insert_coverage_setup, instrument_counters,
+};
+use oxc_parser::Parser;
+use oxc_semantic::SemanticBuilder;
+use oxc_span::{SourceType, Span};
+
+struct Run<H> {
+    code: String,
+    metadata: CoverageMetadata,
+    coverage_function: String,
+    hooks: H,
+}
+
+fn run<'a, H: TransformHooks<'a>>(
+    allocator: &'a Allocator,
+    source: &'a str,
+    options: TransformOptions,
+    coverage_json: &str,
+    hooks: H,
+) -> Run<H> {
+    let mut parsed = Parser::new(allocator, source, SourceType::mjs()).parse();
+    assert!(!parsed.diagnostics.has_errors());
+    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    let (pragmas, unhandled) = PragmaMap::from_program(&parsed.program, source, false);
+    assert_eq!(unhandled, [], "the source has no coverage pragma");
+    let bindings = CoverageBindings::resolve("host.js", &scoping, &[]);
+    let TransformOutput { mut scoping, metadata, setup, hooks } = instrument_counters(
+        allocator,
+        &mut parsed.program,
+        scoping,
+        TransformInput {
+            pragmas,
+            pre_expanded_arrows: PreExpandedArrows::default(),
+            bindings: &bindings,
+            options,
+        },
+        hooks,
+    );
+    let inserted = insert_coverage_setup(
+        allocator,
+        &mut parsed.program,
+        &mut scoping,
+        &setup,
+        &SetupInputs {
+            path: "host.js",
+            hash: "h1",
+            coverage_variable: "__coverage__",
+            coverage_json: CoverageJson::new(coverage_json),
+        },
+    );
+    assert!(inserted >= 2, "the setup has the coverage function and its first call");
+    let code = Codegen::new().with_scoping(Some(scoping)).build(&parsed.program).code;
+    Run { code, metadata, coverage_function: bindings.coverage_function().to_string(), hooks }
+}
+
+fn text(source: &str, span: Span) -> &str {
+    &source[span.start as usize..span.end as usize]
+}
+
+#[test]
+fn records_are_byte_spans_of_the_source() {
+    let source = "function pick(a) { return a ? 1 : 2; }\npick(1);";
+    let allocator = Allocator::default();
+    let Run { code, metadata, coverage_function, .. } =
+        run(&allocator, source, TransformOptions::default(), "{}", ());
+
+    let statements: Vec<&str> =
+        metadata.statements.iter().map(|span| text(source, *span)).collect();
+    assert_eq!(statements, ["return a ? 1 : 2;", "pick(1);"]);
+    let function = &metadata.functions[0];
+    assert_eq!(function.name, "pick");
+    assert_eq!(text(source, function.decl), "pick");
+    assert_eq!(text(source, function.body), "{ return a ? 1 : 2; }");
+    let branch = &metadata.branches[0];
+    assert_eq!(branch.kind, BranchKind::Conditional);
+    assert_eq!(text(source, branch.span), "a ? 1 : 2");
+    let arms: Vec<&str> = branch.arms.iter().map(|arm| text(source, arm.unwrap())).collect();
+    assert_eq!(arms, ["1", "2"]);
+    assert!(metadata.branch_arm_bodies.is_empty(), "arm bodies are opt-in");
+
+    assert!(code.contains(&format!("++{coverage_function}().f[0]")), "{code}");
+    assert!(code.contains(&format!("++{coverage_function}().b[0][1]")), "{code}");
+}
+
+/// Skips the statement at `skip`, and gives every later statement the id of
+/// the first one.
+struct OneCounter {
+    skip: u32,
+    seen: Vec<Span>,
+}
+
+impl TransformHooks<'_> for OneCounter {
+    fn statement(&mut self, span: Span, next_id: usize) -> Admission {
+        self.seen.push(span);
+        if span.start == self.skip {
+            Admission::Skip
+        } else if next_id == 0 {
+            Admission::New
+        } else {
+            Admission::Existing(0)
+        }
+    }
+}
+
+#[test]
+fn hooks_decide_which_counters_exist() {
+    let source = "a();\nb();\nc();";
+    let allocator = Allocator::default();
+    let hooks = OneCounter { skip: 5, seen: Vec::new() };
+    let Run { code, metadata, coverage_function, hooks } =
+        run(&allocator, source, TransformOptions::default(), "{}", hooks);
+
+    assert_eq!(hooks.seen.len(), 3);
+    assert_eq!(metadata.statements.len(), 1);
+    assert_eq!(code.matches(&format!("++{coverage_function}().s[0]")).count(), 2, "{code}");
+    assert!(!code.contains(".s[1]"), "{code}");
+    assert!(code.contains("\nb();\n"), "the skipped statement has no counter: {code}");
+}
+
+#[test]
+fn setup_declares_only_the_helpers_the_program_calls() {
+    let allocator = Allocator::default();
+    let options = TransformOptions {
+        report_logic: true,
+        track_optional_chain: true,
+        ..TransformOptions::default()
+    };
+    let with_chain = run(&allocator, "x = a?.b || c;", options.clone(), "{}", ());
+    let name = &with_chain.coverage_function;
+    assert!(with_chain.code.contains(&format!("var {name}_temp;")), "{}", with_chain.code);
+    assert!(with_chain.code.contains(&format!("function {name}_bt(val, id, idx)")));
+    assert!(with_chain.code.contains(&format!("function {name}_oc(val, id)")));
+    assert!(with_chain.code.contains(&format!("{name}_oc(a, 1)?.b")), "{}", with_chain.code);
+
+    let without_chain = run(&allocator, "x = a || c;", options, "{}", ());
+    assert!(!without_chain.code.contains("_oc("), "{}", without_chain.code);
+}
+
+#[test]
+fn generated_names_avoid_the_names_of_the_program() {
+    let allocator = Allocator::default();
+    let base = CoverageBindings::unchecked("host.js").coverage_function().to_string();
+    let resolve = |source: &str, reserved: &[&str]| {
+        let parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
+        let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+        CoverageBindings::resolve("host.js", &scoping, reserved).coverage_function().to_string()
+    };
+    let declared = allocator.alloc_str(&format!("let {base} = 1;"));
+    let helper = allocator.alloc_str(&format!("function f() {{ var {base}_bt; }}"));
+    let global = allocator.alloc_str(&format!("{base}_oc();"));
+    let host = allocator.alloc_str(&format!("let {base}_wt;"));
+
+    assert_eq!(resolve("let other = 1;", &[]), base);
+    assert_eq!(resolve(declared, &[]), format!("{base}_1"));
+    assert_eq!(resolve(helper, &[]), format!("{base}_1"));
+    assert_eq!(resolve(global, &[]), format!("{base}_1"));
+    assert_eq!(resolve(host, &[]), base);
+    assert_eq!(resolve(host, &["_wt"]), format!("{base}_1"));
+}
+
+#[test]
+fn coverage_json_survives_the_template_literal() {
+    let json = r#"{"path":"C:\\src\\a`b.js","name":"${x}\r\n</script>"}"#;
+    let allocator = Allocator::default();
+    let Run { code, .. } = run(&allocator, "a();", TransformOptions::default(), json, ());
+
+    let parsed = Parser::new(&allocator, allocator.alloc_str(&code), SourceType::mjs()).parse();
+    assert!(!parsed.diagnostics.has_errors(), "{code}");
+    let Statement::FunctionDeclaration(function) = &parsed.program.body[0] else {
+        panic!("the setup starts with the coverage function: {code}");
+    };
+    let cooked = function
+        .body
+        .as_ref()
+        .expect("function body")
+        .statements
+        .iter()
+        .find_map(|statement| {
+            let Statement::VariableDeclaration(declaration) = statement else { return None };
+            let Some(Expression::CallExpression(call)) = &declaration.declarations[0].init else {
+                return None;
+            };
+            let Some(Expression::TemplateLiteral(template)) = call.arguments[0].as_expression()
+            else {
+                return None;
+            };
+            assert!(template.expressions.is_empty());
+            template.quasis[0].value.cooked.as_ref().and_then(|cooked| cooked.as_str())
+        })
+        .expect("the coverage data template");
+    assert_eq!(cooked, json);
+}

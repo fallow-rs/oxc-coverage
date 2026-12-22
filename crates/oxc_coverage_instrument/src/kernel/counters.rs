@@ -6,9 +6,11 @@ use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::*;
 use oxc_span::SPAN;
 use oxc_syntax::operator::UpdateOperator;
+use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_traverse::TraverseCtx;
 
 use super::CoverageState;
+use super::bindings::Binding;
 
 /// Which counter map a [`PendingInsertion`] belongs to.
 #[derive(Clone, Copy)]
@@ -29,32 +31,32 @@ pub(super) struct PendingInsertion {
     pub(super) counter_type: CounterType,
 }
 
-/// A counter slot in the coverage map. Bundles `cov_fn_name` with the per-slot
-/// indices so the AST builders take one value instead of threading three or
-/// four primitives through every call site.
+/// A counter slot in the coverage map. Bundles the coverage function binding
+/// with the per-slot indices so the AST builders take one value instead of
+/// threading three or four primitives through every call site.
 #[derive(Clone, Copy)]
 pub(super) enum CounterKind<'a> {
     /// `cov_fn().s[id]` or `cov_fn().f[id]` slot, `kind` being `"s"` or `"f"`.
-    Slot { cov_fn_name: &'a str, kind: &'static str, id: usize },
+    Slot { cov_fn: Binding<'a>, kind: &'static str, id: usize },
     /// `cov_fn().b[branch_id][path_idx]` slot.
-    Branch { cov_fn_name: &'a str, branch_id: usize, path_idx: usize },
+    Branch { cov_fn: Binding<'a>, branch_id: usize, path_idx: usize },
 }
 
 impl<'a> CounterKind<'a> {
-    pub(super) const fn stmt(cov_fn_name: &'a str, id: usize) -> Self {
-        Self::Slot { cov_fn_name, kind: "s", id }
+    pub(super) const fn stmt(cov_fn: Binding<'a>, id: usize) -> Self {
+        Self::Slot { cov_fn, kind: "s", id }
     }
-    pub(super) const fn func(cov_fn_name: &'a str, id: usize) -> Self {
-        Self::Slot { cov_fn_name, kind: "f", id }
+    pub(super) const fn func(cov_fn: Binding<'a>, id: usize) -> Self {
+        Self::Slot { cov_fn, kind: "f", id }
     }
-    pub(super) const fn branch(cov_fn_name: &'a str, branch_id: usize, path_idx: usize) -> Self {
-        Self::Branch { cov_fn_name, branch_id, path_idx }
+    pub(super) const fn branch(cov_fn: Binding<'a>, branch_id: usize, path_idx: usize) -> Self {
+        Self::Branch { cov_fn, branch_id, path_idx }
     }
 
-    pub(super) fn from_pending(cov_fn_name: &'a str, pending: &PendingInsertion) -> Self {
+    pub(super) fn from_pending(cov_fn: Binding<'a>, pending: &PendingInsertion) -> Self {
         match pending.counter_type {
-            CounterType::Statement => Self::stmt(cov_fn_name, pending.counter_id),
-            CounterType::BranchLeft => Self::branch(cov_fn_name, pending.counter_id, 0),
+            CounterType::Statement => Self::stmt(cov_fn, pending.counter_id),
+            CounterType::BranchLeft => Self::branch(cov_fn, pending.counter_id, 0),
         }
     }
 }
@@ -92,8 +94,15 @@ fn computed_index<'a>(
 /// Build the `cov_fn()` call that returns the coverage object. A call, not a
 /// plain identifier, keeps a counter safe in a hoisted function that runs
 /// before the preamble initializes the coverage object.
-fn coverage_call<'a>(cov_fn_name: &'a str, ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
-    let callee = Expression::new_identifier(SPAN, cov_fn_name, ctx);
+fn coverage_call<'a>(
+    cov_fn: Binding<'a>,
+    scope: Option<ScopeId>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
+) -> Expression<'a> {
+    let callee = match scope {
+        Some(scope) => cov_fn.read_in(scope, ctx),
+        None => cov_fn.read(ctx),
+    };
     Expression::new_call_expression(SPAN, callee, None, ArenaVec::new_in(ctx), false, ctx)
 }
 
@@ -101,16 +110,17 @@ fn coverage_call<'a>(cov_fn_name: &'a str, ctx: &TraverseCtx<'a, CoverageState>)
 /// or `cov_fn().b[branch_id][path_idx]++` depending on the kind.
 fn build_counter_expr<'a>(
     kind: CounterKind<'a>,
-    ctx: &TraverseCtx<'a, CoverageState>,
+    scope: Option<ScopeId>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
 ) -> Expression<'a> {
     let target = match kind {
-        CounterKind::Slot { cov_fn_name, kind, id } => {
-            let coverage = coverage_call(cov_fn_name, ctx);
+        CounterKind::Slot { cov_fn, kind, id } => {
+            let coverage = coverage_call(cov_fn, scope, ctx);
             let field = static_field(coverage, kind, ctx);
             computed_index(field, id, ctx)
         }
-        CounterKind::Branch { cov_fn_name, branch_id, path_idx } => {
-            let coverage = coverage_call(cov_fn_name, ctx);
+        CounterKind::Branch { cov_fn, branch_id, path_idx } => {
+            let coverage = coverage_call(cov_fn, scope, ctx);
             let b = static_field(coverage, "b", ctx);
             let outer = computed_index(b, branch_id, ctx);
             computed_index(outer, path_idx, ctx)
@@ -125,13 +135,48 @@ fn build_counter_expr<'a>(
     )
 }
 
-/// Build a counter increment statement wrapping the matching expression.
+/// Build a counter increment statement for the current scope of the
+/// traversal.
 pub(super) fn build_counter_stmt<'a>(
     kind: CounterKind<'a>,
-    ctx: &TraverseCtx<'a, CoverageState>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
 ) -> Statement<'a> {
-    let expr = build_counter_expr(kind, ctx);
+    let expr = build_counter_expr(kind, None, ctx);
     Statement::new_expression_statement(SPAN, expr, ctx)
+}
+
+/// Build a counter increment statement that goes into `scope`, which is not
+/// the current scope of the traversal.
+pub(super) fn build_counter_stmt_in<'a>(
+    kind: CounterKind<'a>,
+    scope: ScopeId,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
+) -> Statement<'a> {
+    let expr = build_counter_expr(kind, Some(scope), ctx);
+    Statement::new_expression_statement(SPAN, expr, ctx)
+}
+
+/// Move `stmt` into a new block that starts with `counters`. The block gets
+/// its own scope below `parent`, and each scope in `stmt` becomes a child of
+/// that scope. `parent` is the scope that holds `stmt`. `None` is the current
+/// scope of the traversal. `counters` builds the counter statements for the
+/// scope of the block.
+pub(super) fn wrap_in_block_with_counters<'a>(
+    stmt: &mut Statement<'a>,
+    parent: Option<ScopeId>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
+    counters: impl FnOnce(
+        ScopeId,
+        &mut ArenaVec<'a, Statement<'a>>,
+        &mut TraverseCtx<'a, CoverageState>,
+    ),
+) {
+    let parent = parent.unwrap_or_else(|| ctx.current_scope_id());
+    let scope = ctx.insert_scope_below_statement_from_scope_id(stmt, parent, ScopeFlags::empty());
+    let mut stmts = ArenaVec::new_in(ctx);
+    counters(scope, &mut stmts, ctx);
+    stmts.push(mem::replace(stmt, Statement::new_empty_statement(SPAN, ctx)));
+    *stmt = Statement::new_block_statement_with_scope_id(SPAN, stmts, scope, ctx);
 }
 
 /// Replace `target` with the sequence expression `(counter, target)`, where
@@ -141,9 +186,9 @@ pub(super) fn build_counter_stmt<'a>(
 pub(super) fn prepend_counter<'a>(
     target: &mut Expression<'a>,
     kind: CounterKind<'a>,
-    ctx: &TraverseCtx<'a, CoverageState>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
 ) {
-    let counter = build_counter_expr(kind, ctx);
+    let counter = build_counter_expr(kind, None, ctx);
     let orig = mem::replace(target, dummy_expr(ctx));
     let mut items = ArenaVec::new_in(ctx);
     items.push(counter);
@@ -172,19 +217,13 @@ pub(super) fn inject_branch_counter_into_statement<'a>(
     kind: CounterKind<'a>,
     ctx: &mut TraverseCtx<'a, CoverageState>,
 ) {
-    let counter_stmt = build_counter_stmt(kind, ctx);
-
     if let Statement::BlockStatement(block) = stmt {
+        let counter_stmt = build_counter_stmt_in(kind, block.scope_id(), ctx);
         block.body.insert(0, counter_stmt);
         return;
     }
 
-    // The synthesized block needs its own scope, otherwise traverse panics on
-    // the unregistered scope id.
-    let scope_id = ctx.create_child_scope_of_current(oxc_syntax::scope::ScopeFlags::empty());
-    let original = mem::replace(stmt, Statement::new_empty_statement(SPAN, ctx));
-    let mut stmts = ArenaVec::new_in(ctx);
-    stmts.push(counter_stmt);
-    stmts.push(original);
-    *stmt = Statement::new_block_statement_with_scope_id(SPAN, stmts, scope_id, ctx);
+    wrap_in_block_with_counters(stmt, None, ctx, |scope, stmts, ctx| {
+        stmts.push(build_counter_stmt_in(kind, scope, ctx));
+    });
 }

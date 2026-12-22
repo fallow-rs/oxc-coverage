@@ -104,7 +104,7 @@ const MAGIC_KEY = '_coverageSchema';
 const MAGIC_VALUE = createHash('sha1').update('istanbul-lib-instrument@4').digest('hex');
 const DEFAULT_COVERAGE_VARIABLE = '__coverage__';
 // The instrumenter adds a `_<n>` suffix when the file already declares the name.
-const NATIVE_COVERAGE_FN_RE = /\bfunction (cov_[0-9a-z]+(?:_\d+)?)\(\) \{ var path = /;
+const NATIVE_COVERAGE_FN_RE = /\bfunction (cov_[0-9a-z]+(?:_\d+)?)\(\) \{\s+var path = /;
 
 // The defaults of `@istanbuljs/schema` for babel-plugin-istanbul.
 const DEFAULT_EXTENSIONS = ['.js', '.cjs', '.mjs', '.ts', '.tsx', '.jsx'];
@@ -602,25 +602,6 @@ const istanbulHash = (fileCoverage) =>
     .update(JSON.stringify({ ...fileCoverage, [MAGIC_KEY]: MAGIC_VALUE }))
     .digest('hex');
 
-// The coverage object of a file can hold thousands of nodes. During the
-// traversal it stays out of the AST, so that the other plugins and presets do
-// not visit it. babel-plugin-istanbul also adds it only at the end. The
-// instrumented code holds this small placeholder until `post()`.
-const PLACEHOLDER = '{}';
-
-/**
- * Replaces the coverage object in the instrumented code with the placeholder.
- * Only the header line changes, and it has no source map segments, so the
- * source map stays valid.
- */
-const replaceCoverageObject = (code, coverageJson) => {
-  const at = code.indexOf(coverageJson);
-  if (at === -1) {
-    throw new Error(`${PLUGIN_NAME}/babel: cannot find the coverage object in the instrumented code`);
-  }
-  return code.slice(0, at) + PLACEHOLDER + code.slice(at + coverageJson.length);
-};
-
 /** Returns the declarator `name` in a list of statements, or undefined. */
 const findDeclarator = (statements, name) => {
   for (const statement of statements) {
@@ -752,11 +733,14 @@ const instrumentToAst = (t, code, filename, options, parse, parserOpts) => {
   });
   const coverageJson = result.coverageMap;
   const fileCoverage = toIstanbulKeyOrder(JSON.parse(coverageJson));
-  let instrumented = result.code.toString();
+  const instrumented = result.code.toString();
   const nativeFn = NATIVE_COVERAGE_FN_RE.exec(instrumented);
   if (!nativeFn) return { ast: null, fileCoverage };
 
-  instrumented = replaceCoverageObject(instrumented, coverageJson);
+  // The native instrumenter embeds the coverage object as one template
+  // literal, so the other plugins and presets visit one node for it.
+  // `post()` replaces that node with the final coverage object, as
+  // babel-plugin-istanbul also adds the object only at the end.
   const ast = parse(instrumented, parserOpts);
   const coverageFn = istanbulCoverageFunctionName(filename);
   rewriteLocations(

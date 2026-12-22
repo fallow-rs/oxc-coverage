@@ -1,9 +1,17 @@
-//! AST-level coverage transform, driven by `oxc_traverse`.
+//! The coverage transform kernel: AST-level coverage instrumentation for a
+//! host that owns the parse, the semantic data, later transforms and the
+//! printer.
 //!
-//! Collects the statement, function and branch spans that make up the
-//! coverage map while injecting the matching counter expressions
-//! (`cov_fn().s[N]++` and friends) into the AST, converting arrow expression
-//! bodies to block bodies where a counter needs a statement slot.
+//! [`instrument_counters`] adds the counter expressions (`++cov_fn().s[N]` and
+//! friends) to a program and returns the statement, function and branch
+//! records that describe them, as byte spans. [`insert_coverage_setup`] then
+//! inserts the declarations of the bindings the counters call. Both keep the
+//! scoping of the program valid, so the host needs no second semantic pass.
+//!
+//! The kernel uses the Oxc AST, semantic and traverse crates only. It has no
+//! parser, no printer, no source-map code and no coverage data model. A host
+//! converts the records to its coverage format, and supplies that format as
+//! JSON text for the setup. Host policy enters through [`TransformHooks`].
 //!
 //! ## Example
 //!
@@ -15,7 +23,7 @@
 //! }
 //! ```
 //!
-//! Output, below the preamble that defines `cov_1abc`:
+//! Output, below the setup that declares `cov_1abc`:
 //!
 //! ```js
 //! function f(x) {
@@ -33,22 +41,29 @@
 //!
 //! ## Files
 //!
-//! - `mod.rs`: the transform state and the `Traverse` impl that dispatches
-//!   each visitor hook to the file owning that concern.
+//! - `mod.rs`: the host entry point, the transform state and the `Traverse`
+//!   impl that dispatches each visitor hook to the file owning that concern.
+//! - `arrow_body.rs`: the block that wraps a concise arrow body, so a counter
+//!   has a statement slot.
+//! - `bindings.rs`: the names and symbols of the generated root bindings.
 //! - `branches.rs`: `if`, ternary, `switch`, default-argument, logical
 //!   assignment and optional-chain branch instrumentation.
 //! - `counters.rs`: construction of the counter expressions and statements,
 //!   and the pending-insertion records that place them.
-//! - `coverage_map.rs`: span to `Location` conversion and the `statementMap` /
-//!   `fnMap` / `branchMap` registration, including the eager-remap gate.
-//! - `functions.rs`: `fnMap` entry registration for functions, arrows, methods
-//!   and class members, and class-field counter hoisting.
+//! - `coverage_map.rs`: registration of the statement, function and branch
+//!   records, and the host admission decisions for each.
+//! - `functions.rs`: function records for functions, arrows, methods and class
+//!   members, and class-field counter hoisting.
+//! - `hooks.rs`: the host hooks.
 //! - `ignore.rs`: the predicates deciding whether a node is suppressed by a
-//!   pragma, an enclosing ignored subtree, or `ignoreClassMethods`.
+//!   pragma, an enclosing ignored subtree, or `ignore_class_methods`.
 //! - `logical.rs`: logical-chain flattening and per-leaf counter wrapping.
-//! - `names.rs`: `fnMap` name inference from declarations, bindings, property
-//!   keys, assignment targets and call arguments.
-//! - `preamble.rs`: the per-file coverage function inserted after directives.
+//! - `metadata.rs`: the coverage records.
+//! - `names.rs`: function name inference from declarations, bindings,
+//!   property keys, assignment targets and call arguments.
+//! - `pragma.rs`: the `istanbul ignore` and `v8 ignore` comment directives.
+//! - `setup.rs`: the coverage setup inserted at the start of the program body.
+//! - `source_text.rs`: ECMAScript line terminators.
 //! - `statements.rs`: statement-counter placement, including the hoists that
 //!   keep `Function.name` inference intact.
 
@@ -56,45 +71,43 @@ use std::collections::BTreeMap;
 
 use oxc_allocator::{Allocator, Vec as ArenaVec};
 use oxc_ast::ast::*;
-use oxc_coverage_types::{BranchEntry, FnEntry, Location};
+use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
-use oxc_traverse::{Ancestor, Traverse, TraverseCtx};
+use oxc_traverse::{Ancestor, Traverse, TraverseCtx, traverse_mut};
 
-use crate::{
-    arrow_body::{PreExpandedArrows, wrap_concise_arrow_body},
-    pragma::{IgnoreType, PragmaMap},
-    source_text,
-};
-
+mod arrow_body;
+mod bindings;
 mod branches;
 mod counters;
 mod coverage_map;
 mod functions;
+mod hooks;
 mod ignore;
+mod json_literal;
 mod logical;
+mod metadata;
 mod names;
-mod preamble;
+mod pragma;
+mod setup;
+pub mod source_text;
 mod statements;
-// The wall-time transform is a Fallow extension. A core build compiles the
-// no-op stand-in, so the visitor below has no `cfg` attribute.
-#[cfg(feature = "wall-time")]
-mod wall_time;
-#[cfg(not(feature = "wall-time"))]
-#[path = "wall_time_disabled.rs"]
-mod wall_time;
 
+use arrow_body::wrap_concise_arrow_body;
+use bindings::{Binding, TransformBindings};
 use counters::PendingInsertion;
 use coverage_map::is_synthetic_span;
 use ignore::{
     is_ignored_case, jsx_attribute_ignored, jsx_child_ignored, jsx_spread_attribute_ignored,
 };
 use names::assignment_target_name;
-use wall_time::WallTimePass;
+use pragma::IgnoreType;
 
-pub use preamble::{PreambleInputs, djb31_hex, generate_cov_fn_name, generate_preamble_source};
-pub use wall_time::hooks as wall_time_hooks;
-#[cfg(feature = "wall-time")]
-pub use wall_time::{WALL_TIME_VARIABLE, WallTimeOptions};
+pub use arrow_body::{PreExpandedArrows, pre_expand_concise_arrow_bodies};
+pub use bindings::{CoverageBindings, SetupBindings, djb31_hex};
+pub use hooks::{Admission, TransformHooks};
+pub use metadata::{BranchKind, BranchRecord, CoverageMetadata, FunctionRecord, UnhandledPragma};
+pub use pragma::PragmaMap;
+pub use setup::{CoverageJson, SetupInputs, insert_coverage_setup};
 
 /// State carried through the traverse for coverage instrumentation.
 pub struct CoverageState {
@@ -102,31 +115,95 @@ pub struct CoverageState {
     pub pragmas: PragmaMap,
 }
 
+/// The transform semantics a host selects. Every field changes which counters
+/// the transform emits or how it names them. None of them is output policy.
+#[derive(Debug, Clone, Default)]
+pub struct TransformOptions {
+    /// When true, wrap each logical operand in the truthy-value helper too.
+    pub report_logic: bool,
+    /// When true, wrap each receiver-safe optional-chain link in the
+    /// optional-chain helper and record a branch for it. A receiver-bound
+    /// optional call stays native so its `this` value is kept.
+    pub track_optional_chain: bool,
+    /// When true, record a logical assignment (`||=`, `&&=`, `??=`) as a
+    /// branch.
+    pub track_logical_assignment: bool,
+    /// When true, match the counters and names of `istanbul-lib-instrument`.
+    pub istanbul_compat: bool,
+    /// Class method names, and names of function expressions, that get no
+    /// counter.
+    pub ignore_class_methods: Vec<String>,
+    /// When true, name an anonymous function that is a direct call or `new`
+    /// argument after the callee.
+    pub name_callback_arguments: bool,
+    /// When true, arm 0 of an `if` branch is the consequent, not the whole
+    /// statement.
+    pub if_consequent_location: bool,
+    /// When true, a private class method gets a function record.
+    pub record_private_methods: bool,
+    /// When true, record [`CoverageMetadata::branch_arm_bodies`].
+    pub record_arm_bodies: bool,
+}
+
+/// The program-specific inputs to [`instrument_counters`].
+pub struct TransformInput<'i> {
+    /// The pragmas of the program, from [`PragmaMap::from_program`].
+    pub pragmas: PragmaMap,
+    /// The arrows whose concise body the host wrapped before a pass that
+    /// rewrites spans. Default for a host that runs no such pass.
+    pub pre_expanded_arrows: PreExpandedArrows,
+    /// The generated binding names, from [`CoverageBindings::resolve`].
+    pub bindings: &'i CoverageBindings,
+    /// The transform semantics.
+    pub options: TransformOptions,
+}
+
+/// What [`instrument_counters`] returns.
+pub struct TransformOutput<'a, H> {
+    /// The scoping of the mutated program. Every generated scope, symbol and
+    /// reference is registered. The symbols of the generated root bindings
+    /// have no declaration until [`insert_coverage_setup`] runs.
+    pub scoping: Scoping,
+    /// The coverage records, in counter id order.
+    pub metadata: CoverageMetadata,
+    /// The generated root bindings that [`insert_coverage_setup`] declares.
+    pub setup: SetupBindings<'a>,
+    /// The host hooks, with the state they collected.
+    pub hooks: H,
+}
+
+/// Add coverage counters to `program` and return the records that describe
+/// them.
+///
+/// `scoping` must describe `program`. The function declares the generated
+/// root bindings in `scoping`, and every counter references them, so the
+/// returned scoping is valid for the mutated program once
+/// [`insert_coverage_setup`] adds the declarations.
+pub fn instrument_counters<'a, H: TransformHooks<'a>>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+    mut scoping: Scoping,
+    input: TransformInput<'_>,
+    hooks: H,
+) -> TransformOutput<'a, H> {
+    let TransformInput { pragmas, pre_expanded_arrows, bindings, options } = input;
+    let bindings = TransformBindings::declare(allocator, &mut scoping, bindings, &options);
+    let mut transform = CoverageTransform::new(bindings, pre_expanded_arrows, options, hooks);
+    let scoping =
+        traverse_mut(&mut transform, allocator, program, scoping, CoverageState { pragmas });
+    let CoverageTransform { metadata, bindings, hooks, .. } = transform;
+    TransformOutput { scoping, metadata, setup: bindings.into_setup(), hooks }
+}
+
 /// Collects coverage metadata and injects counter expressions via AST mutation.
-pub struct CoverageTransform<'src, 'arena> {
-    source: &'src str,
-    line_offsets: Vec<u32>,
-    /// True when the source is pure ASCII so columns can be reported as
-    /// `offset - line_start` without walking chars for UTF-16 width.
-    source_is_ascii: bool,
-    /// Function entries indexed by sequential id. Materialized into a
-    /// `BTreeMap<String, FnEntry>` once in `build_file_coverage`.
-    pub fn_map: Vec<FnEntry>,
-    /// Statement locations indexed by sequential id.
-    pub statement_map: Vec<Location>,
-    /// Branch entries indexed by sequential id.
-    pub branch_map: Vec<BranchEntry>,
-    /// Body byte spans parallel to `branch_map[i].locations[j]`. For most
-    /// branch shapes the body span equals the location span; the exception is
-    /// if-arm 0, where `locations[0]` records the whole `IfStatement` span
-    /// (istanbul convention) while the body span records the consequent
-    /// BlockStatement / inner-statement span. `v8_to_istanbul` consumes these
-    /// when resolving arm counts because V8 only emits per-block ranges and
-    /// has no range tight to istanbul's whole-IfStatement convention. An empty
-    /// slot (`start == end`) marks an arm with no V8 range of its own, such as
-    /// the implicit `else` of an `if` or the right side of a logical
-    /// assignment. `apply_v8_coverage` never matches an empty slot.
-    pub branch_arm_body_byte_spans: Vec<Vec<(u32, u32)>>,
+struct CoverageTransform<'a, H> {
+    /// The records collected so far, indexed by counter id.
+    metadata: CoverageMetadata,
+    /// The number of functions seen so far. It gives the `N` in
+    /// `(anonymous_N)`. It is higher than the number of function records when
+    /// the host skips a function, as Istanbul names a function before it
+    /// remaps the function.
+    function_count: usize,
     /// Names inherited from a parent node (binding, property key, assignment
     /// target), keyed on the start of the function or arrow that takes them.
     inferred_names: BTreeMap<u32, String>,
@@ -135,9 +212,9 @@ pub struct CoverageTransform<'src, 'arena> {
     pending_insertions: Vec<PendingInsertion>,
     /// Stack of pending function entry counters. Supports nested functions and
     /// arrows, where an inner function is entered before the outer's body is
-    /// visited. `None` is pushed when the eager-compose gate skipped the
-    /// function, so the push/pop balance with the traversal nesting is
-    /// preserved; the body hook emits a counter only for `Some` entries.
+    /// visited. `None` is pushed when the host skipped the function, so the
+    /// push/pop balance with the traversal nesting is preserved; the body hook
+    /// emits a counter only for `Some` entries.
     pending_fn_counters: Vec<Option<usize>>,
     /// Per-arrow record of whether the arrow was written with a concise body,
     /// pushed by `register_arrow_entry` and popped by
@@ -184,166 +261,38 @@ pub struct CoverageTransform<'src, 'arena> {
     ignored_if_arm_push_counts: Vec<usize>,
     /// When true, skip instrumentation for the next node.
     skip_next: bool,
-    /// `fnMap` ids reserved when a method or a method-like object property
+    /// Function ids reserved when a method or a method-like object property
     /// is entered, keyed on the start of its value function. The value
     /// function hook pops the entry, so a function in a decorator or in a
     /// computed key, which the traverse enters first, gets a later id. `None`
     /// is reserved for a method that gets no counter (a private method, or one
-    /// the eager-compose gate dropped).
+    /// the host skipped).
     reserved_method_fns: Vec<(u32, Option<usize>)>,
     /// True while traversing a `VariableDeclaration` carrying an `ignore next`
     /// pragma. Consumed by `enter_variable_declarator` to skip both the
     /// per-declarator statement counter and any inner function counter.
     skip_current_var_decl: bool,
-    /// Coverage function name, pre-allocated in the AST arena so counter
-    /// builders can reference it as `&'arena str` without re-interning per call.
-    cov_fn_name: &'arena str,
-    /// `${cov_fn_name}_bt` helper name, also pre-interned. Only set when
-    /// `report_logic` is enabled.
-    cov_fn_bt_name: Option<&'arena str>,
-    /// `${cov_fn_name}_oc` optional-chain link observer, pre-interned so
-    /// wrapping a `?.` link costs no allocation. `None` when
-    /// `track_optional_chain` is off, where no link is ever wrapped.
-    cov_fn_oc_name: Option<&'arena str>,
-    /// When true, adds truthy-value tracking (`bT`) for logical expression operands.
-    report_logic: bool,
-    /// When true (the default), receiver-safe optional-chaining (`?.`) links are
-    /// wrapped in the `cov_fn_oc` helper and registered as `optional-chain`
-    /// branches. Receiver-bound optional calls stay native so their `this`
-    /// binding is preserved. When false every chain is left native.
-    track_optional_chain: bool,
-    /// Class method names to exclude from coverage instrumentation.
-    ignore_class_methods: Vec<String>,
-    /// When true, an anonymous function/arrow that is a direct call/`new`
-    /// argument is named from the callee instead of `(anonymous_N)`.
-    name_callback_arguments: bool,
-    /// When true, arm 0 of an `if` branch records the consequent span instead
-    /// of the whole `IfStatement`.
-    if_consequent_location: bool,
-    /// The number of functions seen so far. It gives the `N` in
-    /// `(anonymous_N)`. It is higher than `fn_map.len()` when the eager gate
-    /// drops a function, as istanbul names functions before it remaps them.
-    function_count: usize,
-    /// When true, a private class method (`#name() {}`) gets its own `fnMap`
-    /// entry. Only the V8 collect path sets it.
-    record_private_methods: bool,
-    /// Record logical assignments (`||=`, `&&=`, `??=`) as branches.
-    track_logical_assignment: bool,
-    /// Whether transform details should match `istanbul-lib-instrument`.
-    istanbul_compat: bool,
-    /// Branch IDs of logical expression branches (for building the `bT` map).
-    pub logical_branch_ids: Vec<usize>,
-    /// Set once any optional-chain link has been wrapped in the `cov_fn_oc`
-    /// helper, so the preamble emits that helper. Read instead of scanning the
-    /// branch map for an `optional-chain` type, because an eager fold can
-    /// collapse an `optional-chain` entry onto a differently-typed one (the
-    /// fold key excludes `branch_type`) while the emitted `_oc` call remains.
-    pub used_optional_chain_helper: bool,
-    /// Eager-compose gate. When `Some`, a coverage point whose positions do not
-    /// remap through the input source map is not instrumented at all: no map
-    /// entry is registered and no counter is emitted, so the runtime coverage
-    /// object and the emitted counters agree. `None` for every non-eager
-    /// caller, where gating is a strict no-op.
-    eager_remapper: Option<&'src oxc_coverage_source_maps::PositionRemapper>,
-    /// Statement ids already handed out per remapped location, so statements
-    /// that collapse onto one original location under the eager gate share a
-    /// counter. Empty outside eager mode.
-    eager_statement_ids: BTreeMap<coverage_map::EagerMergeKey, usize>,
-    /// Function ids already handed out per remapped `decl` location; the
-    /// function counterpart of `eager_statement_ids`.
-    eager_function_ids: BTreeMap<coverage_map::EagerMergeKey, usize>,
-    /// Branch ids already handed out per remapped surviving-arm vector, so
-    /// branches that collapse onto one original arm vector under the eager gate
-    /// share a counter. Empty outside eager mode. Mirrors `eager_statement_ids`
-    /// / `eager_function_ids`.
-    eager_branch_ids: BTreeMap<coverage_map::BranchKey, usize>,
-    /// Set when an eager function fold merges two functions whose identities
-    /// differ, so `finalize` drops the `x_fallow_functionMap` overlay the way
-    /// the deferred merge does. Never set outside eager mode.
-    #[cfg(feature = "function-identity")]
-    pub eager_function_overlay_conflict: bool,
-    /// Wall-time wrapper state. Zero-sized without the `wall-time` feature.
-    wall_time: WallTimePass<'arena>,
+    /// The generated root bindings every counter and helper call references.
+    bindings: TransformBindings<'a>,
+    /// The coverage function binding, copied out of `bindings` because every
+    /// counter reads it.
+    cov_fn: Binding<'a>,
+    /// The transform semantics the host selected.
+    options: TransformOptions,
+    /// The host hooks.
+    hooks: H,
 }
 
-/// Inputs to [`CoverageTransform::new`], grouped so the constructor stays at
-/// a single parameter even as new options accrete.
-pub struct TransformInit<'src, 'arena> {
-    /// Bump allocator owning the AST being traversed.
-    pub allocator: &'arena Allocator,
-    /// The source text; used for line-offset precomputation and span lookups.
-    pub source: &'src str,
-    /// Per-file coverage function name (e.g. `cov_<hash>`); copied into the arena
-    /// so AST identifiers can refer to it for the lifetime of the traversal.
-    pub cov_fn_name: &'src str,
-    /// When true, emits the truthy-value tracker (`bT` counters) for logical
-    /// expression operands.
-    pub report_logic: bool,
-    /// When true (the default), receiver-safe optional-chain (`?.`) links are
-    /// tracked via the `cov_fn_oc` helper. Receiver-bound optional calls and all
-    /// links when false are left native.
-    pub track_optional_chain: bool,
-    /// Class method and named-function-expression identifiers to skip,
-    /// matching Istanbul's `ignoreClassMethods` semantics.
-    pub ignore_class_methods: Vec<String>,
-    /// When true, name an otherwise-anonymous function/arrow that is a direct
-    /// call/`new` argument from the callee (`arr.map(cb)` -> `"map"`). Opt-in;
-    /// Istanbul leaves these `(anonymous_N)`.
-    pub name_callback_arguments: bool,
-    /// When true, arm 0 of an `if` branch records the consequent span instead
-    /// of the whole `IfStatement`. Opt-in; Istanbul records the whole
-    /// statement. The caller clears it under the strict Istanbul profile.
-    pub if_consequent_location: bool,
-    /// When true, a private class method (`#name() {}`) gets a `fnMap` entry
-    /// named `#name`. Istanbul gives a private method no `fnMap` entry, so
-    /// instrumentation keeps this false. The V8 collect path sets it, because
-    /// V8 reports a function range for the private method, and a consumer must
-    /// be able to match that range to the method.
-    pub record_private_methods: bool,
-    /// Arrows whose concise body a caller wrapped before handing the program
-    /// over, because a pass between parse and traverse rewrites spans. Default
-    /// (empty) for every caller that runs no such pass.
-    pub pre_expanded_arrows: PreExpandedArrows,
-    /// Record logical assignments (`||=`, `&&=`, `??=`) as branches.
-    pub track_logical_assignment: bool,
-    /// Whether transform details should match `istanbul-lib-instrument`.
-    pub istanbul_compat: bool,
-    /// Eager-compose position-remap gate. `Some` only when
-    /// `compose_input_source_map` is on and a usable input map is present;
-    /// `None` for every other caller, where gating is a strict no-op.
-    pub eager_remapper: Option<&'src oxc_coverage_source_maps::PositionRemapper>,
-    /// When true, wrap eligible function bodies for wall-time sampling.
-    pub wall_time: bool,
-}
-
-impl<'src, 'arena> CoverageTransform<'src, 'arena> {
-    pub fn new(init: TransformInit<'src, 'arena>) -> Self {
-        let TransformInit {
-            allocator,
-            source,
-            cov_fn_name,
-            report_logic,
-            track_optional_chain,
-            ignore_class_methods,
-            name_callback_arguments,
-            if_consequent_location,
-            record_private_methods,
-            track_logical_assignment,
-            istanbul_compat,
-            pre_expanded_arrows,
-            eager_remapper,
-            wall_time,
-        } = init;
-        let cov_fn_name = allocator.alloc_str(cov_fn_name);
-        let wall_time = WallTimePass::new(allocator, cov_fn_name, wall_time);
+impl<'a, H: TransformHooks<'a>> CoverageTransform<'a, H> {
+    fn new(
+        bindings: TransformBindings<'a>,
+        pre_expanded_arrows: PreExpandedArrows,
+        options: TransformOptions,
+        hooks: H,
+    ) -> Self {
         Self {
-            source,
-            line_offsets: source_text::line_starts(source),
-            source_is_ascii: source.is_ascii(),
-            fn_map: Vec::new(),
-            statement_map: Vec::new(),
-            branch_map: Vec::new(),
-            branch_arm_body_byte_spans: Vec::new(),
+            metadata: CoverageMetadata::default(),
+            function_count: 0,
             inferred_names: BTreeMap::new(),
             pending_insertions: Vec::new(),
             pending_fn_counters: Vec::new(),
@@ -357,36 +306,18 @@ impl<'src, 'arena> CoverageTransform<'src, 'arena> {
             ignored_node_stack: Vec::new(),
             ignored_if_arm_spans: Vec::new(),
             ignored_if_arm_push_counts: Vec::new(),
-            function_count: 0,
             skip_next: false,
             reserved_method_fns: Vec::new(),
             skip_current_var_decl: false,
-            cov_fn_name,
-            cov_fn_bt_name: report_logic.then(|| allocator.alloc_str(&format!("{cov_fn_name}_bt"))),
-            cov_fn_oc_name: track_optional_chain
-                .then(|| allocator.alloc_str(&format!("{cov_fn_name}_oc"))),
-            report_logic,
-            track_optional_chain,
-            ignore_class_methods,
-            name_callback_arguments,
-            if_consequent_location,
-            record_private_methods,
-            track_logical_assignment,
-            istanbul_compat,
-            logical_branch_ids: Vec::new(),
-            used_optional_chain_helper: false,
-            eager_remapper,
-            eager_statement_ids: BTreeMap::new(),
-            eager_function_ids: BTreeMap::new(),
-            eager_branch_ids: BTreeMap::new(),
-            #[cfg(feature = "function-identity")]
-            eager_function_overlay_conflict: false,
-            wall_time,
+            cov_fn: bindings.coverage_function(),
+            bindings,
+            options,
+            hooks,
         }
     }
 }
 
-impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
+impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransform<'a, H> {
     fn enter_function(
         &mut self,
         func: &mut Function<'a>,
@@ -409,7 +340,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         let fn_id = self.insert_function_counter(body, ctx);
-        self.wall_time.enter_function_body(fn_id);
+        self.hooks.enter_function_body(fn_id);
         // The block that wraps a concise arrow body is not a block in Babel,
         // so a comment before the expression does not target it.
         let wraps_concise_body = matches!(ctx.parent(), Ancestor::ArrowFunctionExpressionBody(_))
@@ -424,7 +355,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         self.ignored_node_stack.pop();
-        self.wall_time.exit_function_body(body, ctx);
+        self.hooks.exit_function_body(body, ctx);
     }
 
     fn enter_block_statement(
@@ -481,8 +412,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         self.convert_arrow_expression_body(arrow, ctx);
-        // After the conversion, so a concise body is already a `return`.
-        self.wall_time.exit_arrow_function_expression(arrow, ctx);
+        self.hooks.exit_arrow_function_expression(arrow, ctx);
     }
 
     fn enter_variable_declaration(
@@ -652,7 +582,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         self.ignored_switch_case_stack.push(is_ignored_case(
             case,
             &ctx.state.pragmas,
-            self.istanbul_compat,
+            self.options.istanbul_compat,
         ));
     }
 
@@ -740,7 +670,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         stmt: &mut WithStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, ctx);
+        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
     }
 
     fn exit_labeled_statement(
@@ -762,7 +692,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         stmt: &mut DoWhileStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, ctx);
+        self.inject_pending_counters_into_statement_child(&mut stmt.body, None, ctx);
     }
 
     fn exit_while_statement(
@@ -770,7 +700,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         stmt: &mut WhileStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, ctx);
+        self.inject_pending_counters_into_statement_child(&mut stmt.body, None, ctx);
     }
 
     fn exit_for_statement(
@@ -778,7 +708,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         stmt: &mut ForStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, ctx);
+        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
     }
 
     fn exit_for_in_statement(
@@ -786,7 +716,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         stmt: &mut ForInStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, ctx);
+        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
     }
 
     fn exit_for_of_statement(
@@ -794,7 +724,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         stmt: &mut ForOfStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, ctx);
+        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
     }
 
     fn enter_formal_parameter(
@@ -818,7 +748,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         member: &mut StaticMemberExpression<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        if self.track_optional_chain && member.optional && !self.in_ignored_subtree() {
+        if self.options.track_optional_chain && member.optional && !self.in_ignored_subtree() {
             self.wrap_optional_chain_link(&mut member.object, member.span, ctx);
         }
     }
@@ -828,7 +758,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         member: &mut ComputedMemberExpression<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        if self.track_optional_chain && member.optional && !self.in_ignored_subtree() {
+        if self.options.track_optional_chain && member.optional && !self.in_ignored_subtree() {
             self.wrap_optional_chain_link(&mut member.object, member.span, ctx);
         }
     }
@@ -841,7 +771,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         // Wrapping `object.method` in `_oc(...)` turns its Reference into a
         // plain function value, so the following `?.()` would call it without
         // `object` as `this`. Leave receiver-bound calls native.
-        if self.track_optional_chain
+        if self.options.track_optional_chain
             && call.optional
             && call.callee.get_member_expr().is_none()
             && !self.in_ignored_subtree()
