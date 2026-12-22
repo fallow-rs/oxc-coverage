@@ -183,7 +183,7 @@ struct CoverageRangeWithMode {
 struct CoverageContext<'a> {
     source_index: &'a SourceIndex,
     arm_ranges: &'a [V8CoverageRange],
-    /// Every V8 range, narrowest first.
+    /// Every V8 range, in the order of the records.
     container_ranges: &'a [CoverageRangeWithMode],
     container_index: &'a RangeIndex,
     /// Class member code.
@@ -208,7 +208,7 @@ impl CoverageContext<'_> {
     /// to the statement. That range then gives the count.
     fn count_for_statement(&self, loc: &Location) -> u32 {
         let (start, end) = self.location_utf16_span(loc);
-        self.first_container(start, |entry| {
+        self.narrowest_container(start, |entry| {
             let range = entry.range;
             let is_value =
                 entry.is_function && range.start_offset == start && range.end_offset <= end;
@@ -241,13 +241,13 @@ impl CoverageContext<'_> {
 
     /// The smallest range that contains `offset`, or ends there, and passes
     /// `test`.
-    fn first_container(
+    fn narrowest_container(
         &self,
         offset: u32,
         test: impl Fn(&CoverageRangeWithMode) -> bool,
     ) -> Option<CoverageRangeWithMode> {
         self.container_index
-            .first_containing(offset, |position| test(&self.container_ranges[position]))
+            .narrowest_containing(offset, |position| test(&self.container_ranges[position]))
             .map(|position| self.container_ranges[position])
     }
 
@@ -264,7 +264,7 @@ impl CoverageContext<'_> {
         end: u32,
         strict: bool,
     ) -> Option<CoverageRangeWithMode> {
-        self.first_container(start, |entry| {
+        self.narrowest_container(start, |entry| {
             let range = entry.range;
             range.start_offset <= start
                 && range.end_offset >= end
@@ -550,7 +550,7 @@ pub fn apply_v8_coverage_with_class_members(
         .flat_map(|function| function.ranges.iter().skip(1).copied())
         .collect();
     arm_ranges.sort_by_key(|r| r.start_offset);
-    let mut container_ranges: Vec<CoverageRangeWithMode> = functions
+    let container_ranges: Vec<CoverageRangeWithMode> = functions
         .iter()
         .flat_map(|function| {
             let initializer = match function.function_name.as_str() {
@@ -566,10 +566,7 @@ pub fn apply_v8_coverage_with_class_members(
             })
         })
         .collect();
-    container_ranges
-        .sort_by_key(|entry| entry.range.end_offset.saturating_sub(entry.range.start_offset));
-    let container_index =
-        RangeIndex::new(&container_ranges.iter().map(|entry| entry.range).collect::<Vec<_>>());
+    let container_index = RangeIndex::new(container_ranges.iter().map(|entry| entry.range));
     let to_members = |spans: &[(u32, u32)], code| {
         spans
             .iter()

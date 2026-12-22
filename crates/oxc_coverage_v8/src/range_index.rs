@@ -1,99 +1,67 @@
 use crate::V8CoverageRange;
 
-/// Finds the first range, in the given order, that contains a position and
-/// passes a test.
+/// Finds the narrowest range that contains an offset and passes a test.
 ///
 /// A script can have thousands of ranges, and each statement, function and
-/// branch arm needs a lookup. This is a segment tree over the range offsets. Each
-/// range is in the lists of the few nodes that together cover it, and a lookup
-/// reads the lists on the path from one leaf to the root.
+/// branch arm needs a lookup. The ranges are in order of their start, so a
+/// lookup begins at the last range that starts at or before the offset, and
+/// goes back from there.
 pub struct RangeIndex {
-    /// The start and end offsets of all ranges, sorted, without duplicates.
-    boundaries: Vec<u32>,
-    /// Two leaves per boundary: the offset itself, and the gap after it.
-    leaves: usize,
-    /// The list of node `n` is `ranks[list_starts[n]..list_starts[n + 1]]`.
-    list_starts: Vec<usize>,
-    /// Positions in the given order. Each list is in ascending order.
-    ranks: Vec<usize>,
+    ranges: Vec<IndexedRange>,
+}
+
+struct IndexedRange {
+    range: V8CoverageRange,
+    /// The position in the list that the index was made from.
+    position: usize,
+    /// The number of ranges up to and including the last earlier range that
+    /// ends after this one. The ranges between them end too early for each
+    /// offset that this range ends too early for.
+    skip_to: usize,
 }
 
 impl RangeIndex {
-    pub fn new(ranges: &[V8CoverageRange]) -> Self {
-        let mut boundaries: Vec<u32> =
-            ranges.iter().flat_map(|range| [range.start_offset, range.end_offset]).collect();
-        boundaries.sort_unstable();
-        boundaries.dedup();
-        let leaves = boundaries.len() * 2;
-
-        let nodes_of = |range: &V8CoverageRange| {
-            let leaf = |offset| leaves + 2 * boundaries.partition_point(|&other| other < offset);
-            CoveringNodes { first: leaf(range.start_offset), end: leaf(range.end_offset) + 1 }
-        };
-        let mut list_starts = vec![0; leaves * 2 + 1];
-        for node in ranges.iter().flat_map(nodes_of) {
-            list_starts[node + 1] += 1;
-        }
-        for node in 1..list_starts.len() {
-            list_starts[node] += list_starts[node - 1];
-        }
-        let mut next = list_starts.clone();
-        let mut ranks = vec![0; list_starts.last().copied().unwrap_or(0)];
-        for (rank, range) in ranges.iter().enumerate() {
-            for node in nodes_of(range) {
-                ranks[next[node]] = rank;
-                next[node] += 1;
+    pub fn new(ranges: impl Iterator<Item = V8CoverageRange>) -> Self {
+        let mut ranges: Vec<IndexedRange> = ranges
+            .enumerate()
+            .map(|(position, range)| IndexedRange { range, position, skip_to: 0 })
+            .collect();
+        ranges.sort_by_key(|entry| entry.range.start_offset);
+        for current in 0..ranges.len() {
+            let mut earlier = current;
+            while earlier > 0
+                && ranges[earlier - 1].range.end_offset <= ranges[current].range.end_offset
+            {
+                earlier = ranges[earlier - 1].skip_to;
             }
+            ranges[current].skip_to = earlier;
         }
-        Self { boundaries, leaves, list_starts, ranks }
+        Self { ranges }
     }
 
-    /// The position of the first range that contains `offset` and passes
-    /// `test`. The end of a range counts as a part of it here.
-    pub fn first_containing(&self, offset: u32, test: impl Fn(usize) -> bool) -> Option<usize> {
-        let leaf = match self.boundaries.binary_search(&offset) {
-            Ok(boundary) => 2 * boundary,
-            Err(next) if next == 0 || next == self.boundaries.len() => return None,
-            Err(next) => 2 * next - 1,
-        };
-        let mut best: Option<usize> = None;
-        let mut node = self.leaves + leaf;
-        while node > 0 {
-            let list = &self.ranks[self.list_starts[node]..self.list_starts[node + 1]];
-            best = list
-                .iter()
-                .copied()
-                .take_while(|&rank| best.is_none_or(|best| rank < best))
-                .find(|&rank| test(rank))
-                .or(best);
-            node /= 2;
-        }
-        best
-    }
-}
-
-/// The nodes that together cover the leaves from `first` to before `end`.
-struct CoveringNodes {
-    first: usize,
-    end: usize,
-}
-
-impl Iterator for CoveringNodes {
-    type Item = usize;
-
-    fn next(&mut self) -> Option<usize> {
-        while self.first < self.end {
-            if self.first % 2 == 1 {
-                self.first += 1;
-                return Some(self.first - 1);
+    /// The position of the narrowest range that contains `offset` and passes
+    /// `test`. The end of a range counts as a part of it here. Of two ranges
+    /// with the same width, the first one in the original list wins.
+    pub fn narrowest_containing(&self, offset: u32, test: impl Fn(usize) -> bool) -> Option<usize> {
+        let mut best: Option<(u32, usize)> = None;
+        let mut remaining = self.ranges.partition_point(|entry| entry.range.start_offset <= offset);
+        while remaining > 0 {
+            let IndexedRange { range, position, skip_to } = &self.ranges[remaining - 1];
+            // Each range from here on contains `offset` only when it is at
+            // least this wide.
+            if best.is_some_and(|(width, _)| offset - range.start_offset > width) {
+                break;
             }
-            if self.end % 2 == 1 {
-                self.end -= 1;
-                return Some(self.end);
+            if range.end_offset < offset {
+                remaining = *skip_to;
+                continue;
             }
-            self.first /= 2;
-            self.end /= 2;
+            let candidate = (range.end_offset - range.start_offset, *position);
+            if best.is_none_or(|best| candidate < best) && test(*position) {
+                best = Some(candidate);
+            }
+            remaining -= 1;
         }
-        None
+        best.map(|(_, position)| position)
     }
 }
