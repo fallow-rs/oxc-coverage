@@ -49,13 +49,12 @@ fn kernel_files() -> Vec<PathBuf> {
 fn manifest_lists_only_the_kernel_dependencies() {
     let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
         .expect("manifest");
-    let dependencies = manifest
-        .split("\n[dependencies]\n")
-        .nth(1)
-        .and_then(|rest| rest.split("\n[").next())
-        .expect("dependencies table");
-    let names: Vec<&str> = dependencies
-        .lines()
+    // `lines` accepts both line endings, so a Windows checkout with CRLF
+    // reads the same table.
+    let mut lines = manifest.lines();
+    assert!(lines.any(|line| line == "[dependencies]"), "dependencies table");
+    let names: Vec<&str> = lines
+        .take_while(|line| !line.starts_with('['))
         .filter_map(|line| line.split_once(" = ").map(|(name, _)| name.trim()))
         .collect();
     assert_eq!(names, ALLOWED_DEPENDENCIES);
