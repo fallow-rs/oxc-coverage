@@ -270,6 +270,9 @@ impl Collector {
     fn add_shape(&mut self, shape: Shape) -> usize {
         let candidates = self.shapes_by_path.entry(shape.coverage.path.clone()).or_default();
         if let Some(&known) = candidates.iter().find(|&&id| self.shapes[id].hash == shape.hash) {
+            // The hash does not cover the comments of the original source. A
+            // rerun can have other ignore comments around the same code.
+            self.shapes[known] = shape;
             return known;
         }
         let id = self.shapes.len();
@@ -349,21 +352,20 @@ impl Collector {
         let payload: V8Payload<'_> = serde_json::from_slice(data).map_err(CollectorError::Json)?;
         for script in payload.result {
             let key = (script.url.into_owned(), script.is_extended_context);
-            let index = match self.script_index.get(&key) {
-                Some(index) => *index,
-                None => {
-                    let index = resolve(&key.0)?.map(|path| {
-                        self.scripts.push(V8Script {
-                            path,
-                            is_extended_context: script.is_extended_context,
-                            start_offset: 0,
-                            functions: Vec::new(),
-                        });
-                        self.scripts.len() - 1
+            let index = if let Some(index) = self.script_index.get(&key) {
+                *index
+            } else {
+                let index = resolve(&key.0)?.map(|path| {
+                    self.scripts.push(V8Script {
+                        path,
+                        is_extended_context: script.is_extended_context,
+                        start_offset: 0,
+                        functions: Vec::new(),
                     });
-                    self.script_index.insert(key, index);
-                    index
-                }
+                    self.scripts.len() - 1
+                });
+                self.script_index.insert(key, index);
+                index
             };
             let Some(index) = index else { continue };
             let functions: Vec<V8FunctionCoverage> =
@@ -607,7 +609,7 @@ mod tests {
         let (mut collector, hash) = collector_with(&source);
         let counters = payload(&hash, "[0,1,2,3,4,5,6,7,8,9,10]");
         for _ in 0..2 {
-            assert!(collector.add_counters(&counters).expect("valid counters").is_empty());
+            assert_eq!(collector.add_counters(&counters).expect("valid"), Vec::<String>::new());
         }
         collector.finish_group().expect("the group is valid");
 
@@ -634,9 +636,35 @@ mod tests {
 
         let mut other = Collector::default();
         other.import_shape(&exported).expect("the export is valid");
-        assert!(other.add_counters(&payload(&hash, "[3]")).expect("valid").is_empty());
+        let unknown = other.add_counters(&payload(&hash, "[3]")).expect("valid");
+        assert_eq!(unknown, Vec::<String>::new());
         other.finish_group().expect("the group is valid");
         assert_eq!(other.take_total(&[PATH.to_string()])[PATH].s["0"], 3);
+    }
+
+    #[test]
+    fn a_rerun_uses_the_new_ignore_comments_of_the_original_source() {
+        let mut collector = Collector::default();
+        let mut statements = |comment: &str| {
+            let map = serde_json::json!({
+                "version": 3,
+                "names": [],
+                "sources": [PATH],
+                "sourcesContent": [format!("a();\n{comment}\nb();")],
+                "mappings": "AAAA;AAEA",
+            });
+            let mut options = InstrumentOptions::default();
+            options.input_source_map = Some(map.to_string());
+            let (_, shape) = collector
+                .instrument("a();\nb();", PATH, &mut options)
+                .expect("the source is valid");
+            collector.add_untested(shape);
+            collector.finish_group().expect("the group is valid");
+            collector.take_total(&[PATH.to_string()])[PATH].s.len()
+        };
+        assert_eq!(statements("// a comment"), 2);
+        assert_eq!(statements("/* istanbul ignore start */"), 1);
+        assert_eq!(statements("// a comment"), 2);
     }
 
     #[test]

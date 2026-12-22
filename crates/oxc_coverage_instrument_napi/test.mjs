@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as vitestCoverage from '@vitest/istanbul-lib-coverage';
 import { writeReports } from './vitest-provider/reports.mjs';
+import { moduleSourceMap } from './vitest-provider/source-map.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const { createCoverageMap } = libCoverage;
@@ -3112,6 +3113,17 @@ globalThis.__result = {
   assert.throws(() => mergeCoverageMaps(['{not json']), /coverage/i);
   assert.equal(supportsHtmlReport(), !process.env.NAPI_RS_FORCE_WASI);
   console.log('  [PASS] mergeCoverageMaps matches istanbul-lib-coverage');
+}
+
+// A source map can name its sources by path, by `sourceRoot`, and by file URL.
+{
+  const module = join(tmpdir(), 'src', 'f.js');
+  const sources = (map) => JSON.parse(moduleSourceMap({ mappings: 'AAAA', ...map }, module)).sources;
+  assert.deepEqual(sources({ sources: ['f.ts?x=1'] }), [join(tmpdir(), 'src', 'f.ts')]);
+  assert.deepEqual(sources({ sources: ['f.ts'], sourceRoot: '../lib' }), [join(tmpdir(), 'lib', 'f.ts')]);
+  const url = pathToFileURL(join(tmpdir(), 'a b.ts')).href;
+  assert.deepEqual(sources({ sources: [url] }), [join(tmpdir(), 'a b.ts')]);
+  console.log('  [PASS] Vitest provider source map paths');
 }
 
 // The reports of the Vitest provider. The WebAssembly binding has no HTML

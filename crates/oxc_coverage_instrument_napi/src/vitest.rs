@@ -83,6 +83,10 @@ impl CoverageCollector {
     }
 
     /// Instrument a module that Vite transformed, and keep its location maps.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the module has a syntax error.
     #[napi]
     pub fn instrument(
         &mut self,
@@ -103,12 +107,20 @@ impl CoverageCollector {
     }
 
     /// The location maps of a module as a string for `importShape`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the location maps cannot be written as JSON.
     #[napi]
     pub fn export_shape(&self, shape: u32) -> napi::Result<Option<String>> {
         self.collector.export_shape(shape as usize).map_err(generic_failure)
     }
 
     /// Add location maps from `exportShape`. Returns their id.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `exported` does not come from `exportShape`.
     #[napi]
     pub fn import_shape(&mut self, exported: String) -> napi::Result<u32> {
         let shape = self.collector.import_shape(&exported).map_err(generic_failure)?;
@@ -118,6 +130,11 @@ impl CoverageCollector {
     /// Add the counters that a worker wrote as UTF-8 JSON:
     /// `{ [path]: { hash, s, f, b } }`, with the counters as arrays in id
     /// order. Returns the paths of files that the collector does not know.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `data` is not counter JSON, or when the counters of a
+    /// file do not fit its location maps.
     #[napi]
     pub fn add_counters(&mut self, data: Uint8Array) -> napi::Result<Vec<String>> {
         self.collector.add_counters(&data).map_err(generic_failure)
@@ -131,6 +148,11 @@ impl CoverageCollector {
 
     /// Add the V8 coverage that a worker wrote as UTF-8 JSON. `resolvePath`
     /// gives the file of a script URL, or `null` to leave the script out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `data` is not V8 coverage JSON, or the error of
+    /// `resolvePath`.
     #[napi]
     pub fn add_v8_coverage(
         &mut self,
@@ -162,6 +184,10 @@ impl CoverageCollector {
     }
 
     /// Convert the V8 coverage of a script, given the code that V8 ran.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `source` has a syntax error.
     #[napi]
     pub fn convert_v8_script(
         &mut self,
@@ -175,6 +201,10 @@ impl CoverageCollector {
     }
 
     /// Add a file that no test loaded, given the code that V8 would run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `source` has a syntax error.
     #[napi]
     pub fn add_untested_v8(
         &mut self,
@@ -189,6 +219,10 @@ impl CoverageCollector {
 
     /// End a group of coverage. Call it for each project and environment,
     /// because these can transform one file in different ways.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a file cannot be merged.
     #[napi]
     pub fn finish_group(&mut self) -> napi::Result<()> {
         self.collector.finish_group().map_err(generic_failure)
@@ -202,6 +236,10 @@ impl CoverageCollector {
 
     /// Return the coverage map of `files` as JSON and start a new run. The
     /// location maps stay for a rerun.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the coverage map cannot be written as JSON.
     #[napi]
     pub fn finish(&mut self, files: Vec<String>) -> napi::Result<String> {
         let total = self.collector.take_total(&files);

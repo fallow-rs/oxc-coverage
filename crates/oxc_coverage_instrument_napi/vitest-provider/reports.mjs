@@ -16,6 +16,9 @@ const isInside = (root, path) => {
   return !fromRoot.startsWith('..') && !isAbsolute(fromRoot);
 };
 
+/** With `file: '-'`, the JavaScript reporters write to the terminal. */
+const isInDirectory = (file) => file !== '-' && !isAbsolute(file);
+
 function writeText(run, file, contents) {
   const path = join(run.directory, file);
   mkdirSync(dirname(path), { recursive: true });
@@ -25,7 +28,7 @@ function writeText(run, file, contents) {
 /** A native reporter that writes one file. */
 const nativeFile = (format, defaultFile, supported) => (run, options) => {
   const { file = defaultFile, projectRoot = run.projectRoot } = options;
-  if (!hasOnly(options, supported) || isAbsolute(file)) return false;
+  if (!hasOnly(options, supported) || !isInDirectory(file)) return false;
   // The native reports keep an absolute path for a file outside the root.
   if (projectRoot && !run.files.every((path) => isInside(projectRoot, path))) return false;
   writeText(run, file, binding.createReport(run.json, format, { rootDir: projectRoot }));
@@ -64,7 +67,7 @@ function writeHtml(run, options) {
 const NATIVE_REPORTERS = {
   json(run, options) {
     const { file = 'coverage-final.json' } = options;
-    if (!hasOnly(options, ['file']) || isAbsolute(file)) return false;
+    if (!hasOnly(options, ['file']) || !isInDirectory(file)) return false;
     writeText(run, file, run.json);
     return true;
   },
