@@ -31,6 +31,14 @@
 //! printer copies the text and does not walk a node for each map entry. A
 //! program that declares a root binding named `JSON` gets the data as an
 //! object literal.
+//!
+//! The setup reads globals of the host: `globalThis`, `global`, `self`,
+//! `Object` and `Array`. A program can shadow each name with a root binding.
+//! A lexical binding is in its temporal dead zone when the setup runs, and a
+//! `var` or a function of a script replaces the property of the global object.
+//! The setup reads no shadowed name. It leaves a shadowed name out of the chain
+//! that finds the global object, and it gets `Object` and `Array` from the
+//! `constructor` property of a literal.
 
 use std::borrow::Cow;
 
@@ -46,7 +54,7 @@ use oxc_syntax::{
     },
     reference::{Reference, ReferenceFlags},
     scope::{ScopeFlags, ScopeId},
-    symbol::SymbolFlags,
+    symbol::{SymbolFlags, SymbolId},
 };
 
 use super::bindings::{Binding, SetupBindings};
@@ -232,7 +240,7 @@ impl<'a, 's> SetupBuilder<'a, 's> {
         body.push(n.var(path, Some(n.string(inputs.path))));
         body.push(n.var(hash, Some(n.string(inputs.hash))));
         body.push(n.var(gcv, Some(n.string(inputs.coverage_variable))));
-        let global = self.global_object(scope);
+        let global = self.global_object(function, scope);
         body.push(n.var(coverage, Some(global)));
 
         body.push(n.var(data, Some(self.coverage_data(inputs.coverage_json, coverage, scope))));
@@ -330,11 +338,26 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     }
 
     /// `typeof globalThis !== "undefined" ? globalThis : ...`, then `global`,
-    /// then `self`, then `this`.
-    fn global_object(&mut self, scope: ScopeId) -> Expression<'a> {
+    /// then `self`, then `this`. The chain has no name that the program
+    /// shadows.
+    ///
+    /// `this` is `undefined` in strict code. When the program shadows
+    /// `globalThis`, the last operand is thus
+    /// `this || cov_fn.constructor("return this")()`. A content security policy
+    /// without `unsafe-eval` rejects that call. The call runs only in strict
+    /// code, and only when the host has none of the names in the chain.
+    fn global_object(&mut self, function: Binding<'a>, scope: ScopeId) -> Expression<'a> {
         let n = self.nodes;
         let mut selected = Expression::new_this_expression(SPAN, &n.ast);
+        if self.is_shadowed("globalThis") {
+            let function_constructor = n.member(self.read(function, scope), "constructor");
+            let global_getter = n.call(function_constructor, [n.string("return this")]);
+            selected = n.logical(selected, LogicalOperator::Or, n.call(global_getter, []));
+        }
         for name in ["self", "global", "globalThis"] {
+            if self.is_shadowed(name) {
+                continue;
+            }
             let operand = self.global(name, scope);
             let type_of =
                 Expression::new_unary_expression(SPAN, UnaryOperator::Typeof, operand, &n.ast);
@@ -345,6 +368,28 @@ impl<'a, 's> SetupBuilder<'a, 's> {
                 Expression::new_conditional_expression(SPAN, defined, value, selected, &n.ast);
         }
         selected
+    }
+
+    /// The `Object` constructor of the host: `Object`, or `({}).constructor`
+    /// when the program shadows that name.
+    fn object_constructor(&mut self, scope: ScopeId) -> Expression<'a> {
+        if !self.is_shadowed("Object") {
+            return self.global("Object", scope);
+        }
+        let ast = &self.nodes.ast;
+        let literal = Expression::new_object_expression(SPAN, ArenaVec::new_in(ast), ast);
+        self.nodes.member(literal, "constructor")
+    }
+
+    /// The `Array` constructor of the host: `Array`, or `[].constructor` when
+    /// the program shadows that name.
+    fn array_constructor(&mut self, scope: ScopeId) -> Expression<'a> {
+        if !self.is_shadowed("Array") {
+            return self.global("Array", scope);
+        }
+        let ast = &self.nodes.ast;
+        let literal = Expression::new_array_expression(SPAN, ArenaVec::new_in(ast), ast);
+        self.nodes.member(literal, "constructor")
     }
 
     /// The truthy-value helper. It counts a value that is truthy and, as in
@@ -370,16 +415,16 @@ impl<'a, 's> SetupBuilder<'a, 's> {
         let temp_target = self.write_target(temp, scope);
         body.push(n.assign(temp_target, self.read(val, scope)));
 
-        let is_array = n.member(self.global("Array", scope), "isArray");
+        let is_array = n.member(self.array_constructor(scope), "isArray");
         let not_array = n.not(n.call(is_array, [self.read(temp, scope)]));
         let length = n.member(self.read(temp, scope), "length");
         let filled_array = n.logical(not_array, LogicalOperator::Or, length);
 
-        let get_prototype = n.member(self.global("Object", scope), "getPrototypeOf");
+        let get_prototype = n.member(self.object_constructor(scope), "getPrototypeOf");
         let prototype = n.call(get_prototype, [self.read(temp, scope)]);
-        let object_prototype = n.member(self.global("Object", scope), "prototype");
+        let object_prototype = n.member(self.object_constructor(scope), "prototype");
         let not_plain = n.binary(prototype, BinaryOperator::StrictInequality, object_prototype);
-        let values = n.member(self.global("Object", scope), "values");
+        let values = n.member(self.object_constructor(scope), "values");
         let values = n.call(values, [self.read(temp, scope)]);
         let value_count = n.member(values, "length");
         let filled_object = n.logical(not_plain, LogicalOperator::Or, value_count);
@@ -460,7 +505,7 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     /// `Object.prototype.hasOwnProperty.call(coverage[gcv], path)`
     fn has_own_property(&mut self, slot: FileSlot<'a>) -> Expression<'a> {
         let n = self.nodes;
-        let prototype = n.member(self.global("Object", slot.scope), "prototype");
+        let prototype = n.member(self.object_constructor(slot.scope), "prototype");
         let has_own = n.member(prototype, "hasOwnProperty");
         let call = n.member(has_own, "call");
         let store = n.index(self.read(slot.coverage, slot.scope), self.read(slot.gcv, slot.scope));
@@ -471,7 +516,7 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     /// enumerable: true, writable: true, configurable: true });`
     fn define_file_slot(&mut self, slot: FileSlot<'a>, data: Binding<'a>) -> Statement<'a> {
         let n = self.nodes;
-        let define = n.member(self.global("Object", slot.scope), "defineProperty");
+        let define = n.member(self.object_constructor(slot.scope), "defineProperty");
         let store = n.index(self.read(slot.coverage, slot.scope), self.read(slot.gcv, slot.scope));
         let mut properties = ArenaVec::with_capacity_in(4, &n.ast);
         properties.push(n.property("value", self.read(data, slot.scope)));
@@ -558,24 +603,35 @@ impl<'a, 's> SetupBuilder<'a, 's> {
         )
     }
 
-    /// The value binding of the program that shadows the global `name` in a
-    /// setup function, if any. A setup function declares no binding with the
-    /// name of a global it reads.
-    fn program_binding(&self, name: &'static str) -> Option<Binding<'a>> {
+    /// The root binding of the program with the name `name`, if it is a value.
+    /// A setup function declares no binding with the name of a global it reads.
+    fn program_binding(&self, name: &'static str) -> Option<SymbolId> {
         self.scoping
             .get_root_binding(Ident::from(name))
             .filter(|&symbol| self.scoping.symbol_flags(symbol).can_be_referenced_by_value())
-            .map(|symbol| Binding { name, symbol })
     }
 
-    /// Read a global such as `Object`. The reference resolves to a binding of
-    /// the program with that name when one exists, as it does in the printed
-    /// code, and is unresolved otherwise.
+    /// True when the program hides the global `name` from the setup.
+    ///
+    /// A TypeScript `declare` statement describes a global and declares no
+    /// binding at run time, but its symbol stays in the scoping after the
+    /// TypeScript transform. One symbol can have several declarations, so each
+    /// one is tested.
+    fn is_shadowed(&self, name: &'static str) -> bool {
+        let exists_at_run_time =
+            |flags: SymbolFlags| flags.can_be_referenced_by_value() && !flags.is_ambient();
+        self.program_binding(name).is_some_and(|symbol| {
+            match self.scoping.symbol_redeclarations(symbol) {
+                [] => exists_at_run_time(self.scoping.symbol_flags(symbol)),
+                declarations => declarations.iter().any(|it| exists_at_run_time(it.flags)),
+            }
+        })
+    }
+
+    /// Read a global of the host. The program does not shadow `name`, so the
+    /// reference is unresolved.
     fn global(&mut self, name: &'static str, scope: ScopeId) -> Expression<'a> {
         let n = self.nodes;
-        if let Some(binding) = self.program_binding(name) {
-            return self.read(binding, scope);
-        }
         let reference = self.scoping.create_reference(Reference::new(
             NodeId::DUMMY,
             scope,

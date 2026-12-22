@@ -31,6 +31,9 @@ struct Case {
     options: InstrumentOptions,
 }
 
+/// A program that declares every global the setup and its helpers read.
+const SHADOWED_GLOBALS: &str = "const globalThis = 1, global = 2, self = 3, Object = 4, Array = 5, JSON = 6;\nconst both = (a) => a || 0;\nboth(1);";
+
 fn cases() -> Vec<Case> {
     let default = InstrumentOptions::default;
     vec![
@@ -69,6 +72,11 @@ fn cases() -> Vec<Case> {
         Case {
             name: "program bindings named like the globals of the setup",
             source: "var Object = globalThis.Object, Array = globalThis.Array;\nconst self = 1, global = 2, JSON = 3;\nconst both = (a) => a || self || global || JSON;",
+            options: default().with_report_logic(true),
+        },
+        Case {
+            name: "program bindings named like every global of the setup",
+            source: SHADOWED_GLOBALS,
             options: default().with_report_logic(true),
         },
         Case {
@@ -253,6 +261,43 @@ fn returned_scoping_equals_a_new_semantic_pass() {
         let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
         assert_eq!(maintained, semantic_facts(&program, &rebuilt), "{}", case.name);
     }
+}
+
+#[test]
+fn no_setup_reference_resolves_to_a_binding_of_the_program() {
+    let allocator = Allocator::default();
+    let options = InstrumentOptions::default().with_report_logic(true);
+    let (_, result) = instrument_as_host(&allocator, SHADOWED_GLOBALS, "__proto__", &options);
+    for name in ["globalThis", "global", "self", "Object", "Array", "JSON"] {
+        let symbol =
+            result.scoping.get_root_binding(name.into()).expect("the program declares the name");
+        assert_eq!(result.scoping.get_resolved_reference_ids(symbol).len(), 0, "{name}");
+    }
+}
+
+/// A `declare` statement describes the host global, so the setup still reads
+/// it. The symbol of the statement stays in the scoping of the TypeScript
+/// transform.
+#[test]
+fn a_typescript_declare_statement_does_not_shadow_a_global() {
+    let allocator = Allocator::default();
+    let source = "declare const globalThis: { answer: number };\nconsole.log(1);";
+    let mut parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    let lowered = Transformer::new(&allocator, Path::new("a.ts"), &TransformOptions::default())
+        .build_with_scoping(scoping, &mut parsed.program);
+    let result = instrument_program(
+        &allocator,
+        &mut parsed.program,
+        lowered.scoping,
+        source,
+        "a.ts",
+        &InstrumentOptions::default(),
+    )
+    .expect("instrument the program");
+
+    let unresolved = result.scoping.root_unresolved_references();
+    assert_eq!(unresolved.get("globalThis").map(|references| references.len()), Some(2));
 }
 
 /// The conformance corpus has the constructs that get a counter. Each of them

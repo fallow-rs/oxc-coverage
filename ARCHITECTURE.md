@@ -44,6 +44,8 @@ and traverse crates only.
   start of the program body, after the hashbang and the directives. The
   coverage object is one template literal that `JSON.parse` reads, so the size
   of the setup AST does not grow with the number of counters.
+  The setup reads host globals such as `globalThis`. It reads none that the
+  program shadows with a root binding.
 
 Each generated identifier is a reference to a declared symbol, and each
 generated function and block has a scope. The scoping stays valid for the

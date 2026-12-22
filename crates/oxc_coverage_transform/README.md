@@ -46,6 +46,13 @@ adds the escapes that a template literal needs. A host whose serializer wrote
 no backslash, backtick, `$`, or carriage return uses
 `CoverageJson::without_template_escapes` and saves that pass.
 
+The setup finds the global object through `globalThis`, `global`, `self`, and
+then `this`. It leaves out each name that the program declares as a root
+binding. When the program declares `globalThis`, the last step is
+`this || cov_fn.constructor("return this")()`. That call needs `unsafe-eval`
+under a content security policy. It runs only in strict code, on a host that
+has none of the other names.
+
 `tests/host_contract.rs` runs these steps. `tests/bundler_pipeline.rs` runs
 them after a TypeScript transform, as a bundler does. `benches/ast_kernel.rs`
 measures them. `PROPOSAL.md` describes the part that can move into Oxc.
