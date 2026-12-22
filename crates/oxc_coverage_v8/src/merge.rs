@@ -183,17 +183,15 @@ impl Arena {
             {
                 continue;
             }
-            while stack.len() > 1 {
-                let (top, _) = *stack.last().expect("stack holds the open ranges");
-                if range.end_offset <= self.trees[top].end {
-                    break;
-                }
+            while stack.len() > 1
+                && stack.last().is_some_and(|&(top, _)| self.trees[top].end <= range.start_offset)
+            {
                 stack.pop();
             }
             let (parent, parent_count) = *stack.last().expect("stack holds the root range");
-            if let Some(&prev_child) = self.trees[parent].children.last()
-                && self.trees[prev_child].end > range.start_offset
-            {
+            // A crossing range closes no open range, so a later range can still
+            // nest in the range that it crosses.
+            if range.end_offset > self.trees[parent].end {
                 continue;
             }
             let node =

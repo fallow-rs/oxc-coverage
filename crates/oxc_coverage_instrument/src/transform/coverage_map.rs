@@ -237,6 +237,11 @@ impl CoverageTransform<'_, '_> {
         let mut source = None;
         let mut arms = Vec::with_capacity(surviving_locs.len());
         for loc in surviving_locs {
+            // An implicit `else` without a location matches only another one.
+            if loc.start.line == 0 {
+                arms.push(location_parts(loc));
+                continue;
+            }
             let (arm_source, mapped) = remapper.remap_location(loc)?;
             if *source.get_or_insert(arm_source) != arm_source {
                 return None;
@@ -277,7 +282,14 @@ impl CoverageTransform<'_, '_> {
                 },
                 |span| self.span_to_location(span),
             );
-            if gate_arms && arm.location_span.is_some() && !self.location_maps(&loc) {
+            // The implicit `else` of an `if` has no location, so in eager mode it
+            // stays only with a mapped consequent, as on the deferred path.
+            let survives = if arm.location_span.is_some() {
+                self.location_maps(&loc)
+            } else {
+                self.eager_remapper.is_none() || !surviving_locs.is_empty()
+            };
+            if gate_arms && !survives {
                 path_indices.push(None);
                 continue;
             }

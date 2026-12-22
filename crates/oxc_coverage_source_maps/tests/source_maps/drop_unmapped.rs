@@ -7,7 +7,7 @@ use oxc_coverage_source_maps::{
     RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map_with_options,
     remap_coverage_with_options,
 };
-use oxc_coverage_types::{FunctionIdentity, Location, Position};
+use oxc_coverage_types::{BranchEntry, FunctionIdentity, Location, Position};
 
 use crate::fixtures::{SRC_PATH, loc, mixed_mapped_file_coverage, one_line_identity_map};
 
@@ -115,6 +115,30 @@ fn drop_unmapped_drops_whole_branch_when_no_arms_survive() {
     assert!(!remapped.b.contains_key("drop_no_arms"), "matching `b` slot drops with the branch");
     let b_t = remapped.b_t.as_ref().expect("bT exists for the surviving branches");
     assert!(!b_t.contains_key("drop_no_arms"), "matching `bT` slot drops with the branch");
+}
+
+#[test]
+fn drop_unmapped_drops_an_if_with_only_an_implicit_else_left() {
+    // Istanbul gives an implicit `else` an empty location. `transformer.js`
+    // keeps that arm only after a mapped arm.
+    let mut fc = mixed_mapped_file_coverage();
+    for (id, arm_line) in [("mapped", 1), ("unmapped", 2)] {
+        let branch = BranchEntry {
+            loc: loc(arm_line, 0, arm_line, 10),
+            line: arm_line,
+            branch_type: "if".to_string(),
+            locations: vec![loc(arm_line, 0, arm_line, 10), loc(0, 0, 0, 0)],
+        };
+        fc.branch_map.insert(id.to_string(), branch);
+        fc.b.insert(id.to_string(), vec![1, 2]);
+    }
+
+    let opts = RemapOptions { drop_unmapped: true };
+    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+
+    assert_eq!(remapped.b.get("mapped"), Some(&vec![1, 2]));
+    assert!(!remapped.branch_map.contains_key("unmapped"));
+    assert!(!remapped.b.contains_key("unmapped"));
 }
 
 #[test]

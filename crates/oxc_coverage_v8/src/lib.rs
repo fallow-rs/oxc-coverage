@@ -45,7 +45,10 @@ mod source_map_url;
 use std::collections::BTreeMap;
 
 use oxc_coverage_types::{FileCoverage, Location};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Serialize,
+    de::{Error, Unexpected, Visitor},
+};
 
 use crate::range_index::RangeIndex;
 use crate::source_index::SourceIndex;
@@ -84,7 +87,40 @@ pub struct V8CoverageRange {
     #[serde(rename = "endOffset")]
     pub end_offset: u32,
     /// Hit count. Zero means the range was reachable but never executed.
+    /// A merge of several runs can give a larger count, which becomes
+    /// `u32::MAX`.
+    #[serde(deserialize_with = "deserialize_saturating_count")]
     pub count: u32,
+}
+
+fn deserialize_saturating_count<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct CountVisitor;
+
+    impl Visitor<'_> for CountVisitor {
+        type Value = u32;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an integer")
+        }
+
+        fn visit_u64<E: Error>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(u32::try_from(value).unwrap_or(u32::MAX))
+        }
+
+        // `serde_json` reads an integer above `u64::MAX` as a float.
+        fn visit_f64<E: Error>(self, value: f64) -> Result<Self::Value, E> {
+            if value > f64::from(u32::MAX) && value.fract() == 0.0 {
+                Ok(u32::MAX)
+            } else {
+                Err(E::invalid_type(Unexpected::Float(value), &self))
+            }
+        }
+    }
+
+    deserializer.deserialize_u32(CountVisitor)
 }
 
 /// The distance in UTF-16 code units within which a V8 range end can still
@@ -189,6 +225,8 @@ struct CoverageContext<'a> {
     /// Class member code.
     member_spans: &'a [MemberSpan],
     wrapper_length_utf16: u32,
+    /// The end offset of the source, in the coordinates of the V8 ranges.
+    script_end: u32,
 }
 
 impl CoverageContext<'_> {
@@ -204,29 +242,29 @@ impl CoverageContext<'_> {
     /// of the statement, as in `const f = () => 1`. Its count is the number of
     /// calls, not the number of times that the statement ran.
     ///
-    /// A script that is one statement has only its own range, which is equal
-    /// to the statement. That range then gives the count.
+    /// The range of the script is not a value: a script can be one statement.
+    /// V8 leaves out the script record when the script did not run after the
+    /// last reset of the counters. A statement with no other range then gets 0.
     fn count_for_statement(&self, loc: &Location) -> u32 {
         let (start, end) = self.location_utf16_span(loc);
+        // An empty span is in a range that ends at the span.
+        let head_end = end.min(start.saturating_add(1));
         self.narrowest_container(start, |entry| {
             let range = entry.range;
-            let is_value =
-                entry.is_function && range.start_offset == start && range.end_offset <= end;
+            let is_script = range.start_offset <= self.wrapper_length_utf16
+                && range.end_offset >= self.script_end;
+            let is_value = entry.is_function
+                && !is_script
+                && range.start_offset == start
+                && range.end_offset <= end;
             range.start_offset <= start
-                && range.end_offset > start
+                && range.end_offset >= head_end
                 && !is_value
                 && entry
                     .initializer
                     .is_none_or(|initializer| self.initializer_runs(initializer, range, start, end))
         })
-        .map_or_else(|| self.count_for_location(loc), |entry| entry.range.count)
-    }
-
-    /// The count of the smallest range that contains the location. A range
-    /// from a function-only record counts too.
-    fn count_for_location(&self, loc: &Location) -> u32 {
-        let (start, end) = self.location_utf16_span(loc);
-        self.smallest_container(start, end, false).map_or(0, |entry| entry.range.count)
+        .map_or(0, |entry| entry.range.count)
     }
 
     /// The count of the function with the given body.
@@ -590,6 +628,9 @@ pub fn apply_v8_coverage_with_class_members(
         container_index: &container_index,
         member_spans: &member_spans,
         wrapper_length_utf16,
+        script_end: source_index
+            .byte_to_utf16(u32::try_from(source.len()).unwrap_or(u32::MAX))
+            .saturating_add(wrapper_length_utf16),
     };
 
     apply_statement_counts(file_coverage, &context);

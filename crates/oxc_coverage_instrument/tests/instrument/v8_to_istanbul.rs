@@ -459,6 +459,17 @@ fn real_v8_ternary_after_early_return() {
 }
 
 #[test]
+fn real_v8_sample_without_a_script_record() {
+    // V8 leaves out the record of a script that did not run after the last counter reset. The calls of
+    // `g` do not run the statement that defines it.
+    let source = "var g = (a) => (b) => a;";
+    let functions =
+        [function("g", vec![range(8, 23, 1)], true), function("", vec![range(15, 23, 2)], true)];
+    let fc = v8_to_istanbul(source, "sample.js", &functions, 0).unwrap();
+    assert_eq!(fc.s.values().copied().collect::<Vec<_>>(), [0, 1, 2]);
+}
+
+#[test]
 fn real_v8_logical_assignment() {
     // V8 has no range for the right side of a logical assignment, so that arm stays 0. Istanbul does not instrument a logical assignment.
     assert_real_v8_branches(
