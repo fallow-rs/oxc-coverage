@@ -141,7 +141,15 @@ fn prune_single_source_unmapped(coverage: &mut FileCoverage, ctx: &mut RemapCont
         let mut indices = Vec::new();
         let mut locations = Vec::new();
         for (index, arm) in branch.locations.iter_mut().enumerate() {
-            if try_remap_single_source_location(arm, ctx) {
+            // The implicit `else` of an `if` has no location. It stays only
+            // with a mapped consequent, or a branch would survive with no
+            // location in the original source.
+            let survives = if location_is_unknown(arm) {
+                branch.branch_type == "if" && !indices.is_empty()
+            } else {
+                try_remap_single_source_location(arm, ctx)
+            };
+            if survives {
                 indices.push(index);
                 locations.push(arm.clone());
             }

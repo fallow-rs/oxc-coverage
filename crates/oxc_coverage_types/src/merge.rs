@@ -33,7 +33,7 @@ const UNKNOWN_COLUMN: u32 = u32::MAX;
 /// that copy the field order, renames and skipped fields of the crate's types,
 /// so no text in the output (an id named `column`, an `inputSourceMap`) is
 /// ever rewritten. Internally the unknown column is `u32::MAX`, so a real
-/// column of `u32::MAX` reads as unknown.
+/// column of `u32::MAX` or more reads as `u32::MAX - 1`.
 #[derive(Debug, Clone, Default)]
 pub struct MergeableCoverageMap {
     files: CoverageMap,
@@ -220,8 +220,11 @@ impl<'de> Deserialize<'de> for MergeableCoverageMap {
         }
         for_each_position(&mut value, &mut |position| {
             let known_line = position.get("line").and_then(Value::as_u64).is_some_and(|n| n != 0);
-            if known_line && position.get("column").is_none_or(Value::is_null) {
+            let column = position.get("column");
+            if known_line && column.is_none_or(Value::is_null) {
                 position.insert("column".to_owned(), UNKNOWN_COLUMN.into());
+            } else if column.and_then(Value::as_f64).is_some_and(|n| n >= UNKNOWN_COLUMN.into()) {
+                position.insert("column".to_owned(), (UNKNOWN_COLUMN - 1).into());
             }
         });
         let files = serde_json::from_value(value).map_err(D::Error::custom)?;

@@ -479,6 +479,40 @@ fn compose_drops_all_arms_unmapped_branch_and_renumbers() {
 }
 
 #[test]
+fn compose_drops_an_if_with_only_an_implicit_else_left() {
+    // The Istanbul profile gives an implicit `else` no location. When the `if`
+    // itself is unmapped, that arm alone must not keep the branch.
+    let generated = "if (a) {\n  b();\n}\nc();\n";
+    let options = InstrumentOptions {
+        compat: Some(CompatProfile::Istanbul),
+        input_source_map: Some(line_anchored_partial_map(&[2, 4], 4, generated)),
+        compose_input_source_map: true,
+        ..InstrumentOptions::default()
+    };
+    let eager = instrument(generated, "mod.ts", &options).unwrap();
+
+    assert_eq!(eager.coverage_map.statement_map.len(), 2, "both calls remap");
+    assert!(eager.coverage_map.branch_map.is_empty());
+    assert_no_dangling_branch_counters(&eager);
+}
+
+#[test]
+fn compose_merges_ifs_with_an_implicit_else() {
+    let generated = "if (a) b(); if (c) d();\n";
+    let options = InstrumentOptions {
+        compat: Some(CompatProfile::Istanbul),
+        input_source_map: Some(line_anchored_map(1, generated)),
+        compose_input_source_map: true,
+        ..InstrumentOptions::default()
+    };
+    let eager = instrument(generated, "mod.ts", &options).unwrap();
+
+    assert_eq!(eager.coverage_map.branch_map.len(), 1, "both ifs remap to the full line");
+    assert_eq!(eager.coverage_map.b["0"].len(), 2);
+    assert!(!eager.code.contains(".b[1]"));
+}
+
+#[test]
 fn compose_cross_type_branch_fold_keeps_optional_chain_helper() {
     // A logical chain and an optional-chain link on one anchored line fold
     // onto a single entry, and the fold key ignores branch_type (matching

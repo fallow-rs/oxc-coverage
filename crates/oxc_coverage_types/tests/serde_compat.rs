@@ -134,6 +134,36 @@ fn null_scalar_counters_deserialize_as_zero() {
 }
 
 #[test]
+fn numbers_outside_the_u32_range_are_clamped() {
+    // JavaScript counters are doubles, and `istanbul-lib-source-maps` writes
+    // `column: -1` for some empty spans.
+    let json = r#"{
+        "path": "a.js",
+        "statementMap": {"0": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": -1}}},
+        "fnMap": {}, "branchMap": {},
+        "s": {"0": 5000000000}, "f": {"0": 1e+21},
+        "b": {"0": [4294967296, -1, -1e+21]}
+    }"#;
+
+    let coverage = FileCoverage::from_json(json).expect("out-of-range numbers parse");
+
+    assert_eq!(coverage.statement_map["0"].end.column, 0);
+    assert_eq!(coverage.s["0"], u32::MAX);
+    assert_eq!(coverage.f["0"], u32::MAX);
+    assert_eq!(coverage.b["0"], [u32::MAX, 0, 0]);
+}
+
+#[test]
+fn fractional_counters_are_rejected() {
+    let json = r#"{
+        "path": "a.js", "statementMap": {}, "fnMap": {}, "branchMap": {},
+        "s": {"0": 1.5}, "f": {}, "b": {}
+    }"#;
+
+    assert!(FileCoverage::from_json(json).is_err());
+}
+
+#[test]
 fn null_branch_counter_array_deserializes_as_empty_vec() {
     let coverage = FileCoverage::from_json(NULL_HEAVY).expect("null-heavy coverage parses");
 
