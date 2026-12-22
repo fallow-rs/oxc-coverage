@@ -84,6 +84,20 @@ that has no original-source mapping, such as the `?vue&type=script` chunk
 `@vitejs/plugin-vue` produces, where the alternative is reporters rendering
 chunk-line positions against `.vue` paths.
 
+### Exact range ends
+
+By default a range ends where the next mapped token starts, as in
+`istanbul-lib-source-maps` 5, so an end can include the space after the range.
+`@vitest/istanbul-lib-source-maps` 2 keeps the exact column where the source map
+gives it. Set `RangeEnds::Exact` on a `PositionRemapper` for that rule:
+
+```rust
+use oxc_coverage_source_maps::{PositionRemapper, RangeEnds, RemapOptions};
+
+let remapper = PositionRemapper::from_json(&source_map)?.with_range_ends(RangeEnds::Exact);
+let files = remapper.remap_coverage_to_map(&coverage, RemapOptions { drop_unmapped: true });
+```
+
 ## Architecture
 
 `PositionRemapper` wraps a parsed source map and answers the one question the

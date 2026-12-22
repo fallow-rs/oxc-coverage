@@ -160,6 +160,7 @@ impl CoverageTransform<'_, '_> {
         decl_span: Span,
         body_span: Span,
     ) -> Option<usize> {
+        self.function_count += 1;
         let decl = self.span_to_location(decl_span);
         let loc = self.span_to_location(body_span);
         if !self.location_maps(&decl) || !self.location_maps(&loc) {
@@ -289,8 +290,9 @@ impl CoverageTransform<'_, '_> {
         // id, matching that drop and keeping the eager `branchMap` ids
         // contiguous. Only reachable in eager mode: outside it `location_maps`
         // never rejects an arm, so an all-cases-ignored switch still falls
-        // through to the empty push below.
-        if self.eager_remapper.is_some() && surviving_locs.is_empty() {
+        // through to the empty push below. An implicit `else` has no location to
+        // remap, so it cannot keep the branch alone either.
+        if self.eager_remapper.is_some() && surviving_locs.iter().all(|loc| loc.start.line == 0) {
             return None;
         }
         // The deferred path rejects on the umbrella only when no arm remaps

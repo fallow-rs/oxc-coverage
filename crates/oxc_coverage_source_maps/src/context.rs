@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use oxc_coverage_types::Location;
 use srcmap_sourcemap::SourceMap;
 
+use crate::options::RangeEnds;
+
 /// getMapping lookup caches.
 ///
 /// Kept separate from the `&SourceMap` borrow so they can outlive a single
@@ -20,6 +22,8 @@ pub struct RemapCaches {
     original_positions: OriginalPositions,
     // Each cache belongs to one SourceMap, so source indices are stable keys.
     original_line_ends: BTreeMap<u32, OriginalLineEndCache>,
+    /// The rule behind the results in `mapping_cache`.
+    pub range_ends: RangeEnds,
 }
 
 /// Original `(line, column)` positions of each source.
@@ -61,6 +65,11 @@ impl OriginalPositions {
 }
 
 impl RemapCaches {
+    /// Empty caches for lookups with `range_ends`.
+    pub fn new(range_ends: RangeEnds) -> Self {
+        Self { range_ends, ..Self::default() }
+    }
+
     /// Sorted, deduplicated `(line, column)` original positions of a source.
     pub fn original_positions(&mut self, sm: &SourceMap, source_idx: u32) -> &[(u32, u32)] {
         self.original_positions.of_source(sm, source_idx)

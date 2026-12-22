@@ -38,6 +38,7 @@
 //! positions back to the original source.
 
 mod merge;
+mod range_index;
 mod source_index;
 mod source_map_url;
 
@@ -46,6 +47,7 @@ use std::collections::BTreeMap;
 use oxc_coverage_types::{FileCoverage, Location};
 use serde::{Deserialize, Serialize};
 
+use crate::range_index::RangeIndex;
 use crate::source_index::SourceIndex;
 
 pub use crate::merge::merge_script_functions;
@@ -172,6 +174,8 @@ enum ArmMatch {
 struct CoverageRangeWithMode {
     range: V8CoverageRange,
     is_block_coverage: bool,
+    /// The outer range of a record, which is the function itself.
+    is_function: bool,
     /// The initializer for the outer range of an initializer record.
     initializer: Option<Initializer>,
 }
@@ -179,19 +183,72 @@ struct CoverageRangeWithMode {
 struct CoverageContext<'a> {
     source_index: &'a SourceIndex,
     arm_ranges: &'a [V8CoverageRange],
-    /// Every V8 range, narrowest first.
+    /// Every V8 range, in the order of the records.
     container_ranges: &'a [CoverageRangeWithMode],
+    container_index: &'a RangeIndex,
     /// Class member code.
     member_spans: &'a [MemberSpan],
     wrapper_length_utf16: u32,
 }
 
 impl CoverageContext<'_> {
+    /// The count of a statement: the count of the smallest range that contains
+    /// its start.
+    ///
+    /// After a `throw`, `return`, `break` or `continue` in a nested block, V8
+    /// starts a new range that ends before the end of the function. It can end
+    /// inside the statement, for example before the last arm of
+    /// `return a ? b : c`, so no range has to contain the whole statement.
+    ///
+    /// A function that starts with the statement and ends in it is the value
+    /// of the statement, as in `const f = () => 1`. Its count is the number of
+    /// calls, not the number of times that the statement ran.
+    ///
+    /// A script that is one statement has only its own range, which is equal
+    /// to the statement. That range then gives the count.
+    fn count_for_statement(&self, loc: &Location) -> u32 {
+        let (start, end) = self.location_utf16_span(loc);
+        self.narrowest_container(start, |entry| {
+            let range = entry.range;
+            let is_value =
+                entry.is_function && range.start_offset == start && range.end_offset <= end;
+            range.start_offset <= start
+                && range.end_offset > start
+                && !is_value
+                && entry
+                    .initializer
+                    .is_none_or(|initializer| self.initializer_runs(initializer, range, start, end))
+        })
+        .map_or_else(|| self.count_for_location(loc), |entry| entry.range.count)
+    }
+
     /// The count of the smallest range that contains the location. A range
     /// from a function-only record counts too.
     fn count_for_location(&self, loc: &Location) -> u32 {
         let (start, end) = self.location_utf16_span(loc);
         self.smallest_container(start, end, false).map_or(0, |entry| entry.range.count)
+    }
+
+    /// The count of the function with the given body.
+    ///
+    /// V8 gives a function a range from its parameters, so its range is larger
+    /// than the body. A range equal to the body is another function: the value
+    /// of an arrow, as in `(a) => (b) => a + b`.
+    fn count_for_function(&self, body: &Location) -> u32 {
+        let (start, end) = self.location_utf16_span(body);
+        self.smallest_container(start, end, true).map_or(0, |entry| entry.range.count)
+    }
+
+    /// The smallest range that contains `offset`, or ends there, and passes
+    /// `test`.
+    fn narrowest_container(
+        &self,
+        offset: u32,
+        test: impl Fn(&CoverageRangeWithMode) -> bool,
+    ) -> Option<CoverageRangeWithMode> {
+        self.container_index
+            .narrowest_containing(offset, |position| test(&self.container_ranges[position]))
+            .map(|position| self.container_ranges[position])
     }
 
     /// The smallest range that contains `[start, end)`.
@@ -207,18 +264,15 @@ impl CoverageContext<'_> {
         end: u32,
         strict: bool,
     ) -> Option<CoverageRangeWithMode> {
-        self.container_ranges
-            .iter()
-            .find(|entry| {
-                let range = entry.range;
-                range.start_offset <= start
-                    && range.end_offset >= end
-                    && (!strict || range.start_offset < start || range.end_offset > end)
-                    && entry.initializer.is_none_or(|initializer| {
-                        self.initializer_runs(initializer, range, start, end)
-                    })
-            })
-            .copied()
+        self.narrowest_container(start, |entry| {
+            let range = entry.range;
+            range.start_offset <= start
+                && range.end_offset >= end
+                && (!strict || range.start_offset < start || range.end_offset > end)
+                && entry
+                    .initializer
+                    .is_none_or(|initializer| self.initializer_runs(initializer, range, start, end))
+        })
     }
 
     /// False when the class member code at `[start, end)` does not run in
@@ -306,17 +360,37 @@ impl CoverageContext<'_> {
             .map(|r| r.count)
     }
 
+    /// The count of the one V8 range that covers both arms of a `cond-expr`.
+    ///
+    /// V8 joins ranges that touch and have the same count. An `await` at the
+    /// end of the first arm makes the range of that arm touch the next one.
+    fn joined_arms_count(&self, locations: &[Location], bodies: &[(u32, u32)]) -> Option<u32> {
+        let ([first, last], [first_body, last_body]) = (locations, bodies) else { return None };
+        self.window_arm_range_count(
+            self.arm_utf16_span(first, Some(*first_body)).0,
+            self.location_utf16_span(first).0,
+            self.location_utf16_span(last).1,
+            self.arm_utf16_span(last, Some(*last_body)).1,
+        )
+    }
+
     /// The count of an arm with no matching V8 range, from the smallest range
     /// that strictly contains the arm.
     ///
     /// V8 removes a child range whose count equals the count of its parent
     /// range, so an arm with no range of its own runs as often as its parent.
-    fn inherited_arm_count(&self, arm_loc: &Location, body_byte_span: Option<(u32, u32)>) -> u32 {
+    /// Without `strict`, a function that is the whole arm gives its own count.
+    fn inherited_arm_count(
+        &self,
+        arm_loc: &Location,
+        body_byte_span: Option<(u32, u32)>,
+        strict: bool,
+    ) -> u32 {
         if body_byte_span.is_some_and(|(start, end)| start >= end) {
             return 0;
         }
         let (arm_start, arm_end) = self.arm_utf16_span(arm_loc, body_byte_span);
-        self.smallest_block_range_count(arm_start, arm_end, true).unwrap_or(0)
+        self.smallest_block_range_count(arm_start, arm_end, strict).unwrap_or(0)
     }
 
     /// The count of the smallest range that contains `[start, end)`, when that
@@ -403,12 +477,15 @@ impl CoverageContext<'_> {
 ///
 /// - A `cond-expr` arm, or the implicit `else` of an `if`, gets the count of the
 ///   smallest range that contains the start of the branch, minus the counts of
-///   the other arms.
+///   the other arms. When one range covers both `cond-expr` arms, each arm gets
+///   the count of that range.
 /// - An `if` body, a `switch` case, a `binary-expr` operand and a `default-arg`
 ///   value get the count of the smallest range that contains the arm.
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
-/// count of its function, not the number of calls that used the default. An
+/// count of its function, not the number of calls that used the default. When
+/// the default value is itself a function, the arm gets the number of calls of
+/// that function. An
 /// `optional-chain` arm with no range gets 0. V8 has no range for the right
 /// side of a logical assignment (`||=`, `&&=`, `??=`), so that arm gets 0.
 /// When a pragma removes one arm
@@ -473,7 +550,7 @@ pub fn apply_v8_coverage_with_class_members(
         .flat_map(|function| function.ranges.iter().skip(1).copied())
         .collect();
     arm_ranges.sort_by_key(|r| r.start_offset);
-    let mut container_ranges: Vec<CoverageRangeWithMode> = functions
+    let container_ranges: Vec<CoverageRangeWithMode> = functions
         .iter()
         .flat_map(|function| {
             let initializer = match function.function_name.as_str() {
@@ -484,12 +561,12 @@ pub fn apply_v8_coverage_with_class_members(
             function.ranges.iter().enumerate().map(move |(idx, range)| CoverageRangeWithMode {
                 range: *range,
                 is_block_coverage: function.is_block_coverage,
+                is_function: idx == 0,
                 initializer: initializer.filter(|_| idx == 0),
             })
         })
         .collect();
-    container_ranges
-        .sort_by_key(|entry| entry.range.end_offset.saturating_sub(entry.range.start_offset));
+    let container_index = RangeIndex::new(container_ranges.iter().map(|entry| entry.range));
     let to_members = |spans: &[(u32, u32)], code| {
         spans
             .iter()
@@ -510,6 +587,7 @@ pub fn apply_v8_coverage_with_class_members(
         source_index: &source_index,
         arm_ranges: &arm_ranges,
         container_ranges: &container_ranges,
+        container_index: &container_index,
         member_spans: &member_spans,
         wrapper_length_utf16,
     };
@@ -521,7 +599,7 @@ pub fn apply_v8_coverage_with_class_members(
 
 fn apply_statement_counts(file_coverage: &mut FileCoverage, context: &CoverageContext<'_>) {
     for (id, loc) in &file_coverage.statement_map {
-        let count = context.count_for_location(loc);
+        let count = context.count_for_statement(loc);
         if let Some(slot) = file_coverage.s.get_mut(id) {
             *slot = count;
         }
@@ -530,7 +608,7 @@ fn apply_statement_counts(file_coverage: &mut FileCoverage, context: &CoverageCo
 
 fn apply_function_counts(file_coverage: &mut FileCoverage, context: &CoverageContext<'_>) {
     for (id, fn_entry) in &file_coverage.fn_map {
-        let count = context.count_for_location(&fn_entry.loc);
+        let count = context.count_for_function(&fn_entry.loc);
         if let Some(slot) = file_coverage.f.get_mut(id) {
             *slot = count;
         }
@@ -542,6 +620,9 @@ fn apply_function_counts(file_coverage: &mut FileCoverage, context: &CoverageCon
 enum MissingArmRule {
     /// The arm gets the count of the smallest range that contains it.
     Inherit,
+    /// As `Inherit`, but the arm can be a function. The function then gives
+    /// the count.
+    InheritOrCalls,
     /// The arm gets the count of the branch parent minus the other arms.
     Remainder,
     /// No V8 range gives the arm a count.
@@ -561,7 +642,8 @@ impl MissingArmRule {
             // span gives a range to inherit from.
             "if" if body_byte_span.is_some() && !empty_body => Self::Inherit,
             "cond-expr" if complete => Self::Remainder,
-            "cond-expr" | "binary-expr" | "default-arg" | "switch" if !empty_body => Self::Inherit,
+            "default-arg" if !empty_body => Self::InheritOrCalls,
+            "cond-expr" | "binary-expr" | "switch" if !empty_body => Self::Inherit,
             _ => Self::Zero,
         }
     }
@@ -597,7 +679,10 @@ fn apply_branch_counts(
                     body,
                     complete,
                 ) {
-                    MissingArmRule::Inherit => Some(context.inherited_arm_count(loc, body)),
+                    MissingArmRule::Inherit => Some(context.inherited_arm_count(loc, body, true)),
+                    MissingArmRule::InheritOrCalls => {
+                        Some(context.inherited_arm_count(loc, body, false))
+                    }
                     MissingArmRule::Remainder => {
                         has_remainder_arm = true;
                         None
@@ -605,6 +690,14 @@ fn apply_branch_counts(
                     MissingArmRule::Zero => Some(0),
                 });
             counts.push(count);
+        }
+
+        if branch_entry.branch_type == "cond-expr"
+            && counts.iter().all(Option::is_none)
+            && let Some(joined) = body_spans
+                .and_then(|bodies| context.joined_arms_count(&branch_entry.locations, bodies))
+        {
+            counts.fill(Some(joined));
         }
 
         // Second pass: the first `Remainder` arm gets the parent count minus

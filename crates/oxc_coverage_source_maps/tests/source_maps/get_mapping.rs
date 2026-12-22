@@ -2,7 +2,9 @@
 //! greatest-lower-bound, ends resolve to the next original segment or the end
 //! of the original line.
 
-use oxc_coverage_source_maps::{RemapOptions, remap_coverage, remap_coverage_with_options};
+use oxc_coverage_source_maps::{
+    PositionRemapper, RangeEnds, RemapOptions, remap_coverage, remap_coverage_with_options,
+};
 use oxc_coverage_types::FileCoverage;
 use srcmap_generator::SourceMapGenerator;
 
@@ -210,5 +212,51 @@ fn end_of_line_clamp_without_sources_content_uses_the_last_mapped_column() {
             (line + 1, 0),
             "the only mapped original column on each line is 0",
         );
+    }
+}
+
+/// The expected ends are the output of `@vitest/istanbul-lib-source-maps` 2.1
+/// for the same map and ranges. It writes `null` for the column at the end of a
+/// line, where this crate writes the length of the line.
+#[test]
+fn exact_range_ends_match_the_vitest_source_maps_library() {
+    const CONTENT: &str = "const value = someFunction(1);           // tail";
+    // Generated line 1: columns 0, 10 and 20 map to original columns 0, 10 and
+    // 30. Generated line 2 has no mapping.
+    let map = serde_json::json!({
+        "version": 3,
+        "sources": [SRC_PATH],
+        "sourcesContent": [format!("{CONTENT}\n")],
+        "names": [],
+        "mappings": "AAAA,UAAU,UAAoB",
+    });
+    let end_of_line = u32::try_from(CONTENT.len()).expect("fixture fits in u32");
+    let remapped_end = |range_ends, (start_line, start_col, end_line, end_col)| {
+        let remapper =
+            PositionRemapper::from_json(&map.to_string()).unwrap().with_range_ends(range_ends);
+        let coverage = single_statement_coverage(
+            serde_json::Value::Null,
+            start_line,
+            start_col,
+            end_line,
+            end_col,
+        );
+        let files = remapper
+            .remap_coverage_to_map(&coverage, RemapOptions { drop_unmapped: true })
+            .unwrap_or_default();
+        let statement = files.get(SRC_PATH)?.statement_map.values().next()?;
+        Some((statement.end.line, statement.end.column))
+    };
+
+    // (range, exact end, end at the next token)
+    let cases = [
+        ((1, 0, 1, 4), Some((1, 4)), Some((1, 10))),
+        ((1, 0, 1, 15), Some((1, 30)), Some((1, 30))),
+        ((1, 0, 1, 10), Some((1, 10)), Some((1, 10))),
+        ((1, 10, 2, 3), Some((1, end_of_line)), None),
+    ];
+    for (range, exact, next_token) in cases {
+        assert_eq!(remapped_end(RangeEnds::Exact, range), exact, "exact end of {range:?}");
+        assert_eq!(remapped_end(RangeEnds::NextToken, range), next_token, "end of {range:?}");
     }
 }

@@ -5,8 +5,12 @@ import {
   remapCoverageMapWithLoader,
   v8ToIstanbul,
   v8ToIstanbulWithLoader,
+  CoverageCollector,
   createReport,
+  mergeCoverageMaps,
+  mergeV8Functions,
   summarizeCoverage,
+  supportsHtmlReport,
   writeHtmlReport,
 } from './index.js';
 import { createOxcInstrumenter } from './vitest.js';
@@ -19,6 +23,9 @@ import { existsSync, statSync, readFileSync, writeFileSync, rmSync, mkdirSync, m
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import * as vitestCoverage from '@vitest/istanbul-lib-coverage';
+import { writeReports } from './vitest-provider/reports.mjs';
+import { moduleSourceMap } from './vitest-provider/source-map.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const { createCoverageMap } = libCoverage;
@@ -3003,6 +3010,146 @@ globalThis.__result = {
   assert(karmaCode.includes('sampleEvery: 2'), 'karma adapter preserves sampleRate');
 
   console.log('  [PASS] wallTime option works across NAPI, Vitest, and Karma adapters');
+}
+
+// CoverageCollector: workers send counters, the location maps stay native.
+{
+  const variable = '__COLLECTOR_TEST__';
+  const source = 'export const pick = (n) => (n ? 1 : 2);\n';
+  const run = (code, calls) => {
+    delete globalThis[variable];
+    const pick = new Function(`${code.replace('export const pick', 'const pick')}\nreturn pick;`)();
+    calls.forEach((n) => pick(n));
+    const [[path, { hash, s, f, b }]] = Object.entries(globalThis[variable]);
+    delete globalThis[variable];
+    const counters = { hash, s: Object.values(s), f: Object.values(f), b: Object.values(b) };
+    return Buffer.from(JSON.stringify({ [path]: counters, '/gone.js': counters }));
+  };
+  const collector = new CoverageCollector({ coverageVariable: variable });
+  const module = collector.instrument(source, '/pick.js');
+  assert.equal(JSON.parse(module.sourceMap).version, 3);
+
+  assert.deepEqual(collector.addCounters(run(module.code, [1, 0])), ['/gone.js']);
+  collector.addCounters(run(module.code, [1]));
+  collector.finishGroup();
+  assert.deepEqual(collector.files(), ['/pick.js']);
+  const first = JSON.parse(collector.finish(['/pick.js']))['/pick.js'];
+  assert.deepEqual(Object.values(first.b), [[2, 1]]);
+  assert.deepEqual(Object.values(first.f), [3]);
+  assert.deepEqual(collector.files(), [], 'finish starts a new run');
+
+  // Another collector takes the location maps from a cache.
+  const restored = new CoverageCollector({ coverageVariable: variable });
+  restored.importShape(collector.exportShape(module.shape));
+  restored.addCounters(run(module.code, [1, 0, 1]));
+  restored.finishGroup();
+  // The module loaded one time here, and two times above.
+  const { s: _s, ...cached } = JSON.parse(restored.finish(['/pick.js']))['/pick.js'];
+  const { s: _firstS, ...expected } = first;
+  assert.deepEqual(cached, expected);
+
+  // A file outside the report stays out, and an untested file has no hits.
+  collector.addUntested(module.shape);
+  collector.finishGroup();
+  assert.deepEqual(JSON.parse(collector.finish([])), {});
+  collector.addUntested(module.shape);
+  collector.finishGroup();
+  const untested = JSON.parse(collector.finish(['/pick.js']))['/pick.js'];
+  assert.deepEqual(Object.values(untested.b), [[0, 0]]);
+  console.log('  [PASS] CoverageCollector adds the counters of many workers');
+}
+
+// CoverageCollector with V8 coverage, and the V8 merge on its own.
+{
+  const source = 'const pick = (n) => (n ? 1 : 2);\n';
+  const functions = (count) => [
+    { functionName: '', isBlockCoverage: true, ranges: [{ startOffset: 0, endOffset: 33, count: 1 }] },
+    { functionName: 'pick', isBlockCoverage: true, ranges: [{ startOffset: 13, endOffset: 31, count }] },
+  ];
+  const script = (count) =>
+    Buffer.from(
+      JSON.stringify({
+        result: [
+          { url: 'file:///pick.js', functions: functions(count), startOffset: 0 },
+          { url: 'file:///other.js', functions: [], startOffset: 0 },
+        ],
+      }),
+    );
+  const resolve = (url) => (url.endsWith('/pick.js') ? '/pick.js' : null);
+  const collector = new CoverageCollector();
+  collector.addV8Coverage(script(2), resolve);
+  collector.addV8Coverage(script(3), resolve);
+  assert.deepEqual(collector.v8Scripts(), [{ path: '/pick.js', isExtendedContext: false }]);
+  collector.convertV8Script(0, source);
+  collector.finishGroup();
+  const coverage = JSON.parse(collector.finish(['/pick.js']))['/pick.js'];
+  assert.deepEqual(Object.values(coverage.f), [5]);
+  assert.throws(
+    () =>
+      collector.addV8Coverage(script(1), () => {
+        throw new Error('resolver failed');
+      }),
+    /resolver failed/,
+  );
+
+  const merged = JSON.parse(mergeV8Functions([JSON.stringify(functions(2)), JSON.stringify(functions(3))]));
+  assert.deepEqual(merged.map(({ ranges }) => ranges[0].count), [2, 5]);
+  assert.throws(() => mergeV8Functions(['{}']));
+  console.log('  [PASS] CoverageCollector merges and converts V8 coverage');
+}
+
+// mergeCoverageMaps gives the result of istanbul-lib-coverage.
+{
+  const { coverageMap } = instrument('export const f = (n) => n || 1;\n', '/f.js');
+  const hit = JSON.parse(coverageMap);
+  hit.s[0] = 2;
+  const maps = [{ '/f.js': hit }, { '/f.js': hit }];
+  const expected = createCoverageMap({});
+  maps.forEach((map) => expected.merge(structuredClone(map)));
+  assert.deepEqual(
+    JSON.parse(mergeCoverageMaps(maps.map((map) => JSON.stringify(map)))),
+    JSON.parse(JSON.stringify(expected)),
+  );
+  assert.throws(() => mergeCoverageMaps(['{not json']), /coverage/i);
+  assert.equal(supportsHtmlReport(), !process.env.NAPI_RS_FORCE_WASI);
+  console.log('  [PASS] mergeCoverageMaps matches istanbul-lib-coverage');
+}
+
+// A source map can name its sources by path, by `sourceRoot`, and by file URL.
+{
+  const module = join(tmpdir(), 'src', 'f.js');
+  const sources = (map) => JSON.parse(moduleSourceMap({ mappings: 'AAAA', ...map }, module)).sources;
+  assert.deepEqual(sources({ sources: ['f.ts?x=1'] }), [join(tmpdir(), 'src', 'f.ts')]);
+  assert.deepEqual(sources({ sources: ['f.ts'], sourceRoot: '../lib' }), [join(tmpdir(), 'lib', 'f.ts')]);
+  const url = pathToFileURL(join(tmpdir(), 'a b.ts')).href;
+  assert.deepEqual(sources({ sources: [url] }), [join(tmpdir(), 'a b.ts')]);
+  console.log('  [PASS] Vitest provider source map paths');
+}
+
+// The reports of the Vitest provider. The WebAssembly binding has no HTML
+// reporter, so the provider writes that report with @vitest/istanbul-lib-report.
+{
+  const root = mkdtempSync(join(tmpdir(), 'oxc-provider-reports-'));
+  try {
+    const file = join(root, 'f.js');
+    writeFileSync(file, 'export const f = (n) => n || 1;\n');
+    const { coverageMap } = instrument(readFileSync(file, 'utf8'), file);
+    const directory = join(root, 'coverage');
+    const messages = [];
+    await writeReports(vitestCoverage.createCoverageMap({ [file]: JSON.parse(coverageMap) }), {
+      reporters: [['lcovonly'], ['native-html', {}]],
+      directory,
+      projectRoot: root,
+      log: (message) => messages.push(message),
+    });
+    assert.match(readFileSync(join(directory, 'lcov.info'), 'utf8'), /^SF:f\.js$/m);
+    assert(existsSync(join(directory, 'index.html')));
+    assert.equal(existsSync(join(directory, 'coverage-tokens.css')), supportsHtmlReport());
+    assert.equal(messages.length, supportsHtmlReport() ? 0 : 1);
+    console.log(`  [PASS] Vitest provider html report (${messages.length ? 'fallback' : 'native'})`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 // The Babel plugin has its own file; it runs here so that every runner of

@@ -51,6 +51,8 @@ pub struct PragmaMap {
     wrapper_owned: BTreeSet<u32>,
     /// Whether the entire file should be ignored.
     pub ignore_file: bool,
+    /// See [`PragmaMap::ignore_ranges`].
+    ignore_first_statement: bool,
 }
 
 impl PragmaMap {
@@ -92,9 +94,27 @@ impl PragmaMap {
                 ignored_ranges: state.ignored_ranges,
                 wrapper_owned,
                 ignore_file: state.ignore_file,
+                ignore_first_statement: false,
             },
             state.unhandled,
         )
+    }
+
+    /// Ignore every node that starts in one of `ranges`, as `ignore start` and
+    /// `ignore stop` do.
+    ///
+    /// Offset 0 is also the position of each node that the transform creates.
+    /// A range that starts there ignores the first statement of the program by
+    /// its own flag, so that it does not ignore the created nodes.
+    pub fn ignore_ranges(&mut self, ranges: Vec<(u32, u32)>) {
+        self.ignore_first_statement |= ranges.iter().any(|&(start, _)| start == 0);
+        self.ignored_ranges.extend(ranges.into_iter().map(|(start, end)| (start.max(1), end)));
+    }
+
+    /// Whether `ignore next` or an ignored range applies to a statement of the
+    /// source that starts at `start`.
+    pub fn ignores_statement(&self, start: u32) -> bool {
+        self.get(start) == Some(IgnoreType::Next) || (start == 0 && self.ignore_first_statement)
     }
 
     /// Get the ignore type for a given token start offset.

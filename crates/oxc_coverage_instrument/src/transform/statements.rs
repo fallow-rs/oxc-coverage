@@ -9,8 +9,6 @@ use oxc_ast::ast::*;
 use oxc_span::{GetSpan, SPAN};
 use oxc_traverse::{Ancestor, TraverseCtx};
 
-use crate::pragma::IgnoreType;
-
 use super::counters::{
     CounterKind, CounterType, PendingInsertion, build_counter_stmt, prepend_counter,
 };
@@ -33,7 +31,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         // statement has no comments. A pragma at the start of the body
         // belongs to the expression, so the wrapper statement never reads it.
         let has_pragma = !self.is_concise_arrow_body_statement(ctx)
-            && ctx.state.pragmas.get(span.start) == Some(IgnoreType::Next);
+            && ctx.state.pragmas.ignores_statement(span.start);
         let has_ignore_next = !is_injected && (has_pragma || self.is_in_ignored_if_arm(span));
         self.ignored_stmt_stack.push(has_ignore_next);
         if is_injected || is_container_statement(stmt) || parent_ignored {

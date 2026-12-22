@@ -141,6 +141,13 @@ pub fn create_report(
     String::from_utf8(out).map_err(generic_failure)
 }
 
+/// Whether this binding includes the html reporter. The WebAssembly binding does
+/// not.
+#[napi]
+pub const fn supports_html_report() -> bool {
+    cfg!(not(target_family = "wasm"))
+}
+
 /// Write the html report for a coverage map into `output_dir`, creating it
 /// when needed.
 ///

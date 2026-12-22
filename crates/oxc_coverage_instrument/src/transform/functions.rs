@@ -100,7 +100,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         let Some(body) = &value.body else { return };
         let name = match label {
             Some(label) if !self.istanbul_compat => label,
-            _ => format!("(anonymous_{})", self.fn_map.len()),
+            _ => format!("(anonymous_{})", self.function_count),
         };
         let decl = self.method_decl_span(member, key, computed);
         let fn_id = self.add_function(name, decl, body.span);
@@ -157,13 +157,13 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         }
 
         let name = if self.istanbul_compat {
-            format!("(anonymous_{})", self.fn_map.len())
+            format!("(anonymous_{})", self.function_count)
         } else {
             inferred_name
                 .or_else(|| {
                     self.name_callback_arguments.then(|| callback_argument_name(ctx)).flatten()
                 })
-                .unwrap_or_else(|| format!("(anonymous_{})", self.fn_map.len()))
+                .unwrap_or_else(|| format!("(anonymous_{})", self.function_count))
         };
         // `arrow.body.span()` dispatches to the block for `(a) => { .. }` and to
         // the bare expression for `(a) => a * 2`, which is the `loc` istanbul

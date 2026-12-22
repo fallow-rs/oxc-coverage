@@ -10,9 +10,10 @@ the [Oxc](https://oxc.rs) parser and exposed to Node.js through napi-rs.
 
 The `oxc-coverage-instrument` npm package wraps the native instrumenter. It
 exposes instrumentation, coverage remapping, V8-to-Istanbul conversion, coverage
-summaries, and the Istanbul reporters, plus ready-made adapters for Vitest's
-Istanbul provider, for `vite-plugin-istanbul`, and for `karma-coverage`, and a
-Babel plugin that replaces `babel-plugin-istanbul`.
+summaries, and the Istanbul reporters, plus two Vitest coverage providers,
+ready-made adapters for Vitest's Istanbul provider, for `vite-plugin-istanbul`,
+and for `karma-coverage`, and a Babel plugin that replaces
+`babel-plugin-istanbul`.
 
 ```bash
 npm install oxc-coverage-instrument
@@ -84,6 +85,84 @@ Vitest runs from another directory than its `root`, set
 `embedInputSourceMap: true` (Vitest 5.0) or `false` (Vitest 5.1 and newer).
 
 See `examples/vitest-typescript/` in the repository for a working project.
+
+### Vitest coverage provider
+
+The package also has two complete coverage providers. They replace
+`@vitest/coverage-istanbul` and `@vitest/coverage-v8`: the native code
+instruments or converts, merges, remaps, and writes most reports. They need
+Vitest 5.1 or newer and two Istanbul packages of Vitest:
+
+```bash
+npm install -D oxc-coverage-instrument @vitest/istanbul-lib-coverage @vitest/istanbul-lib-report
+```
+
+```typescript
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    coverage: {
+      provider: 'custom',
+      customProviderModule: 'oxc-coverage-instrument/vitest-provider',
+    }
+  }
+})
+```
+
+| `customProviderModule` | Replaces | Counts |
+|:--|:--|:--|
+| `oxc-coverage-instrument/vitest-provider` | `@vitest/coverage-istanbul` | Istanbul counters in the code. Works in browser mode. |
+| `oxc-coverage-instrument/vitest-provider/v8` | `@vitest/coverage-v8` | The coverage that V8 measures in Node.js. |
+
+The `coverage` options of Vitest work as before: `include`, `exclude`,
+`reporter`, `thresholds`, `watermarks`, `ignoreClassMethods`, and the other
+shared options. `thresholds.autoUpdate` also needs the `magicast` package.
+
+Each worker writes only its counters. The main process keeps the location maps
+in native memory and adds the counters there, so no coverage map crosses into
+JavaScript before the reports.
+
+**Reports.** The `json`, `json-summary`, `lcovonly`, `cobertura`, and
+`native-html` reports are native. `lcov` is the native `lcovonly` plus the HTML
+report of Vitest. `text`, `text-summary`, `html`, and all other reporters come
+from `@vitest/istanbul-lib-report`.
+
+The native `lcovonly` writes `anonymous_0` for `(anonymous_0)`, and `-` for a
+branch in code that never ran. The native `json-summary` has no `branchesTrue`
+entry.
+
+`native-html` writes the HTML report of this package, with highlighted syntax.
+It takes much longer than `html`: about 2.6 s against less than
+0.1 s for a project of 81 files.
+
+A native report uses `@vitest/istanbul-lib-report` instead, and logs a line, in
+these cases:
+
+- The reporter has an option that the native version does not support, for
+  example `skipEmpty`.
+- `native-html` has watermarks that differ per metric, or a low watermark other
+  than 50.
+- `native-html` runs on the WebAssembly binding, which has no HTML reporter.
+
+**Differences from the Vitest providers.**
+
+- The `instrumenter` option has no effect. For the default profile, use
+  `createOxcInstrumenter` with `@vitest/coverage-istanbul`.
+- The V8 provider does not support browser mode or `coverage.ignoreNode`. Both
+  stop the run with an error.
+- The V8 provider reads `istanbul`, `v8`, `c8`, and `node:coverage` ignore
+  comments. For `node:coverage` it supports `ignore start`, `ignore stop`, and
+  `ignore next N`, but not `ignore if` and `ignore else`.
+- The V8 provider gives some functions a better name than
+  `@vitest/coverage-v8`, for example `label` in place of `(anonymous_0)`.
+
+Vitest loads a custom provider from `node_modules`. In a project that uses
+`happy-dom` or `jsdom`, a symlink to a package outside the project root does
+not work. Install the package from npm or from a tarball.
+
+See `examples/vitest-provider/` in the repository for a project that compares
+all four providers.
 
 ### Legacy decorators
 

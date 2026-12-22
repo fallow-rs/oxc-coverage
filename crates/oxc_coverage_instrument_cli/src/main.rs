@@ -30,7 +30,10 @@ use std::{
 
 use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, WallTimeOptions, instrument};
 use oxc_coverage_report::{CoverageMap, ReportNode, summarize};
-use oxc_coverage_reports::Format;
+use oxc_coverage_reports::{
+    Format,
+    html::{HtmlOptions, WallTimeStore},
+};
 use oxc_coverage_types::parse_coverage_map_validated;
 
 /// Name of the global the instrumented code writes into when
@@ -100,6 +103,9 @@ struct ReportArgs {
     /// render green; also the number quoted in the index page's
     /// "N of M files fall below the X% coverage threshold" sentence.
     green_threshold: f64,
+    /// `--wall-time-file` (html only). JSON form of
+    /// `globalThis.__fallow_wall_time__` from the same run as the coverage map.
+    wall_time_file: Option<String>,
     /// Aggregate line-coverage floor. When supplied, reports still render,
     /// then the process exits with [`EXIT_COVERAGE_THRESHOLD`] if total line
     /// coverage is below the configured percentage.
@@ -114,6 +120,7 @@ struct ReportArgsDraft {
     root_dir: Option<PathBuf>,
     green_threshold: f64,
     threshold_was_set: bool,
+    wall_time_file: Option<String>,
     fail_under: Option<f64>,
 }
 
@@ -127,6 +134,7 @@ impl ReportArgsDraft {
             root_dir: None,
             green_threshold: DEFAULT_GREEN_THRESHOLD,
             threshold_was_set: false,
+            wall_time_file: None,
             fail_under: None,
         }
     }
@@ -193,6 +201,7 @@ impl ReportArgsDraft {
             format,
             root_dir,
             green_threshold: self.green_threshold,
+            wall_time_file: self.wall_time_file,
             fail_under: self.fail_under,
         })
     }
@@ -217,6 +226,12 @@ impl ReportArgsDraft {
         if self.threshold_was_set && !format.is_multi_file() {
             eprintln!(
                 "error: --threshold only applies to --format html; remove it or switch formats"
+            );
+            return Err(ExitCode::FAILURE);
+        }
+        if self.wall_time_file.is_some() && !format.is_multi_file() {
+            eprintln!(
+                "error: --wall-time-file only applies to --format html; remove it or switch formats"
             );
             return Err(ExitCode::FAILURE);
         }
@@ -344,6 +359,9 @@ fn parse_report_args(args: &[String]) -> Result<ReportArgs, ExitCode> {
             "--threshold" => {
                 let value = take_value(args, &mut i, "--threshold")?;
                 report.set_threshold(&value)?;
+            }
+            "--wall-time-file" => {
+                report.wall_time_file = Some(take_value(args, &mut i, "--wall-time-file")?);
             }
             "--fail-under" => {
                 let value = take_value(args, &mut i, "--fail-under")?;
@@ -496,19 +514,36 @@ fn read_coverage_map(args: &ReportArgs) -> Result<CoverageMap, ExitCode> {
     Ok(map)
 }
 
+fn read_wall_time(path: &str) -> Result<WallTimeStore, ExitCode> {
+    let json = fs::read_to_string(path).map_err(|e| {
+        eprintln!("error: cannot read {path}: {e}");
+        ExitCode::FAILURE
+    })?;
+    WallTimeStore::from_json(&json).map_err(|e| {
+        eprintln!("error: {path} is not a valid wall-time file ({e})");
+        ExitCode::FAILURE
+    })
+}
+
 fn render_report_dir(
     args: &ReportArgs,
     map: &CoverageMap,
     root: &ReportNode,
     output_dir: &Path,
 ) -> ExitCode {
-    let html_opts = match oxc_coverage_reports::html::HtmlOptions::new(args.green_threshold) {
+    let mut html_opts = match HtmlOptions::new(args.green_threshold) {
         Ok(opts) => opts,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
+    if let Some(path) = &args.wall_time_file {
+        match read_wall_time(path) {
+            Ok(store) => html_opts = html_opts.with_wall_time(store),
+            Err(code) => return code,
+        }
+    }
     if let Err(e) = args.format.write_to_dir(map, &args.root_dir, output_dir, &html_opts) {
         eprintln!("error: failed to render report: {e}");
         return ExitCode::FAILURE;
@@ -653,6 +688,9 @@ REPORT OPTIONS:
                                  (0-100, default: 80). Cells below this go amber down to 50%
                                  and red below 50%. Affects display only; does not gate the
                                  process exit code. Rejected on non-html formats.
+    --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
+                                 globalThis.__fallow_wall_time__ from the same run as the
+                                 coverage file. Rejected on non-html formats.
     --fail-under <pct>           Render the report, then exit 2 if aggregate line coverage
                                  falls below this percentage. Works with every format.
 
@@ -700,6 +738,9 @@ OPTIONS:
                                  (0-100, default: 80). Cells below this go amber down to 50%
                                  and red below 50%. Affects display only; does not gate the
                                  process exit code. Rejected on non-html formats.
+    --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
+                                 globalThis.__fallow_wall_time__ from the same run as the
+                                 coverage file. Rejected on non-html formats.
     --fail-under <pct>           Render the report, then exit 2 if aggregate line coverage
                                  falls below this percentage. Works with every format.
     -h, --help                   Print this help"

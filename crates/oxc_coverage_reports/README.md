@@ -41,6 +41,30 @@ button, and a strict Content-Security-Policy so the rendered report performs zer
 outbound network requests. Detail pages colour each line by hit, miss, or partial
 branch.
 
+### Wall-time sections
+
+The HTML report can show the samples that `InstrumentOptions::wall_time` records.
+Pass the JSON form of `globalThis.__fallow_wall_time__` with the coverage map of
+the same run:
+
+```rust
+use oxc_coverage_reports::html::{HtmlOptions, WallTimeStore};
+
+let options = HtmlOptions::default().with_wall_time(WallTimeStore::from_json(json)?);
+```
+
+- Each index and detail page with samples gets a table of its functions, hottest
+  first. The columns are self, total, mean, p95 and maximum time, the sample
+  count, and a histogram of the calls by total time.
+- The table sorts by column, filters by name or path, and can show only the hot
+  functions. These are the functions that make up 80% of the self time.
+- The p95 column gives the bound of a log2 bucket, not an exact time.
+- An index page lists at most 100 functions.
+- The store joins the coverage map on path and `fnMap` id. Pass the coverage map
+  as collected, before a remap or a merge. The reporter applies each
+  `inputSourceMap` to both.
+- Without a matching sample, the report is byte-identical to a standard report.
+
 ## Architecture
 
 Single-file reporters implement `oxc_coverage_report::Visitor` and write into any
