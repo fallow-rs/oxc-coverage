@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797427117687,
+  "lastUpdate": 1797923369849,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "bce77875e81522bdb582456b394154cbdefdedc8",
-          "message": "chore: release v0.9.0",
-          "timestamp": "2026-06-05T11:25:26+02:00",
-          "tree_id": "8d092137194f05454a4e130c89b026d0f3053c83",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/bce77875e81522bdb582456b394154cbdefdedc8"
-        },
-        "date": 1780651858723,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86439848,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,35 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 106057528,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "493737517b9f166fd2b3606167dd70e7f7637df6",
+          "message": "feat(instrument): add a log2 histogram to wall-time entries (#399)\n\n* feat(instrument): add a log2 histogram to wall-time entries\n\nEach `f[id]` entry on `__fallow_wall_time__` now has a `histogram` field. It is an array of 16 monotonic call counts by total wall time. Consumers can estimate percentiles from it.\n\nThe array is part of the entry literal, and `Math.clz32` gives the bucket index. A check before the shift keeps calls of 4096 ms or more in the last bucket.\n\nCloses #388\n\n* fix(instrument): keep histogram errors out of instrumented functions\n\nThe recorder threw a `TypeError` into the instrumented call in two cases. A store entry from an instrumenter without histograms had no array. A module binding named `Math` had no `clz32`.\n\nThe recorder now creates a missing array. The preamble selects a fallback when `Math.clz32` is absent.",
+          "timestamp": "2026-12-22T08:07:25+01:00",
+          "tree_id": "9a48e6f458873da597bd4c171e82a0c7aa21c493",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/493737517b9f166fd2b3606167dd70e7f7637df6"
+        },
+        "date": 1797923369110,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 106058288,
             "unit": "bytes"
           }
         ]
