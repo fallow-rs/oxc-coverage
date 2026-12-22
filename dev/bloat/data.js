@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797941580340,
+  "lastUpdate": 1797942135055,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "1f632f31324353a9da5ed7f7400928a7d78b1df7",
-          "message": "test: cover napi remap wrappers",
-          "timestamp": "2026-06-17T21:20:28+02:00",
-          "tree_id": "dd71ce7fdbb656762e55ac17fe77cf8154050ab0",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/1f632f31324353a9da5ed7f7400928a7d78b1df7"
-        },
-        "date": 1781724157240,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970112,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2894,6 +2865,35 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/608e0376703d7dde779f5d26782d6e0ce1a88975"
         },
         "date": 1797941579868,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 109314112,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "17ea416a09d7f91171d6a9e7d9acba263830cec3",
+          "message": "chore(deps): batch the failing Dependabot updates (#402)\n\n* chore(ci): bump five pinned GitHub Actions\n\nBump these actions to their latest releases:\n\n- EmbarkStudios/cargo-deny-action 2.1.1 to 2.1.4 (#369)\n- CodSpeedHQ/action 5.6.3 to 5.8.0 (#370)\n- ossf/scorecard-action 2.5.0 to 2.6.0 (#371)\n- astral-sh/setup-uv 10.3.3 to 10.4.0 (#372)\n- taiki-e/install-action 2.90.3 to 2.90.8 (#373)\n\n* chore(deps): bump the napi toolchain, emnapi, and Babel preset\n\nBump the N-API npm dependencies:\n\n- @napi-rs/cli 3.10.12 to 3.12.0 (#391)\n- @napi-rs/wasm-runtime 1.2.7 to 1.3.0 (#391)\n- emnapi, @emnapi/core and @emnapi/runtime 2.0.0-beta.3 to 2.0.0-beta.5 (#383)\n- @babel/preset-typescript 8.0.7 to 8.1.8 (#392)\n\nThe WASI platform manifests now pin the same emnapi versions and\n@napi-rs/wasm-runtime ^1.3.0, so version-sync passes.\n\n@napi-rs/wasm-runtime 1.3.0 bundles emnapi plugins that use the emnapi 2\naddonModule field. The patch-wasi-emnapi-plugins script is no longer\nnecessary, and the new napi CLI template does not match its patterns.\nThis commit removes the script, its test, and its CI and release steps.\n\nCloses #369\nCloses #370\nCloses #371\nCloses #372\nCloses #373\nCloses #383\nCloses #391\nCloses #392",
+          "timestamp": "2026-12-22T12:20:07Z",
+          "tree_id": "0027750d989c91b2889c5ccce9b37c4d5164275c",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/17ea416a09d7f91171d6a9e7d9acba263830cec3"
+        },
+        "date": 1797942134285,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
