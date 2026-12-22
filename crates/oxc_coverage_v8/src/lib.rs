@@ -200,6 +200,9 @@ impl CoverageContext<'_> {
     /// A function that starts with the statement and ends in it is the value
     /// of the statement, as in `const f = () => 1`. Its count is the number of
     /// calls, not the number of times that the statement ran.
+    ///
+    /// A script that is one statement has only its own range, which is equal
+    /// to the statement. That range then gives the count.
     fn count_for_statement(&self, loc: &Location) -> u32 {
         let (start, end) = self.location_utf16_span(loc);
         self.container_ranges
@@ -215,7 +218,7 @@ impl CoverageContext<'_> {
                         self.initializer_runs(initializer, range, start, end)
                     })
             })
-            .map_or(0, |entry| entry.range.count)
+            .map_or_else(|| self.count_for_location(loc), |entry| entry.range.count)
     }
 
     /// The count of the smallest range that contains the location. A range
@@ -347,6 +350,20 @@ impl CoverageContext<'_> {
             .map(|r| r.count)
     }
 
+    /// The count of the one V8 range that covers both arms of a `cond-expr`.
+    ///
+    /// V8 joins ranges that touch and have the same count. An `await` at the
+    /// end of the first arm makes the range of that arm touch the next one.
+    fn joined_arms_count(&self, locations: &[Location], bodies: &[(u32, u32)]) -> Option<u32> {
+        let ([first, last], [first_body, last_body]) = (locations, bodies) else { return None };
+        self.window_arm_range_count(
+            self.arm_utf16_span(first, Some(*first_body)).0,
+            self.location_utf16_span(first).0,
+            self.location_utf16_span(last).1,
+            self.arm_utf16_span(last, Some(*last_body)).1,
+        )
+    }
+
     /// The count of an arm with no matching V8 range, from the smallest range
     /// that strictly contains the arm.
     ///
@@ -444,7 +461,8 @@ impl CoverageContext<'_> {
 ///
 /// - A `cond-expr` arm, or the implicit `else` of an `if`, gets the count of the
 ///   smallest range that contains the start of the branch, minus the counts of
-///   the other arms.
+///   the other arms. When one range covers both `cond-expr` arms, each arm gets
+///   the count of that range.
 /// - An `if` body, a `switch` case, a `binary-expr` operand and a `default-arg`
 ///   value get the count of the smallest range that contains the arm.
 ///
@@ -647,6 +665,14 @@ fn apply_branch_counts(
                     MissingArmRule::Zero => Some(0),
                 });
             counts.push(count);
+        }
+
+        if branch_entry.branch_type == "cond-expr"
+            && counts.iter().all(Option::is_none)
+            && let Some(joined) = body_spans
+                .and_then(|bodies| context.joined_arms_count(&branch_entry.locations, bodies))
+        {
+            counts.fill(Some(joined));
         }
 
         // Second pass: the first `Remainder` arm gets the parent count minus

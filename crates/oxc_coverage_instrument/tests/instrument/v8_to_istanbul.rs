@@ -1506,6 +1506,21 @@ fn real_v8_arrow_that_returns_an_arrow_keeps_its_own_count() {
     assert_eq!(fc.f.values().copied().collect::<Vec<_>>(), [3, 1]);
 }
 
+/// V8 gives one range for both arms when the first arm ends with an `await`
+/// and both arms ran equally often.
+#[test]
+fn real_v8_conditional_with_an_await_counts_both_arms() {
+    let source = "const h = async (x) => [x ? await x : 0];\nh(1).then(() => h(0));\n";
+    let functions = [
+        function("", vec![range(0, 65, 1)], true),
+        function("h", vec![range(10, 40, 2), range(26, 39, 1)], true),
+        function("", vec![range(52, 62, 1)], true),
+    ];
+    let fc = v8_to_istanbul(source, "await.js", &functions, 0).unwrap();
+
+    assert_eq!(fc.b["0"], [1, 1]);
+}
+
 /// The code around the user code is the output of Vite 8 for the module runner.
 #[test]
 fn ignore_vite_code_leaves_out_what_vite_adds() {
