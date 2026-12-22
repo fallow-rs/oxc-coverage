@@ -1,0 +1,93 @@
+// Compares the providers of oxc-coverage-instrument with Vitest's own
+// providers, and checks the parts of the run that a provider owns.
+
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { root, run, withVitest } from './harness.mjs';
+
+/** The metrics of every file, without the counts of ignored entries. */
+const metrics = (summary) =>
+  Object.fromEntries(
+    Object.entries(summary).map(([file, { statements, branches, functions, lines }]) => [
+      file,
+      { statements, branches, functions, lines },
+    ]),
+  );
+
+test('Istanbul mode reports what @vitest/coverage-istanbul reports', async () => {
+  const expected = await run('istanbul');
+  const actual = await run('oxc-istanbul');
+  assert.deepEqual(actual.errors, []);
+  assert.deepEqual(actual.coverage, expected.coverage);
+  assert.deepEqual(actual.summary, expected.summary);
+  assert.equal(actual.lcov, expected.lcov);
+});
+
+test('V8 mode reports the metrics that @vitest/coverage-v8 reports', async () => {
+  const expected = await run('v8');
+  const actual = await run('oxc-v8');
+  assert.deepEqual(actual.errors, []);
+  assert.deepEqual(metrics(actual.summary), metrics(expected.summary));
+});
+
+for (const provider of ['oxc-istanbul', 'oxc-v8']) {
+  test(`${provider}: a threshold fails only above the coverage`, async () => {
+    const { pct } = (await run(provider)).summary.total.statements;
+    const at = await run(provider, { coverage: { thresholds: { statements: pct } } });
+    assert.equal(at.exitCode, 0);
+
+    const above = await run(provider, { coverage: { thresholds: { statements: pct + 0.01 } } });
+    assert.equal(above.exitCode, 1);
+    assert.match(above.errors.join('\n'), /Coverage for statements .* does not meet/);
+  });
+
+  test(`${provider}: a watch rerun reports what the first run reports`, async () => {
+    await withVitest(provider, { watch: true }, async ({ vitest, coverage }) => {
+      const { testModules } = await vitest.start();
+      const first = coverage();
+
+      // Vite transforms this module again. The others stay in its module graph.
+      vitest.invalidateFile(join(root, 'src/cart.ts'));
+      await vitest.rerunTestSpecifications(
+        testModules.map((module) => module.toTestSpecification()),
+        true,
+      );
+      assert.deepEqual(coverage(), first);
+    });
+  });
+
+  test(`${provider}: modules from the file system cache keep their coverage`, async () => {
+    const fsModuleCachePath = mkdtempSync(join(tmpdir(), 'vitest-provider-cache-'));
+    try {
+      const options = { experimental: { fsModuleCache: true, fsModuleCachePath } };
+      const cold = await run(provider, options);
+      const warm = await run(provider, options);
+      assert.deepEqual(warm.errors, []);
+      assert.deepEqual(warm.coverage, cold.coverage);
+    } finally {
+      rmSync(fsModuleCachePath, { recursive: true, force: true });
+    }
+  });
+}
+
+test('the HTML report is native, or from @vitest/istanbul-lib-report for other options', async () => {
+  const reporter = [
+    ['json'],
+    ['html', { subdir: 'native' }],
+    ['html', { subdir: 'fallback', skipEmpty: true }],
+  ];
+  await withVitest(
+    'oxc-istanbul',
+    { coverage: { reporter } },
+    async ({ vitest, reportsDirectory }) => {
+      await vitest.start();
+      const has = (path) => existsSync(join(reportsDirectory, path));
+      assert.ok(has('native/index.html') && !has('native/base.css'));
+      assert.ok(has('fallback/index.html') && has('fallback/base.css'));
+    },
+  );
+});

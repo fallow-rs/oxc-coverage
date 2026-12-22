@@ -1,0 +1,24 @@
+{
+  "name": "oxc-coverage-instrument-vitest-provider-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "coverage": "vitest run --coverage",
+    "coverage:v8": "vitest run --coverage --config vitest.config.v8.ts",
+    "verify": "node --test scripts/provider.test.mjs"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "@vitest/coverage-istanbul": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/istanbul-lib-coverage": "^2.1.1",
+    "@vitest/istanbul-lib-report": "^2.1.1",
+    "happy-dom": "^20.0.0",
+    "magicast": "^0.5.5",
+    "oxc-coverage-instrument": "file:../../crates/oxc_coverage_instrument_napi",
+    "vite": "^8.3.5",
+    "vitest": "^5.1.0",
+    "vue": "^3.5.0"
+  }
+}
