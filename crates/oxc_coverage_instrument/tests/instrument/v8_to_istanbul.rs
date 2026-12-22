@@ -1584,3 +1584,46 @@ function kind(a) { if (a) add(a); switch (a) { case 1: return 1; } }
     let names: Vec<&str> = user_code.fn_map.values().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["add", "__vite_ssr_export_default__", "kind"]);
 }
+
+#[test]
+fn real_v8_optional_chain_inside_a_logical_operand() {
+    // V8 gives `?.id` its own range, inside the operand. Its count is not the
+    // count of the operand: `row?.id` and `x || …` run on every call.
+    let source = "function f(row, x) {\n  const a = row?.id ?? 1;\n  const b = x || (row?.id && x);\n  return [a, b];\n}\nf(undefined, 0); f({ id: 0 }, 1); f(null, 0);";
+    let functions = [
+        function("", vec![range(0, 144, 1)], true),
+        function(
+            "f",
+            vec![
+                range(0, 98, 3),
+                range(36, 40, 1),
+                range(41, 45, 2),
+                range(61, 78, 2),
+                range(68, 72, 0),
+                range(73, 77, 0),
+            ],
+            true,
+        ),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let logical: Vec<(u32, Vec<u32>)> = arm_counts_by_line(&fc)
+        .into_iter()
+        .filter(|(_, kind, _)| *kind == "binary-expr")
+        .map(|(line, _, counts)| (line, counts))
+        .collect();
+    assert_eq!(logical, vec![(2, vec![3, 2]), (3, vec![3, 2, 0])]);
+}
+
+#[test]
+fn real_v8_logical_expression_right_after_a_statement_that_never_ran() {
+    // `z();` ends where `x||y` starts: only the statement around the expression
+    // says whether the expression ran.
+    let source = "function f(q,x,y){if(q)z();x||y;}f(0,1,1);f(0,0,1);";
+    let functions = [
+        function("", vec![range(0, 51, 1)], true),
+        function("f", vec![range(0, 33, 2), range(23, 27, 0), range(28, 31, 1)], true),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let logical = arm_counts_by_line(&fc).into_iter().find(|(_, kind, _)| *kind == "binary-expr");
+    assert_eq!(logical.map(|(_, _, counts)| counts), Some(vec![2, 1]));
+}
