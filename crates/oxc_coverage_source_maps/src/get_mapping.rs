@@ -18,7 +18,10 @@
 use oxc_coverage_types::{Location, Position};
 use srcmap_sourcemap::{Bias, GeneratedLocation, OriginalLocation, SourceMap};
 
-use crate::context::{LocationKey, MappedLocation, RemapContext};
+use crate::{
+    context::{LocationKey, MappedLocation, RemapContext},
+    options::RangeEnds,
+};
 
 /// The original end resolved by [`original_end_position_for`].
 ///
@@ -107,7 +110,12 @@ fn original_end_position_for(
     // the conservative equivalent: the caller drops the entry in drop mode, or
     // keeps the generated position in no-drop mode.
     let before_col = gen_end_col.checked_sub(1)?;
-    let before = original_position_try_both(ctx.sm, gen_end_line, before_col)?;
+    let before = original_position_try_both(ctx.sm, gen_end_line, before_col).or_else(|| {
+        if ctx.caches.range_ends == RangeEnds::NextToken {
+            return None;
+        }
+        (0..=gen_end_line).rev().find_map(|line| original_position_try_both(ctx.sm, line, u32::MAX))
+    })?;
     let source = ctx.sm.source(before.source);
 
     // afterEndMappings = allGeneratedPositionsFor(LUB) one column to the right;
@@ -132,6 +140,46 @@ fn original_end_position_for(
     Some(EndResult::EndOfLine { source: before.source, line: before.line })
 }
 
+/// The exact original end of a range that ends inside a mapped segment, for
+/// [`RangeEnds::Exact`].
+///
+/// The segment has the same length in the generated and the original text when
+/// the next segment is equally far away in both. Every column in it then has a
+/// known original column. Returns `None` when this does not hold, or when the
+/// result is not between `start` and `end`.
+fn end_within_segment(
+    sm: &SourceMap,
+    gen_end_line: u32,
+    gen_end_col: u32,
+    start: &OriginalLocation,
+    end: &EndResult,
+) -> Option<EndResult> {
+    let segments = sm.mappings_for_line(gen_end_line);
+    let next = segments.partition_point(|segment| segment.generated_column < gen_end_col);
+    let segment = segments.get(next.checked_sub(1)?)?;
+    let following = segments.get(next)?;
+    if segment.source == u32::MAX
+        || following.source != segment.source
+        || following.original_line != segment.original_line
+        || following.original_column.checked_sub(segment.original_column)
+            != Some(following.generated_column - segment.generated_column)
+    {
+        return None;
+    }
+
+    let column = segment.original_column + (gen_end_col - segment.generated_column);
+    let (line, limit) = match *end {
+        EndResult::Mapped { line, column, .. } => (line, Some(column)),
+        EndResult::EndOfLine { line, .. } => (line, None),
+    };
+    if limit.is_some_and(|limit| column >= limit)
+        || (start.source == segment.source && start.line == line && column <= start.column)
+    {
+        return None;
+    }
+    Some(EndResult::Mapped { source: segment.source, line, column })
+}
+
 /// Resolve a `Location` through istanbul `getMapping` semantics.
 ///
 /// Returns the remapped location in Istanbul space (1-based line, 0-based
@@ -142,7 +190,13 @@ fn original_end_position_for(
 /// `getMapping` has no notion of it and `line - 1` would underflow.
 fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<MappedLocation> {
     let start = original_position_try_both(ctx.sm, loc.start.line - 1, loc.start.column)?;
-    let end = original_end_position_for(ctx, loc.end.line - 1, loc.end.column)?;
+    let mut end = original_end_position_for(ctx, loc.end.line - 1, loc.end.column)?;
+    if ctx.caches.range_ends == RangeEnds::Exact
+        && let Some(exact) =
+            end_within_segment(ctx.sm, loc.end.line - 1, loc.end.column, &start, &end)
+    {
+        end = exact;
+    }
 
     let (end_source, mut end_line, mut end_col, end_is_eol) = match end {
         EndResult::Mapped { source, line, column } => (source, line, column, false),

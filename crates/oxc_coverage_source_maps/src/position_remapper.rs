@@ -1,15 +1,15 @@
 //! Standalone position-remap predicate for the eager instrument-time drop gate.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeMap};
 
 use oxc_coverage_types::{FileCoverage, Location, Position};
 use srcmap_sourcemap::SourceMap;
 
 use crate::{
-    apply::apply_source_map_single_result_with_caches,
+    apply::{apply_source_map_single_result_with_caches, apply_source_map_to_map_with_caches},
     context::{RemapCaches, RemapContext},
     get_mapping::{get_mapped_location_cached, get_mapping_location_cached},
-    options::RemapOptions,
+    options::{RangeEnds, RemapOptions},
     sources::has_resolved_source,
 };
 
@@ -50,6 +50,13 @@ impl PositionRemapper {
             return None;
         }
         Some(Self { sm, caches: RefCell::new(RemapCaches::default()) })
+    }
+
+    /// Resolve range ends with `range_ends` in every lookup of this remapper.
+    #[must_use]
+    pub fn with_range_ends(mut self, range_ends: RangeEnds) -> Self {
+        self.caches = RefCell::new(RemapCaches::new(range_ends));
+        self
     }
 
     /// Whether an istanbul `Location` survives `getMapping` resolution, that is
@@ -105,6 +112,18 @@ impl PositionRemapper {
             RemapOptions::default(),
             &mut caches,
         )
+    }
+
+    /// Remap one coverage object to every original source of this source map,
+    /// as [`crate::remap_coverage_to_map_with_options`] does.
+    #[must_use]
+    pub fn remap_coverage_to_map(
+        &self,
+        coverage: &FileCoverage,
+        options: RemapOptions,
+    ) -> Option<BTreeMap<String, FileCoverage>> {
+        let mut caches = self.caches.borrow_mut();
+        apply_source_map_to_map_with_caches(coverage, &self.sm, options, true, &mut caches)
     }
 
     /// `true` when the istanbul position (1-based `line`, 0-based UTF-16

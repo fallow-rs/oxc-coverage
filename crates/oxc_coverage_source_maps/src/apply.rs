@@ -195,7 +195,7 @@ pub fn apply_source_map_to_map(
 /// Fan-out with `canonicalize_ids` controlling whether output ids are
 /// renumbered. The single-result callers keep the input ids so a caller reading
 /// back one file still recognises its own keys.
-fn apply_source_map_to_map_with_caches(
+pub fn apply_source_map_to_map_with_caches(
     coverage: &FileCoverage,
     sm: &SourceMap,
     options: RemapOptions,
