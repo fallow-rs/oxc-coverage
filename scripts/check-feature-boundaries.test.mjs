@@ -65,16 +65,43 @@ for (const candidate of DEPENDENCY_RULES) {
   assert.equal(violations(candidate, () => false).length, candidate.required.length);
 }
 
-// The binary rules are a pair: the text that the core build forbids is the
-// text that the control build requires.
-const [core, control] = BINARY_RULES;
-assert.deepEqual(core.features, []);
-assert.deepEqual(control.features, ['fallow']);
-assert.ok(core.forbidden.length > 0);
-assert.deepEqual(core.forbidden, control.required);
+// The identity-only build must reach `sha2`, and the AST API must not.
+assert.deepEqual(violations(rule('instrumenter with function-identity only'), hasAny(['oxc_parser'])), [
+  "instrumenter with function-identity only: expected 'sha2', which is absent",
+]);
+assert.deepEqual(violations(rule('core instrumenter with the AST API'), hasAny(['oxc_parser', 'sha2'])), [
+  "core instrumenter with the AST API: found 'sha2', which must be absent",
+]);
+
+// The binary rules cover each feature set. The core build is first and
+// forbids all extension text. Each text has a build that requires it and a
+// build of the other extension that forbids it, so one extension cannot pull
+// in the other unseen.
+const binary = (features) => {
+  const found = BINARY_RULES.find((candidate) => candidate.features.join(',') === features);
+  assert.ok(found, `a binary rule exists for features '${features}'`);
+  return found;
+};
+const core = binary('');
+assert.equal(BINARY_RULES[0], core);
+assert.deepEqual(core.required, []);
+assert.equal(core.forbidden.length, 2);
+assert.deepEqual(binary('fallow').required, core.forbidden);
+assert.deepEqual(binary('fallow').forbidden, []);
+assert.deepEqual(binary('function-identity').required, binary('wall-time').forbidden);
+assert.deepEqual(binary('wall-time').required, binary('function-identity').forbidden);
+assert.deepEqual(
+  [...binary('function-identity').required, ...binary('wall-time').required].sort(),
+  [...core.forbidden].sort(),
+);
 assert.deepEqual(violations(core, (text) => text === '__fallow_wall_time__'), [
   "core example: found '__fallow_wall_time__', which must be absent",
 ]);
-assert.deepEqual(violations(control, () => false).length, control.required.length);
+assert.deepEqual(violations(binary('function-identity'), () => true), [
+  "example with function-identity only: found '__fallow_wall_time__', which must be absent",
+]);
+assert.deepEqual(violations(binary('wall-time'), () => false), [
+  "example with wall-time only: expected '__fallow_wall_time__', which is absent",
+]);
 
 console.log('check-feature-boundaries tests passed');

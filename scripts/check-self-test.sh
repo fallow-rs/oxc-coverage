@@ -493,10 +493,10 @@ $ROOT||clippy -p oxc_coverage_instrument --all-targets -- -D warnings
 $ROOT|-D warnings|doc -p oxc_coverage_instrument --no-deps --document-private-items
 $ROOT||clippy -p oxc_coverage_instrument --features function-identity --all-targets -- -D warnings
 $ROOT||clippy -p oxc_coverage_instrument --features wall-time --all-targets -- -D warnings
-$ROOT||test -p oxc_coverage_instrument --all-features --all-targets
-$ROOT||test -p oxc_coverage_instrument --all-features --doc
-$ROOT||clippy -p oxc_coverage_instrument --all-features --all-targets -- -D warnings
-$ROOT|-D warnings|doc -p oxc_coverage_instrument --all-features --no-deps --document-private-items
+$ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --all-targets
+$ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --doc
+$ROOT||clippy -p oxc_coverage_instrument --features fallow,ast-api --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --features fallow,ast-api --no-deps --document-private-items
 $ROOT||node scripts/check-feature-boundaries.mjs" \
   "feature-matrix commands"
 

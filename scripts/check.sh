@@ -232,14 +232,17 @@ run_feature_matrix() {
     cargo clippy "${instrumenter[@]}" --features "$feature" "${lint[@]}"
   done
 
-  echo "[check:feature-matrix] cargo test ${instrumenter[*]} --all-features --all-targets"
-  cargo test "${instrumenter[@]}" --all-features --all-targets
-  echo "[check:feature-matrix] cargo test ${instrumenter[*]} --all-features --doc"
-  cargo test "${instrumenter[@]}" --all-features --doc
-  echo "[check:feature-matrix] cargo clippy ${instrumenter[*]} --all-features ${lint[*]}"
-  cargo clippy "${instrumenter[@]}" --all-features "${lint[@]}"
-  echo "[check:feature-matrix] RUSTDOCFLAGS='-D warnings' cargo doc ${instrumenter[*]} --all-features ${doc[*]}"
-  RUSTDOCFLAGS="-D warnings" cargo doc "${instrumenter[@]}" --all-features "${doc[@]}"
+  # `--all-features` also enables `codspeed`. That feature builds the benchmark
+  # target, which runs only under `cargo codspeed`.
+  local full=(--features fallow,ast-api)
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} ${full[*]} --all-targets"
+  cargo test "${instrumenter[@]}" "${full[@]}" --all-targets
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} ${full[*]} --doc"
+  cargo test "${instrumenter[@]}" "${full[@]}" --doc
+  echo "[check:feature-matrix] cargo clippy ${instrumenter[*]} ${full[*]} ${lint[*]}"
+  cargo clippy "${instrumenter[@]}" "${full[@]}" "${lint[@]}"
+  echo "[check:feature-matrix] RUSTDOCFLAGS='-D warnings' cargo doc ${instrumenter[*]} ${full[*]} ${doc[*]}"
+  RUSTDOCFLAGS="-D warnings" cargo doc "${instrumenter[@]}" "${full[@]}" "${doc[@]}"
 
   echo "[check:feature-matrix] node scripts/check-feature-boundaries.mjs"
   node scripts/check-feature-boundaries.mjs

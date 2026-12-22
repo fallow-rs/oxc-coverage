@@ -73,7 +73,7 @@ used most often:
 ./scripts/check.sh fmt             # cargo fmt --all --check
 ./scripts/check.sh rust-doc        # cargo doc with RUSTDOCFLAGS=-D warnings
 ./scripts/check.sh ast-api         # feature tests, doctests, clippy, and rustdoc; separate from defaults
-./scripts/check.sh feature-matrix  # core build, each extension, all features, and the boundary proof
+./scripts/check.sh feature-matrix  # core build, each extension, both with ast-api, and the boundary proof
 ./scripts/check.sh typos           # requires typos-cli
 ./scripts/check.sh version-sync    # internal version pins and release topology
 ./scripts/check.sh real-world-gates # both pinned production-source parity checks

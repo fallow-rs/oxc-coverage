@@ -37,7 +37,8 @@ The default build of this crate is core coverage. The Fallow extensions are
 behind the `function-identity` and `wall-time` features. A workspace command
 such as `cargo test --workspace` enables both, because the CLI and the binding
 do. Only the feature matrix compiles the core build, each extension alone, and
-all features, and proves that no build reaches code of the other side:
+`fallow` with `ast-api`, and proves that no build reaches code of the other
+side:
 
 ```sh
 ./scripts/check.sh feature-matrix

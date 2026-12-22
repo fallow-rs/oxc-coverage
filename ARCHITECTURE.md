@@ -174,18 +174,24 @@ Four rules keep the boundary.
    struct literal in a build that enables it. A core build without the field
    would also lose the overlay of each coverage file that it reads and writes.
    The remap and merge code of `oxc_coverage_source_maps` keeps an overlay
-   aligned with `fnMap`, and does no overlay work for coverage without one.
+   aligned with `fnMap`. For coverage without an overlay, that code does one
+   `Option` check for each function and no allocation.
 
 `./scripts/check.sh feature-matrix` enforces the rules. It tests and lints the
-instrumenter with no feature, with each extension, and with all features. It
-then runs `scripts/check-feature-boundaries.mjs`, which does two checks:
+instrumenter with no feature and with `fallow` plus `ast-api`, and lints it
+with each extension alone. The `codspeed` feature is not in the matrix: its
+benchmark target runs only under `cargo codspeed`. It then runs `scripts/check-feature-boundaries.mjs`, which
+does two checks:
 
-- It reads `cargo tree` for each feature set. A core build must not reach
-  `sha2`, and no instrumenter build may reach a reporter crate or an `html`
-  dependency. No reporter build may reach the instrumenter.
-- It builds the `instrument` example with and without the `fallow` feature and
-  searches the executable for extension text. The build with the feature must
-  contain the text. That result proves that the search can find it.
+- It reads the normal and build dependencies from `cargo tree` for each
+  feature set. A core build must not reach `sha2`, and no instrumenter build
+  may reach a reporter crate or an `html` dependency. No reporter build may
+  reach the instrumenter.
+- It builds the `instrument` example with no feature, with each extension
+  alone, and with the `fallow` feature. It searches each executable for
+  extension text. A build with an extension must contain the text of that
+  extension, which proves that the search can find it. No build may contain
+  the text of an extension that it did not enable.
 
 The Binary Size workflow tracks the size of the CLI, of the core example, and
 of the example with the extensions.

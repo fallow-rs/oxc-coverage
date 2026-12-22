@@ -2,11 +2,12 @@
 // Proves the boundary between core coverage and the optional extensions.
 //
 // Two checks run. The dependency check reads `cargo tree` for each feature set
-// and fails when a build reaches a crate that belongs to the other side. The
-// binary check builds one example with and without the Fallow extensions and
-// searches the executable for extension text. The build with the extensions is
-// the control: it must contain the text, so a search that finds nothing in the
-// core build is a real result.
+// and fails when a build reaches a crate that belongs to the other side. It
+// follows normal and build dependencies, because a build script also compiles
+// its dependencies. The binary check builds one example for each feature set
+// and searches the executable for extension text. Each extension build is a
+// control: it must contain its own text, so a search that finds nothing in
+// another build is a real result.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
@@ -32,8 +33,20 @@ export const DEPENDENCY_RULES = [
     forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
+    name: 'core instrumenter with the AST API',
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'ast-api'],
+    required: ['oxc_parser'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+  },
+  {
     name: 'instrumenter with the Fallow extensions',
     cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'fallow'],
+    required: ['sha2'],
+    forbidden: [...HTML_CRATES, ...REPORTER_CRATES],
+  },
+  {
+    name: 'instrumenter with function-identity only',
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'function-identity'],
     required: ['sha2'],
     forbidden: [...HTML_CRATES, ...REPORTER_CRATES],
   },
@@ -81,15 +94,34 @@ export const DEPENDENCY_RULES = [
   },
 ];
 
-/** Text that only extension code writes into an executable. */
-const EXTENSION_TEXT = ['__fallow_wall_time__', 'fallow:fn:'];
+/** Text that only the code of one extension writes into an executable. */
+const WALL_TIME_TEXT = '__fallow_wall_time__';
+const FUNCTION_IDENTITY_TEXT = 'fallow:fn:';
 
+// The core build is first. Each other build must be larger than it.
 export const BINARY_RULES = [
-  { name: 'core example', features: [], required: [], forbidden: EXTENSION_TEXT },
+  {
+    name: 'core example',
+    features: [],
+    required: [],
+    forbidden: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT],
+  },
+  {
+    name: 'example with function-identity only',
+    features: ['function-identity'],
+    required: [FUNCTION_IDENTITY_TEXT],
+    forbidden: [WALL_TIME_TEXT],
+  },
+  {
+    name: 'example with wall-time only',
+    features: ['wall-time'],
+    required: [WALL_TIME_TEXT],
+    forbidden: [FUNCTION_IDENTITY_TEXT],
+  },
   {
     name: 'example with the Fallow extensions',
     features: ['fallow'],
-    required: EXTENSION_TEXT,
+    required: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT],
     forbidden: [],
   },
 ];
@@ -147,7 +179,7 @@ function dependencyViolations(rule) {
     'tree',
     '--locked',
     '--edges',
-    'normal',
+    'normal,build',
     '--target',
     'all',
     '--prefix',
@@ -192,7 +224,7 @@ function buildExample(features) {
 }
 
 function binaryResult(rule) {
-  // Both feature sets write the same path, so read the file before the next build.
+  // Each feature set writes the same path, so read the file before the next build.
   const executable = buildExample(rule.features);
   const bytes = readFileSync(executable);
   const size = statSync(executable).size;
@@ -203,12 +235,15 @@ function binaryResult(rule) {
 function main() {
   const messages = DEPENDENCY_RULES.flatMap(dependencyViolations);
 
-  const [core, extended] = BINARY_RULES.map(binaryResult);
-  messages.push(...core.messages, ...extended.messages);
-  if (core.size >= extended.size) {
-    messages.push(
-      `core example (${core.size} bytes) is not smaller than the example with the Fallow extensions (${extended.size} bytes)`,
-    );
+  const [core, ...extended] = BINARY_RULES.map((rule) => ({ rule, ...binaryResult(rule) }));
+  messages.push(...core.messages);
+  for (const build of extended) {
+    messages.push(...build.messages);
+    if (core.size >= build.size) {
+      messages.push(
+        `core example (${core.size} bytes) is not smaller than the ${build.rule.name} (${build.size} bytes)`,
+      );
+    }
   }
 
   if (messages.length > 0) {
