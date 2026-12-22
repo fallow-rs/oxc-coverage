@@ -18,7 +18,7 @@ use oxc_transformer::{
 };
 
 use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
-use crate::coverage_builder::{CoverageMaps, build_file_coverage};
+use crate::coverage_builder::build_file_coverage;
 use crate::coverage_json::coverage_json;
 #[cfg(feature = "function-identity")]
 use crate::function_identity::build_function_identity_map;
@@ -1073,13 +1073,13 @@ fn parse_program<'a>(
 /// A `FileCoverage` with every map empty, for a source suppressed by
 /// `/* istanbul ignore file */`.
 fn empty_coverage(filename: &str) -> FileCoverage {
-    build_file_coverage(CoverageMaps {
-        path: filename.to_string(),
-        statement_locs: Vec::new(),
-        fn_entries: Vec::new(),
-        branch_entries: Vec::new(),
-        logical_branch_ids: Vec::new(),
-    })
+    build_file_coverage(
+        filename.to_string(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        &[],
+    )
 }
 
 fn prepare_input_source_map(
