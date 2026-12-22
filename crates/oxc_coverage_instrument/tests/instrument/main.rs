@@ -12,6 +12,7 @@ mod concise_arrow;
 mod conformance;
 mod conformance_suite;
 mod fixture_validation;
+#[cfg(feature = "function-identity")]
 mod function_identity_overlay;
 mod function_names;
 mod if_consequent_location;
@@ -22,4 +23,5 @@ mod source_maps;
 mod typescript_direct;
 mod typescript_equivalence;
 mod v8_to_istanbul;
+#[cfg(feature = "wall-time")]
 mod wall_time;

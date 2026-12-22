@@ -177,6 +177,7 @@ impl CoverageTransform<'_, '_> {
             // any real fold is a conflict; record it field-for-field on the
             // same inputs the deferred comparison uses so `finalize` drops the
             // overlay exactly when the deferred path would.
+            #[cfg(feature = "function-identity")]
             if let Some(existing) = self.fn_map.get(id)
                 && (existing.name != name
                     || location_parts(&existing.decl) != location_parts(&decl)

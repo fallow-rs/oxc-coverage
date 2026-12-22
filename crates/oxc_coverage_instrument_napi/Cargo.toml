@@ -25,7 +25,9 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
-oxc_coverage_instrument = { workspace = true }
+# The npm package is the full distribution: it carries the Fallow extensions
+# (`functionIdentityOverlay`, `wallTime`) next to core coverage.
+oxc_coverage_instrument = { workspace = true, features = ["fallow"] }
 oxc_coverage_report = { workspace = true }
 oxc_coverage_reports = { workspace = true }
 oxc_coverage_source_maps = { workspace = true }
