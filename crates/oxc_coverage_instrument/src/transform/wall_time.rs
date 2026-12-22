@@ -1093,7 +1093,7 @@ pub fn append_wall_time_helpers(buf: &mut String, inputs: &WallTimePreambleInput
     );
     let _ = writeln!(
         buf,
-        "function {p}_rec(id, total, self) {{ if (!(total >= 0)) {{ total = 0; }} if (!(self >= 0)) {{ self = 0; }} if (self > total) {{ self = total; }} var m = {p}_wt.f; var s = m[id]; if (!s) {{ s = m[id] = {{ samples: 0, totalMs: 0, selfMs: 0, maxTotalMs: 0 }}; }} s.samples++; s.totalMs += total; s.selfMs += self; if (total > s.maxTotalMs) {{ s.maxTotalMs = total; }} }}"
+        "function {p}_rec(id, total, self) {{ if (!(total >= 0)) {{ total = 0; }} if (!(self >= 0)) {{ self = 0; }} if (self > total) {{ self = total; }} var m = {p}_wt.f; var s = m[id]; if (!s) {{ s = m[id] = {{ samples: 0, totalMs: 0, selfMs: 0, maxTotalMs: 0, histogram: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }}; }} s.samples++; s.totalMs += total; s.selfMs += self; if (total > s.maxTotalMs) {{ s.maxTotalMs = total; }} s.histogram[total < 0.25 ? 0 : total >= 4096 ? 15 : 32 - Math.clz32(total * 4)]++; }}"
     );
     let _ = writeln!(
         buf,

@@ -111,6 +111,12 @@ export interface FunctionWallTime {
   selfMs: number;
   /** Maximum single-call total wall time observed in milliseconds. */
   maxTotalMs: number;
+  /**
+   * Monotonic counts of sampled calls by total wall time, in 16 log2 buckets.
+   * Bucket `0` is below 0.25 ms, bucket `k` is `[2^(k-3), 2^(k-2))` ms, and
+   * bucket `15` is 4096 ms or more.
+   */
+  histogram: number[];
 }
 
 /** Per-file wall-time entry on `globalThis.__fallow_wall_time__[path]`. */

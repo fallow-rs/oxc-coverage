@@ -124,6 +124,42 @@ fn records_sync_samples_total_self_and_max_without_altering_return_value() {
 }
 
 #[test]
+fn histogram_counts_each_call_in_its_log2_millisecond_bucket() {
+    let source = "function work(ms) { busy(ms); }";
+    let options = wall_time(1.0);
+    let id = fn_id(source, "wall_time.js", &options, "work");
+    // Each lower bound and the value just below it. The last two durations
+    // catch a missing clamp: `ms * 4` does not fit in 32 bits for `2 ** 31`.
+    let data = run_node(
+        &format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options)),
+        &format!(
+            "\
+const cases = [[0, 0]];
+for (let k = 1; k < 16; k++) {{
+  const lower = 2 ** (k - 3);
+  cases.push([lower - 1 / 64, k - 1], [lower, k]);
+}}
+cases.push([100000, 15], [2 ** 31, 15]);
+const store = () => globalThis.__fallow_wall_time__['wall_time.js'].f['{id}'];
+const expected = new Array(16).fill(0);
+const wrong = [];
+for (const [ms, bucket] of cases) {{
+  work(ms);
+  expected[bucket]++;
+  if (JSON.stringify(store().histogram) !== JSON.stringify(expected)) {{
+    wrong.push({{ ms, bucket, histogram: store().histogram ?? null }});
+    break;
+  }}
+}}
+console.log(JSON.stringify({{ wrong, isArray: Array.isArray(store().histogram), samples: store().samples, calls: cases.length }}));"
+        ),
+    );
+    assert_eq!(data["wrong"], serde_json::json!([]));
+    assert_eq!(data["isArray"], true, "consumers read the histogram as a plain array");
+    assert_eq!(data["samples"], data["calls"]);
+}
+
+#[test]
 fn sync_nested_calls_subtract_child_time_from_parent_self_time() {
     let source = "\
 function inner() { busy(25); return 1; }

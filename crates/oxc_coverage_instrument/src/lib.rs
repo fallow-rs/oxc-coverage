@@ -144,7 +144,7 @@
 //! calls do not read a clock or allocate an object. Sampled calls update
 //! `globalThis.__fallow_wall_time__[path]` with monotonic totals keyed by the
 //! `fnMap` ids from `globalThis.__coverage__`:
-//! `{ path, hash, sampleRate, sampleEvery, f: { [id]: { samples, totalMs, selfMs, maxTotalMs } } }`.
+//! `{ path, hash, sampleRate, sampleEvery, f: { [id]: { samples, totalMs, selfMs, maxTotalMs, histogram } } }`.
 //!
 //! - **Total time (`totalMs`)**: measures elapsed wall time from entry to
 //!   return or throw. For `async` functions and non-async functions that
@@ -153,6 +153,10 @@
 //!   nested sampled calls (including cross-file calls) and awaited idle time.
 //!   An `async` function with `for await` or `await using` records `totalMs`
 //!   and `0` `selfMs` to keep the sync stack balanced.
+//! - **Histogram (`histogram`)**: counts sampled calls by total time in 16
+//!   log2 buckets. Bucket `0` counts calls below 0.25 ms, bucket `k` counts
+//!   calls in `[2^(k-3), 2^(k-2))` ms, and bucket `15` counts calls of
+//!   4096 ms or more.
 //! - **Skipped functions**: the instrumenter skips generators (`function*`,
 //!   `async function*`) and pragma-ignored functions. It also skips bodies
 //!   whose top-level function declarations collide with a parameter, a `var`,
