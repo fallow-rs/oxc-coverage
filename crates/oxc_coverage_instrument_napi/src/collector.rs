@@ -653,8 +653,8 @@ mod tests {
                 "sourcesContent": [format!("a();\n{comment}\nb();")],
                 "mappings": "AAAA;AAEA",
             });
-            let mut options = InstrumentOptions::default();
-            options.input_source_map = Some(map.to_string());
+            let mut options =
+                InstrumentOptions { input_source_map: Some(map.to_string()), ..Default::default() };
             let (_, shape) = collector
                 .instrument("a();\nb();", PATH, &mut options)
                 .expect("the source is valid");
