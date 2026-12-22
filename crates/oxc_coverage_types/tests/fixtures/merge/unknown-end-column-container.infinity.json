@@ -1,0 +1,86 @@
+{
+  "flavor": "infinity",
+  "a": {
+    "/src/a.ts": {
+      "path": "/src/a.ts",
+      "statementMap": {
+        "0": {
+          "start": {
+            "line": 1,
+            "column": 0
+          },
+          "end": {
+            "line": 5,
+            "column": null
+          }
+        }
+      },
+      "fnMap": {},
+      "branchMap": {},
+      "s": {
+        "0": 3
+      },
+      "f": {},
+      "b": {}
+    }
+  },
+  "b": {
+    "/src/a.ts": {
+      "path": "/src/a.ts",
+      "statementMap": {
+        "0": {
+          "start": {
+            "line": 2,
+            "column": 0
+          },
+          "end": {
+            "line": 2,
+            "column": 4
+          }
+        }
+      },
+      "fnMap": {},
+      "branchMap": {},
+      "s": {
+        "0": 1
+      },
+      "f": {},
+      "b": {}
+    }
+  },
+  "expected": {
+    "/src/a.ts": {
+      "path": "/src/a.ts",
+      "statementMap": {
+        "0": {
+          "start": {
+            "line": 1,
+            "column": 0
+          },
+          "end": {
+            "line": 5,
+            "column": null
+          }
+        },
+        "1": {
+          "start": {
+            "line": 2,
+            "column": 0
+          },
+          "end": {
+            "line": 2,
+            "column": 4
+          }
+        }
+      },
+      "fnMap": {},
+      "branchMap": {},
+      "s": {
+        "0": 3,
+        "1": 4
+      },
+      "f": {},
+      "b": {}
+    }
+  }
+}
