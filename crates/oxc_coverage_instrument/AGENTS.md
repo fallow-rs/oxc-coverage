@@ -85,9 +85,10 @@ The `conformance_test!` macro emits one `#[test]` per dimension per fixture:
 function count, branch count, branch types, per-branch location counts,
 statement count, plus the serialized JSON shape and a re-parse of the emitted
 code. Keep them separate. A merged `assert_eq!` stops at the first failure and
-hides which dimension regressed. The fixture and reference loaders `panic!` on a
-missing file, so a fixture added without its reference JSON fails loudly instead
-of passing green.
+hides which dimension regressed. The seven tests of a fixture share one
+instrumentation and one parsed reference through a `OnceLock`. The fixture and
+reference loaders `panic!` on a missing file, so a fixture added without its
+reference JSON fails in all seven tests instead of passing green.
 
 ## Reviewing snapshots
 
