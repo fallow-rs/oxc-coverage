@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797928247611,
+  "lastUpdate": 1797941023638,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "7b3c6c83bbe8368fa04a7b08465b5970b975d047",
-          "message": "perf: index source map original columns",
-          "timestamp": "2026-06-17T20:49:23+02:00",
-          "tree_id": "d303abf623e2d4d998a8214b442b9fa5cd1b904c",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/7b3c6c83bbe8368fa04a7b08465b5970b975d047"
-        },
-        "date": 1781723046250,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970112,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2899,6 +2870,35 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 106085936,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fc86af92395d3764c9d14a8f8d95b99cb8228ddc",
+          "message": "feat(reports): show wall-time samples in the HTML report (#405)\n\n`HtmlOptions::with_wall_time` accepts the samples that instrumented code\nwrites to `globalThis.__fallow_wall_time__`. Pages with sampled functions get\na table with self time, total time, mean, p95, maximum, samples and an inline\nlog2 histogram. A script adds sort buttons, a filter and a toggle for hot\nfunctions.\n\nThe samples use the `fnMap` ids of the collected coverage map. The report\nfinds each function again after the source-map remap, and adds the samples of\nfunctions that the remap folds together.\n\nA report without a matching sample keeps the same bytes as before. The\n`wall-time.css` and `wall-time.js` files exist only in a report with samples.\n\nThe command line reads the samples from `report --wall-time-file <file>`.",
+          "timestamp": "2026-12-22T13:00:20+01:00",
+          "tree_id": "fd03a6d28632b01a21997bc3595513d77687c3b0",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/fc86af92395d3764c9d14a8f8d95b99cb8228ddc"
+        },
+        "date": 1797941022820,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 109289456,
             "unit": "bytes"
           }
         ]
