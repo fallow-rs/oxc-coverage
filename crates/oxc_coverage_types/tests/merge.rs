@@ -24,14 +24,12 @@ fn matches_istanbul_lib_coverage() {
         };
         let a: MergeableCoverageMap = serde_json::from_value(fixture["a"].clone()).unwrap();
         let b: MergeableCoverageMap = serde_json::from_value(fixture["b"].clone()).unwrap();
-        let expected: MergeableCoverageMap =
-            serde_json::from_value(fixture["expected"].clone()).unwrap();
         let mut merged = MergeableCoverageMap::default();
         merge_coverage_map(&mut merged, &a, flavor);
         merge_coverage_map(&mut merged, &b, flavor);
         assert_eq!(
-            serde_json::to_string(&merged).unwrap(),
-            serde_json::to_string(&expected).unwrap(),
+            serde_json::to_value(&merged).unwrap(),
+            fixture["expected"],
             "{}",
             path.display()
         );
@@ -45,7 +43,7 @@ fn matches_istanbul_lib_coverage() {
         }
         count += 1;
     }
-    assert_eq!(count, 8);
+    assert_eq!(count, 9);
 }
 
 #[test]
@@ -88,4 +86,40 @@ fn text_that_looks_like_an_unknown_column_is_not_rewritten() {
     let json = r#"{"/a.js":{"path":"/a.js","statementMap":{"column":{"start":{"line":3,"column":4},"end":{"line":5,"column":null}}},"fnMap":{},"branchMap":{},"s":{"column":4294967295},"f":{},"b":{},"inputSourceMap":{"column":4294967295,"mappings":"column"}}}"#;
     let map: MergeableCoverageMap = serde_json::from_str(json).unwrap();
     assert_eq!(serde_json::to_string(&map).unwrap(), json);
+}
+
+#[test]
+fn statement_id_named_start_keeps_unknown_end_column() {
+    let a: MergeableCoverageMap = serde_json::from_str(
+        r#"{"/a.js":{"path":"/a.js","statementMap":{"start":{"start":{"line":1,"column":0},"end":{"line":1,"column":null}}},"fnMap":{},"branchMap":{},"s":{"start":2},"f":{},"b":{}}}"#,
+    )
+    .unwrap();
+    let b: MergeableCoverageMap = serde_json::from_str(
+        r#"{"/a.js":{"path":"/a.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":10}}},"fnMap":{},"branchMap":{},"s":{"0":5},"f":{},"b":{}}}"#,
+    )
+    .unwrap();
+    let mut merged = MergeableCoverageMap::default();
+    merge_coverage_map(&mut merged, &a, UnknownColumns::Null);
+    merge_coverage_map(&mut merged, &b, UnknownColumns::Null);
+    let plain = merged.into_coverage_map();
+    assert_eq!(plain["/a.js"].s.len(), 1);
+    assert_eq!(plain["/a.js"].s["0"], 7);
+}
+
+#[test]
+fn anonymous_u64_max_collision_does_not_panic() {
+    let a: MergeableCoverageMap = serde_json::from_str(
+        r#"{"/a.js":{"path":"/a.js","statementMap":{},"fnMap":{"0":{"name":"(anonymous_18446744073709551615)","line":1,"decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"loc":{"start":{"line":1,"column":2},"end":{"line":1,"column":9}}}},"branchMap":{},"s":{},"f":{"0":1},"b":{}}}"#,
+    )
+    .unwrap();
+    let b: MergeableCoverageMap = serde_json::from_str(
+        r#"{"/a.js":{"path":"/a.js","statementMap":{},"fnMap":{"0":{"name":"(anonymous_18446744073709551615)","line":2,"decl":{"start":{"line":2,"column":0},"end":{"line":2,"column":1}},"loc":{"start":{"line":2,"column":2},"end":{"line":2,"column":9}}}},"branchMap":{},"s":{},"f":{"0":1},"b":{}}}"#,
+    )
+    .unwrap();
+    let mut merged = MergeableCoverageMap::default();
+    merge_coverage_map(&mut merged, &a, UnknownColumns::Null);
+    merge_coverage_map(&mut merged, &b, UnknownColumns::Null);
+    let plain = merged.into_coverage_map();
+    assert_eq!(plain["/a.js"].fn_map["0"].name, "(anonymous_18446744073709551615)");
+    assert_eq!(plain["/a.js"].fn_map["1"].name, "(anonymous_18446744073709551615)_2");
 }

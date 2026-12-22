@@ -1,33 +1,4 @@
 //! Hit-count merging with `istanbul-lib-coverage` semantics.
-//!
-//! This is the merge of `@vitest/istanbul-lib-coverage` 2.1 (`FileCoverage.merge`
-//! and `CoverageMap.merge`), which `@vitest/coverage-v8` uses both inside one
-//! run and across shard reports:
-//!
-//! - entries match by location key (`start.line|start.column|end.line|end.column`;
-//!   functions by `loc`, branches by their first arm location), hits add up,
-//!   and the merged maps are renumbered `0..n` in first-seen order;
-//! - an entry with no exact match on the other side adds the hits of its
-//!   nearest containing entry there;
-//! - an entry whose end column is unknown matches a unique entry on the other
-//!   side that differs only in that end column;
-//! - function names that collide after a merge get `_2`, `_3`, ... (or the
-//!   next free `(anonymous_N)`).
-//!
-//! An unknown end column is `Infinity` while a coverage map lives in one
-//! process and `null` once it went through JSON (a shard report). JavaScript
-//! arithmetic treats the two differently when it looks for a containing
-//! entry, so the merge takes the [`UnknownColumns`] flavor of its inputs.
-//!
-//! [`Position`] reads a `null` column as `0`, which loses that information,
-//! so the merge takes and gives its maps as [`MergeableCoverageMap`].
-//!
-//! Intentional differences from the JavaScript merge: there is no `all`
-//! field; files are keyed by their map key, not by `coverage.path`; a missing
-//! `locations[0]` or a missing meta row is handled, where JavaScript throws;
-//! an entry whose nearest containing entry on the other side has no hit row
-//! keeps its own hits, where JavaScript writes `null`; and ids that are not
-//! numbers are visited in `BTreeMap` order.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -45,9 +16,9 @@ use crate::{
 /// inside a [`MergeableCoverageMap`]. JSON carries it as `null`.
 const UNKNOWN_COLUMN: u32 = u32::MAX;
 
-/// A [`CoverageMap`] that keeps a known line with an unknown (`null` or
-/// missing) column through JSON, which the merge needs and [`Position`] does
-/// not keep.
+/// A [`CoverageMap`] that keeps merge metadata that [`Position`] and
+/// [`FileCoverage`] do not store: unknown (`null` or missing) columns on a
+/// known line, and the `all: true` placeholder flag.
 ///
 /// Build it by deserializing JSON (or with [`Default`] for an empty map);
 /// write it with [`serde::Serialize`] (for example `serde_json::to_string`);
@@ -55,20 +26,27 @@ const UNKNOWN_COLUMN: u32 = u32::MAX;
 /// [`into_coverage_map`](Self::into_coverage_map). It has no other accessors.
 ///
 /// Serializing writes the bytes that [`CoverageMap`] writes for the same
-/// data, key order included. The one difference is a position with a known
-/// line and an unknown column, which it writes as `"column":null`; whether
-/// the input had `null` or no `column` at all is not kept. The writer walks
-/// the typed map through borrowed views that copy the field order, renames
-/// and skipped fields of the crate's types, so no text in the output (an id
-/// named `column`, an `inputSourceMap`) is ever rewritten. Internally the
-/// unknown column is `u32::MAX`, so a real column of `u32::MAX` reads as
-/// unknown.
+/// data, key order included. Two details differ: a position with a known line
+/// and an unknown column is written as `"column":null` (whether the input had
+/// `null` or no `column` key is not kept), and a file marked as a placeholder
+/// carries `"all":true`. The writer walks the typed map through borrowed views
+/// that copy the field order, renames and skipped fields of the crate's types,
+/// so no text in the output (an id named `column`, an `inputSourceMap`) is
+/// ever rewritten. Internally the unknown column is `u32::MAX`, so a real
+/// column of `u32::MAX` reads as unknown.
 #[derive(Debug, Clone, Default)]
-pub struct MergeableCoverageMap(CoverageMap);
+pub struct MergeableCoverageMap {
+    files: CoverageMap,
+    all_files: FxHashSet<String>,
+}
 
 impl Serialize for MergeableCoverageMap {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_map(self.0.iter().map(|(path, file)| (path, JsonFile::new(file))))
+        serializer.collect_map(
+            self.files
+                .iter()
+                .map(|(path, file)| (path, JsonFile::new(file, self.all_files.contains(path)))),
+        )
     }
 }
 
@@ -92,19 +70,31 @@ struct JsonFile<'a> {
     input_source_map: &'a Option<Value>,
     #[serde(rename = "x_fallow_functionMap", skip_serializing_if = "Option::is_none")]
     x_fallow_function_map: &'a Option<BTreeMap<String, FunctionIdentity>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    all: Option<bool>,
 }
 
 impl<'a> JsonFile<'a> {
-    fn new(file: &'a FileCoverage) -> Self {
+    fn new(file: &'a FileCoverage, is_all: bool) -> Self {
+        let FileCoverage {
+            path,
+            statement_map,
+            fn_map,
+            branch_map,
+            s,
+            f,
+            b,
+            b_t,
+            input_source_map,
+            x_fallow_function_map,
+        } = file;
         Self {
-            path: &file.path,
-            statement_map: file
-                .statement_map
+            path,
+            statement_map: statement_map
                 .iter()
                 .map(|(id, loc)| (id.as_str(), JsonLocation::new(loc)))
                 .collect(),
-            fn_map: file
-                .fn_map
+            fn_map: fn_map
                 .iter()
                 .map(|(id, entry)| {
                     let entry = JsonFnEntry {
@@ -116,8 +106,7 @@ impl<'a> JsonFile<'a> {
                     (id.as_str(), entry)
                 })
                 .collect(),
-            branch_map: file
-                .branch_map
+            branch_map: branch_map
                 .iter()
                 .map(|(id, entry)| {
                     let entry = JsonBranchEntry {
@@ -129,12 +118,13 @@ impl<'a> JsonFile<'a> {
                     (id.as_str(), entry)
                 })
                 .collect(),
-            s: &file.s,
-            f: &file.f,
-            b: &file.b,
-            b_t: &file.b_t,
-            input_source_map: &file.input_source_map,
-            x_fallow_function_map: &file.x_fallow_function_map,
+            s,
+            f,
+            b,
+            b_t,
+            input_source_map,
+            x_fallow_function_map,
+            all: is_all.then_some(true),
         }
     }
 }
@@ -190,7 +180,9 @@ impl Serialize for JsonPosition<'_> {
 
 impl MergeableCoverageMap {
     /// The plain [`CoverageMap`], with an unknown column read as `0` the way
-    /// [`parse_coverage_map`](crate::parse_coverage_map) reads it.
+    /// [`parse_coverage_map`](crate::parse_coverage_map) reads it. Any `all`
+    /// placeholder flags are dropped because [`FileCoverage`] has no `all`
+    /// field.
     #[must_use]
     pub fn into_coverage_map(mut self) -> CoverageMap {
         let mut zero = |location: &mut Location| {
@@ -200,7 +192,7 @@ impl MergeableCoverageMap {
                 }
             }
         };
-        for file in self.0.values_mut() {
+        for file in self.files.values_mut() {
             file.statement_map.values_mut().for_each(&mut zero);
             for entry in file.fn_map.values_mut() {
                 zero(&mut entry.decl);
@@ -211,44 +203,69 @@ impl MergeableCoverageMap {
                 entry.locations.iter_mut().for_each(&mut zero);
             }
         }
-        self.0
+        self.files
     }
 }
 
 impl<'de> Deserialize<'de> for MergeableCoverageMap {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut value = Value::deserialize(deserializer)?;
+        let mut all_files = FxHashSet::default();
+        if let Some(files) = value.as_object() {
+            for (path, file) in files {
+                if file.get("all").and_then(Value::as_bool) == Some(true) {
+                    all_files.insert(path.clone());
+                }
+            }
+        }
         for_each_position(&mut value, &mut |position| {
             let known_line = position.get("line").and_then(Value::as_u64).is_some_and(|n| n != 0);
             if known_line && position.get("column").is_none_or(Value::is_null) {
                 position.insert("column".to_owned(), UNKNOWN_COLUMN.into());
             }
         });
-        serde_json::from_value(value).map(Self).map_err(D::Error::custom)
+        let files = serde_json::from_value(value).map_err(D::Error::custom)?;
+        Ok(Self { files, all_files })
+    }
+}
+
+fn visit_location(value: &mut Value, visit: &mut impl FnMut(&mut serde_json::Map<String, Value>)) {
+    let Some(loc) = value.as_object_mut() else { return };
+    for key in ["start", "end"] {
+        if let Some(position) = loc.get_mut(key).and_then(Value::as_object_mut) {
+            visit(position);
+        }
     }
 }
 
 /// Visit every `start` and `end` position of a coverage map's location maps.
 fn for_each_position(map: &mut Value, visit: &mut impl FnMut(&mut serde_json::Map<String, Value>)) {
-    fn walk(value: &mut Value, visit: &mut impl FnMut(&mut serde_json::Map<String, Value>)) {
-        match value {
-            Value::Object(object) => {
-                for (key, child) in object.iter_mut() {
-                    match (key.as_str(), child) {
-                        ("start" | "end", Value::Object(position)) => visit(position),
-                        (_, child) => walk(child, visit),
+    let Some(files) = map.as_object_mut() else { return };
+    for file in files.values_mut().filter_map(Value::as_object_mut) {
+        if let Some(statements) = file.get_mut("statementMap").and_then(Value::as_object_mut) {
+            for loc in statements.values_mut() {
+                visit_location(loc, visit);
+            }
+        }
+        if let Some(fns) = file.get_mut("fnMap").and_then(Value::as_object_mut) {
+            for entry in fns.values_mut().filter_map(Value::as_object_mut) {
+                for key in ["decl", "loc"] {
+                    if let Some(loc) = entry.get_mut(key) {
+                        visit_location(loc, visit);
                     }
                 }
             }
-            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, visit)),
-            _ => {}
         }
-    }
-    let Some(files) = map.as_object_mut() else { return };
-    for file in files.values_mut().filter_map(Value::as_object_mut) {
-        for key in ["statementMap", "fnMap", "branchMap"] {
-            if let Some(locations) = file.get_mut(key) {
-                walk(locations, visit);
+        if let Some(branches) = file.get_mut("branchMap").and_then(Value::as_object_mut) {
+            for entry in branches.values_mut().filter_map(Value::as_object_mut) {
+                if let Some(loc) = entry.get_mut("loc") {
+                    visit_location(loc, visit);
+                }
+                if let Some(locations) = entry.get_mut("locations").and_then(Value::as_array_mut) {
+                    for loc in locations {
+                        visit_location(loc, visit);
+                    }
+                }
             }
         }
     }
@@ -265,18 +282,91 @@ pub enum UnknownColumns {
     Null,
 }
 
-/// Merge `incoming` into `target`, file by file. A file that `target` does
-/// not have yet is copied unchanged.
+/// Merge `incoming` into `target`, file by file, with `@vitest/istanbul-lib-coverage` 2.1
+/// semantics (`CoverageMap.merge` and `FileCoverage.merge`).
+///
+/// A file that `target` does not contain yet is copied unchanged. When both
+/// maps contain a file:
+///
+/// - Placeholder files with `"all": true` follow JavaScript semantics: an
+///   incoming placeholder is ignored, and an existing placeholder is replaced
+///   by incoming real coverage.
+/// - Statements, functions, and branches match by location key
+///   (`start.line|start.column|end.line|end.column`; functions by `loc`,
+///   branches by their first arm location). Matching hit counts add up with
+///   `u32::saturating_add`, and merged maps are renumbered `"0"`, `"1"`, ...
+///   in first-seen order.
+/// - An entry with no exact match on the other side adds the hits of its
+///   nearest containing entry on that side.
+/// - An entry whose end column is unknown matches a unique entry on the other
+///   side that differs only in that end column.
+/// - Function names that collide after a merge get `_2`, `_3`, ... (or the
+///   next free `(anonymous_N)`).
+/// - When both sides have `bT`, it is merged against the merged `branchMap`
+///   and the incoming `branchMap`, matching JavaScript. When only one side has
+///   `bT`, `target.b_t` is left as is.
+/// - `inputSourceMap` is kept from `target`.
+/// - `x_fallow_functionMap` is dropped on merged files because `fnMap` ids are
+///   renumbered.
+///
+/// An unknown end column is `Infinity` while a coverage map lives in one
+/// JavaScript process and `null` once it goes through JSON (a shard report).
+/// JavaScript arithmetic treats the two differently when searching for a
+/// containing entry, so pass the [`UnknownColumns`] flavor of the inputs.
+///
+/// # Intentional differences from JavaScript
+///
+/// - Files are keyed by their outer map key, not by `coverage.path`.
+/// - `null` hit counts in `s`, `f`, `b`, and `bT` are coerced to `0` on
+///   deserialization (matching [`parse_coverage_map`](crate::parse_coverage_map)),
+///   whereas JavaScript propagates `null` through scalar hit addition.
+/// - A missing `column` key on a known line is treated the same as
+///   `"column": null`.
+/// - A missing `locations[0]` or missing metadata entry is handled instead of
+///   throwing.
+/// - An entry whose nearest containing entry on the other side has no hit row
+///   keeps its own hits, whereas JavaScript writes `null`.
+/// - Non-numeric ids are visited in `BTreeMap` order.
+///
+/// # Example
+///
+/// ```
+/// use oxc_coverage_types::{MergeableCoverageMap, UnknownColumns, merge_coverage_map};
+///
+/// let a: MergeableCoverageMap = serde_json::from_str(
+///     r#"{"/a.js":{"path":"/a.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":5}}},"fnMap":{},"branchMap":{},"s":{"0":1},"f":{},"b":{}}}"#,
+/// ).unwrap();
+/// let b: MergeableCoverageMap = serde_json::from_str(
+///     r#"{"/a.js":{"path":"/a.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":5}}},"fnMap":{},"branchMap":{},"s":{"0":2},"f":{},"b":{}}}"#,
+/// ).unwrap();
+///
+/// let mut merged = MergeableCoverageMap::default();
+/// merge_coverage_map(&mut merged, &a, UnknownColumns::Null);
+/// merge_coverage_map(&mut merged, &b, UnknownColumns::Null);
+///
+/// let plain = merged.into_coverage_map();
+/// assert_eq!(plain["/a.js"].s["0"], 3);
+/// ```
 pub fn merge_coverage_map(
     target: &mut MergeableCoverageMap,
     incoming: &MergeableCoverageMap,
     flavor: UnknownColumns,
 ) {
-    for (path, coverage) in &incoming.0 {
-        match target.0.get_mut(path) {
-            Some(existing) => merge_file_coverage(existing, coverage, flavor),
-            None => {
-                target.0.insert(path.clone(), coverage.clone());
+    for (path, coverage) in &incoming.files {
+        let incoming_is_all = incoming.all_files.contains(path);
+        if let Some(existing) = target.files.get_mut(path) {
+            if incoming_is_all {
+                continue;
+            }
+            if target.all_files.remove(path) {
+                *existing = coverage.clone();
+                continue;
+            }
+            merge_file_coverage(existing, coverage, flavor);
+        } else {
+            target.files.insert(path.clone(), coverage.clone());
+            if incoming_is_all {
+                target.all_files.insert(path.clone());
             }
         }
     }
@@ -422,32 +512,39 @@ fn merge_prop<H: Clone, M: Clone>(
         theirs = resolve_unknown_end_columns(&theirs, &ours);
     }
     let mut merged: Table<H, M> = Table::new();
+    let mut incoming_candidates: Option<Vec<([f64; 4], &String)>> = None;
     for (key, hits, meta) in &ours.rows {
-        let hits = match theirs.get(key) {
-            Some((_, other, _)) => add(hits, other),
-            None => nearest_container_hits(
+        let hits = if let Some((_, other, _)) = theirs.get(key) {
+            add(hits, other)
+        } else {
+            let candidates = incoming_candidates.get_or_insert_with(|| {
+                ordered_container_candidates(incoming_meta, flavor, &container_loc)
+            });
+            nearest_container_hits(
                 container_loc(meta),
                 hits,
-                incoming_meta,
+                candidates,
                 incoming_hits,
                 flavor,
-                &container_loc,
                 &add,
-            ),
+            )
         };
         merged.set(key.clone(), hits, meta.clone());
     }
+    let mut target_candidates: Option<Vec<([f64; 4], &String)>> = None;
     for (key, hits, meta) in &theirs.rows {
         if merged.get(key).is_some() {
             continue;
         }
+        let candidates = target_candidates.get_or_insert_with(|| {
+            ordered_container_candidates(target_meta, flavor, &container_loc)
+        });
         let hits = nearest_container_hits(
             container_loc(meta),
             hits,
-            target_meta,
+            candidates,
             target_hits,
             flavor,
-            &container_loc,
             &add,
         );
         merged.set(key.clone(), hits, meta.clone());
@@ -495,21 +592,28 @@ fn resolve_unknown_end_columns<H: Clone, M: Clone>(
     resolved
 }
 
-fn nearest_container_hits<H: Clone, M>(
-    loc: &Location,
-    hits: &H,
-    other_meta: &BTreeMap<String, M>,
-    other_hits: &BTreeMap<String, H>,
+fn ordered_container_candidates<'a, M>(
+    meta: &'a BTreeMap<String, M>,
     flavor: UnknownColumns,
     container_loc: &impl Fn(&M) -> &Location,
+) -> Vec<([f64; 4], &'a String)> {
+    ordered_ids(meta)
+        .into_iter()
+        .filter_map(|id| Some((numeric_loc(container_loc(&meta[id]), flavor)?, id)))
+        .collect()
+}
+
+fn nearest_container_hits<H: Clone>(
+    loc: &Location,
+    hits: &H,
+    candidates: &[([f64; 4], &String)],
+    other_hits: &BTreeMap<String, H>,
+    flavor: UnknownColumns,
     add: &impl Fn(&H, &H) -> H,
 ) -> H {
     let Some(needle) = numeric_loc(loc, flavor) else { return hits.clone() };
     let mut best: Option<([f64; 4], &String)> = None;
-    for id in ordered_ids(other_meta) {
-        let Some(candidate) = numeric_loc(container_loc(&other_meta[id]), flavor) else {
-            continue;
-        };
+    for &(candidate, id) in candidates {
         let distance = [
             needle[0] - candidate[0],
             needle[1] - candidate[1],
@@ -607,22 +711,38 @@ fn rename_conflicting_functions(fn_map: &mut BTreeMap<String, FnEntry>) {
         if seen.insert(entry.name.clone()) {
             continue;
         }
-        let renamed = if let Some(index) = anonymous_index(&entry.name) {
-            let mut next = index + 1;
-            while seen.contains(&format!("(anonymous_{next})")) {
-                next += 1;
+        let renamed = if let Some(mut next) =
+            anonymous_index(&entry.name).and_then(|index| index.checked_add(1))
+        {
+            let mut candidate = format!("(anonymous_{next})");
+            while seen.contains(&candidate) {
+                let Some(incremented) = next.checked_add(1) else {
+                    break;
+                };
+                next = incremented;
+                candidate = format!("(anonymous_{next})");
             }
-            format!("(anonymous_{next})")
+            if seen.contains(&candidate) {
+                next_suffixed_name(&entry.name, &seen)
+            } else {
+                candidate
+            }
         } else {
-            let mut next = 2u64;
-            while seen.contains(&format!("{}_{next}", entry.name)) {
-                next += 1;
-            }
-            format!("{}_{next}", entry.name)
+            next_suffixed_name(&entry.name, &seen)
         };
         entry.name.clone_from(&renamed);
         seen.insert(renamed);
     }
+}
+
+fn next_suffixed_name(name: &str, seen: &FxHashSet<String>) -> String {
+    let mut next = 2u64;
+    let mut candidate = format!("{name}_{next}");
+    while seen.contains(&candidate) {
+        next += 1;
+        candidate = format!("{name}_{next}");
+    }
+    candidate
 }
 
 fn anonymous_index(name: &str) -> Option<u64> {

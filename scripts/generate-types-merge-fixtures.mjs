@@ -73,7 +73,7 @@ const loc = ([sl, sc, el, ec]) => ({
 
 const counts = (hits) => Object.fromEntries(hits.map((n, i) => [String(i), n]));
 
-const file = (path, { statements = [], fns = [], branches = [], branchTotals }) => ({
+const file = (path, { statements = [], fns = [], branches = [], branchTotals, all }) => ({
   path,
   statementMap: counts(statements.map(([l]) => loc(l))),
   fnMap: counts(
@@ -92,6 +92,7 @@ const file = (path, { statements = [], fns = [], branches = [], branchTotals }) 
   b: counts(branches.map(([, , , , n]) => n)),
   // `bT` is written only when given; JavaScript merges it when both sides have it.
   ...(branchTotals && { bT: counts(branchTotals) }),
+  ...(all && { all: true }),
 });
 
 const exactKeys = (s, f, b, bT) =>
@@ -115,6 +116,34 @@ const anonymousAndNamed = (names) =>
 // `flavors` lists the fixtures to write; `null` alone unless the case is about
 // an unknown end column, where the `infinity` flavor can change the result.
 const CASES = {
+  'all-placeholder': {
+    a: {
+      '/src/replaced.ts': file('/src/replaced.ts', {
+        statements: [[[1, 0, 1, 5], 0]],
+        all: true,
+      }),
+      '/src/kept.ts': file('/src/kept.ts', {
+        statements: [[[2, 0, 2, 5], 3]],
+      }),
+      '/src/both-all.ts': file('/src/both-all.ts', {
+        statements: [[[1, 0, 1, 5], 0]],
+        all: true,
+      }),
+    },
+    b: {
+      '/src/replaced.ts': file('/src/replaced.ts', {
+        statements: [[[2, 0, 2, 5], 2]],
+      }),
+      '/src/kept.ts': file('/src/kept.ts', {
+        statements: [[[1, 0, 1, 5], 0]],
+        all: true,
+      }),
+      '/src/both-all.ts': file('/src/both-all.ts', {
+        statements: [[[2, 0, 2, 5], 0]],
+        all: true,
+      }),
+    },
+  },
   'exact-keys': {
     a: { '/src/a.ts': exactKeys([1, 0], 1, [1, 0], [3, 1]) },
     b: { '/src/a.ts': exactKeys([2, 3], 4, [0, 5], [2, 6]) },
