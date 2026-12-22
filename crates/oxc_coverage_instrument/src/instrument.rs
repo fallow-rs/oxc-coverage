@@ -1082,10 +1082,13 @@ fn empty_coverage(filename: &str) -> FileCoverage {
     )
 }
 
+/// Parse the input source map when a composition reads it: the composition of
+/// the coverage map, or that of the output source map.
 fn prepare_input_source_map(
     options: &InstrumentOptions,
 ) -> Option<oxc_coverage_source_maps::PositionRemapper> {
-    if !options.compose_input_source_map && !options.source_map {
+    let composes_output = options.source_map && options.compose_output_source_map;
+    if !options.compose_input_source_map && !composes_output {
         return None;
     }
     options
