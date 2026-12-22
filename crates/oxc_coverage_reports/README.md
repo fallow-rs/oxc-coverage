@@ -75,5 +75,7 @@ than a stream, so it is driven through `Format::write_to_dir`, and calling
 half-formed report.
 
 The `html` feature is on by default. It adds the syntect grammar and theme data,
-which is the largest part of a build that renders no HTML. Set
-`default-features = false` to build the other reporters without it.
+which is the largest part of a build that renders no HTML. It also adds
+`oxc_coverage_source_maps`, because only the HTML reporter applies an
+`inputSourceMap`. Set `default-features = false` to build the other reporters
+without these dependencies.

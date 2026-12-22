@@ -203,9 +203,9 @@ Four rules keep the boundary.
    text.
 3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
    not depend on `oxc_coverage_report` or `oxc_coverage_reports`, so a Fallow
-   consumer of the instrumenter does not build a reporter. The `html` reporter
-   and its syntax highlighter are behind the `html` feature of
-   `oxc_coverage_reports`.
+   consumer of the instrumenter does not build a reporter. The `html` reporter,
+   its syntax highlighter, and its use of `oxc_coverage_source_maps` are behind
+   the `html` feature of `oxc_coverage_reports`.
 4. **The data model has no gate.** `FileCoverage::x_fallow_function_map` and
    `FunctionIdentity` are always in `oxc_coverage_types`. The field has no
    dependency. A feature that adds a public field breaks each `FileCoverage`
@@ -224,7 +224,8 @@ does two checks:
 - It reads the normal and build dependencies from `cargo tree` for each
   feature set. A core build must not reach `sha2`, and no instrumenter build
   may reach a reporter crate or an `html` dependency. No reporter build may
-  reach the instrumenter.
+  reach the instrumenter. A reporter build without `html` must not reach
+  `oxc_coverage_source_maps`.
 - It builds the `instrument` example with no feature, with each extension
   alone, and with the `fallow` feature. It searches each executable for
   extension text. A build with an extension must contain the text of that
