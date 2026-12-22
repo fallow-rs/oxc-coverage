@@ -11,13 +11,13 @@ and how to submit a change.
 
 | Crate | Published | Owns |
 |:------|:----------|:-----|
-| `crates/oxc_coverage_instrument` | crates.io | Parse, transform, codegen. The instrumenter itself. |
+| `crates/oxc_coverage_transform` | crates.io | The transform kernel: counters, coverage setup, ignore hints. An AST pass for any Oxc host. |
+| `crates/oxc_coverage_instrument` | crates.io | Parse, codegen, Istanbul output. The instrumenter itself, and the host of the kernel. |
 | `crates/oxc_coverage_types` | crates.io | `FileCoverage`, `FnEntry`, `BranchEntry`, `Location`. |
 | `crates/oxc_coverage_source_maps` | crates.io | Remapping `FileCoverage` back through a source map. |
 | `crates/oxc_coverage_v8` | crates.io | V8 inspector range coverage to Istanbul. |
 | `crates/oxc_coverage_report` | crates.io | Summary metrics, report tree, visitor protocol. |
 | `crates/oxc_coverage_reports` | crates.io | `text`, `text-summary`, `json-summary`, `lcov`, `cobertura`, `html`. |
-| `crates/oxc_coverage_transform` | no | Dependency boundary of the transform kernel. It compiles `crates/oxc_coverage_instrument/src/kernel/` alone. |
 | `crates/oxc_coverage_instrument_cli` | no | The `oxc-coverage-instrument` binary. |
 | `crates/oxc_coverage_instrument_napi` | npm | N-API binding and the published npm package. |
 
@@ -26,7 +26,8 @@ integration tests in `tests/`, benchmarks in `benches/`. The conformance corpus
 and its Istanbul reference output are in
 `crates/oxc_coverage_instrument/tests/conformance/`.
 
-Before you change `crates/oxc_coverage_instrument`, read
+Before you change `crates/oxc_coverage_instrument` or
+`crates/oxc_coverage_transform`, read
 `crates/oxc_coverage_instrument/AGENTS.md`.
 
 ## Core coverage and extensions
@@ -42,9 +43,12 @@ When you change either side:
 - Put extension code in a module that one `cfg` attribute gates. Do not add an
   extension field or branch to the traverse or to a core module.
 - Do not add a dependency of `oxc_coverage_instrument` on a reporter crate.
+- Do not add a dependency or extension code to `oxc_coverage_transform`. An
+  extension implements its `TransformHooks` trait from the outside.
 - A workspace build enables the extensions, because the CLI and the binding
   do. Only `./scripts/check.sh feature-matrix` compiles the core build. Run it
-  after each change to `crates/oxc_coverage_instrument` or to a manifest.
+  after each change to `crates/oxc_coverage_instrument`,
+  `crates/oxc_coverage_transform`, or a manifest.
 
 `crates/oxc_coverage_instrument_napi/package.json` is the published npm
 manifest. The root `package.json` is a private helper manifest for the scripts

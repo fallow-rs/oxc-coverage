@@ -33,9 +33,9 @@ oxc_codegen           emit instrumented code and source map
 instrumented code + coverage map
 ```
 
-The transform kernel does the two middle steps. It is the directory
-`crates/oxc_coverage_instrument/src/kernel/`, and it uses the Oxc AST, semantic
-and traverse crates only.
+The transform kernel does the two middle steps. It is the crate
+[`oxc_coverage_transform`](crates/oxc_coverage_transform/README.md), and it uses
+the Oxc AST, semantic and traverse crates only.
 
 - `instrument_counters` is an `oxc_traverse` visitor. It gives each statement,
   function and branch an id, records its byte span, and injects the counter
@@ -56,8 +56,8 @@ need no adjustment.
 
 ### Kernel and adapter
 
-| Responsibility | Kernel (`src/kernel/`) | Adapter (rest of `oxc_coverage_instrument`) |
-|:---------------|:-----------------------|:--------------------------------------------|
+| Responsibility | Kernel (`oxc_coverage_transform`) | Adapter (`oxc_coverage_instrument`) |
+|:---------------|:----------------------------------|:------------------------------------|
 | Parse, TypeScript strip, print | no | yes |
 | Counter placement, ids, function names, ignore pragmas | yes | no |
 | Coverage records | byte spans | Istanbul `FileCoverage` with lines and UTF-16 columns |
@@ -72,10 +72,10 @@ The kernel is generic over a `TransformHooks` type. With `()`, the compiler
 removes each hook call. The adapter passes one hooks type that holds the eager
 input-map gate and the wall-time wrapper, each only when its option is set.
 
-`crates/oxc_coverage_transform` is an unpublished crate that compiles the
-kernel directory with the kernel dependencies only. A kernel file that uses an
-adapter dependency does not build there. That crate also holds the host
-contract tests and a benchmark of the kernel steps.
+The kernel is a published crate, so a bundler or a test runner can be its host
+in place of the adapter. Its manifest lists seven Oxc crates and no other
+dependency. A kernel file that uses an adapter dependency does not compile. The
+crate also holds the host contract tests and a benchmark of the kernel steps.
 
 When an `inputSourceMap` is supplied, the instrumenter composes the codegen
 output map with the input map, so downstream remappers (Vitest, nyc, monocart)
@@ -98,6 +98,10 @@ reporter; the reporting crate implements the formats named below.
 | [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `v8-to-istanbul` |
 | [`oxc_coverage_report`](crates/oxc_coverage_report/README.md) | `istanbul-lib-report` |
 | [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) | `istanbul-reports` (partial) |
+
+[`oxc_coverage_transform`](crates/oxc_coverage_transform/README.md) is the
+transform kernel below the first row. It replaces no Istanbul package. A host
+that owns the parser and the printer uses it without the other crates.
 
 Two more crates are workspace-local rather than published to crates.io:
 [`oxc_coverage_instrument_cli`](crates/oxc_coverage_instrument_cli/README.md)
@@ -141,10 +145,11 @@ rendered report.
    +-----------------------------+
 ```
 
-`oxc_coverage_types` sits underneath every box in that diagram. It defines
+`oxc_coverage_types` sits underneath every box in that diagram. The transform
+kernel is the exception: it returns byte spans. `oxc_coverage_types` defines
 `FileCoverage`, `FnEntry`, `BranchEntry`, `Location`, and `Position`, and it owns
 the serde representation that has to round-trip `coverage-final.json` unchanged.
-Every other crate consumes those types rather than defining its own.
+The other crates consume those types rather than defining their own.
 
 `oxc_coverage_v8` is a second entry point into the same model: instead of
 instrumenting source, it fills the hit-count vectors of a `FileCoverage` from V8
@@ -194,15 +199,14 @@ Four rules keep the boundary.
 1. **One gate for each extension.** The code of an extension is in one module,
    and one `cfg` attribute gates that module: `src/function_identity.rs` and
    `src/wall_time.rs`.
-2. **No extension code in the transform kernel.** The sources in `src/kernel/`
-   have no Cargo feature and no extension text. The dependency policy test of
-   `oxc_coverage_transform` enforces this. The kernel calls a `TransformHooks`
-   value, and `src/adapter.rs` passes the calls to the wall-time module
-   through `WallTimePass`. `src/instrument.rs` uses `wall_time_hooks`. A core
-   build compiles `src/wall_time_disabled.rs` in place of `src/wall_time.rs`.
-   That file has the same items with empty bodies. The callers thus have no
-   `cfg` attribute, and a core build has no wall-time field, branch, or helper
-   text.
+2. **No extension code in the transform kernel.** `oxc_coverage_transform` has
+   no Cargo feature for an extension and no extension text. The kernel calls a
+   `TransformHooks` value, and `src/adapter.rs` passes the calls to the
+   wall-time module through `WallTimePass`. `src/instrument.rs` uses
+   `wall_time_hooks`. A core build compiles `src/wall_time_disabled.rs` in place
+   of `src/wall_time.rs`. That file has the same items with empty bodies. The
+   callers thus have no `cfg` attribute, and a core build has no wall-time
+   field, branch, or helper text.
 3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
    not depend on `oxc_coverage_report` or `oxc_coverage_reports`, so a Fallow
    consumer of the instrumenter does not build a reporter. The `html` reporter,
@@ -227,7 +231,9 @@ does two checks:
   feature set. A core build must not reach `sha2`, and no instrumenter build
   may reach a reporter crate or an `html` dependency. No reporter build may
   reach the instrumenter. A reporter build without `html` must not reach
-  `oxc_coverage_source_maps`.
+  `oxc_coverage_source_maps`. The transform kernel must not reach a parser, a
+  printer, a source-map library, or another crate of the workspace, and its
+  manifest must not list `serde`.
 - It builds the `instrument` example with no feature, with each extension
   alone, and with the `fallow` feature. It searches each executable for
   extension text. A build with an extension must contain the text of that

@@ -628,6 +628,9 @@ node scripts/replacement-benchmarks.mjs --runs=15
   is the `oxc-coverage-instrument` npm package, including the runtime matrix.
 - [`oxc_coverage_instrument_cli`](crates/oxc_coverage_instrument_cli/README.md)
   is the `oxc-coverage-instrument` binary.
+- [`oxc_coverage_transform`](crates/oxc_coverage_transform/README.md) is the
+  coverage AST pass alone, for a bundler or a test runner that owns the parser
+  and the printer.
 - [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) replaces
   `istanbul-lib-coverage`.
 - [`oxc_coverage_source_maps`](crates/oxc_coverage_source_maps/README.md)

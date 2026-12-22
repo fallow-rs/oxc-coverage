@@ -5,8 +5,7 @@ of this proposal is accepted.
 
 This note describes the part of `oxc-coverage-instrument` that can move into
 the Oxc repository, and the part that stays here. The code that the note
-describes is in `crates/oxc_coverage_instrument/src/kernel/`. This crate
-compiles it alone.
+describes is this crate, `oxc_coverage_transform`.
 
 ## Placement and name
 
@@ -83,8 +82,10 @@ coverage data, and the function identities.
 
 The kernel uses `oxc_allocator`, `oxc_ast`, `oxc_ast_visit`, `oxc_semantic`,
 `oxc_span`, `oxc_syntax`, and `oxc_traverse`. It does not use a parser, a
-printer, `serde`, `sha2`, a source-map library, or the coverage data model.
-`tests/dependency_policy.rs` enforces this.
+printer, `serde`, `sha2`, a source-map library, or the coverage data model. The
+manifest lists these crates only, so code that uses another crate does not
+compile.
+`scripts/check-feature-boundaries.mjs` checks the dependency tree.
 
 ## Compatibility
 
