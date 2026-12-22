@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797943055937,
+  "lastUpdate": 1797944079202,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "b862a818d88b39e4d6ccb5081c942cb3211901a5",
-          "message": "test: keep html codspeed benchmark compact",
-          "timestamp": "2026-06-17T21:40:19+02:00",
-          "tree_id": "10236d7e7b8cb688a5285267ba9eaae17d7ea050",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/b862a818d88b39e4d6ccb5081c942cb3211901a5"
-        },
-        "date": 1781725327338,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970112,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2909,6 +2880,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions)",
             "value": 73205264,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c26f88d18cb4617a2a4ba64d5139a901af9df854",
+          "message": "fix: match the JavaScript references for remaps, merges and JSON counts (#406)\n\nDifferential tests against the JavaScript implementations found these\ndifferences.\n\n- V8 conversion: a statement whose value is a function gets 0 when V8 leaves\n  out the script record, which occurs after a counter reset. Before, it got\n  the call count of the function.\n- Coverage JSON: an integer outside the `u32` range is clamped. Before, one\n  such counter or a `column: -1` rejected the full map. V8 range counts\n  above `u32::MAX` are clamped too.\n- `drop_unmapped`: an `if` is dropped when only its implicit `else` is left.\n  Before, the single-file remap and the eager compose kept it.\n- Eager compose: `if` branches with an implicit `else` that map to the same\n  span are merged.\n- `merge_script_functions`: a valid range after a crossing range is kept.",
+          "timestamp": "2026-12-22T13:50:24+01:00",
+          "tree_id": "02e798debcd06ba0e865707303b961488c76b21c",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/c26f88d18cb4617a2a4ba64d5139a901af9df854"
+        },
+        "date": 1797944078693,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 108809064,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 70428216,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 73211640,
             "unit": "bytes"
           }
         ]
