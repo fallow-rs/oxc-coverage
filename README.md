@@ -60,6 +60,28 @@ the default profile. It also counts the branches of optional chains, `??=`,
 runtime. Your branch percentage can then change, so check your branch
 thresholds (see [More detail with the default profile](#more-detail-with-the-default-profile)).
 
+**5. Optional: use the complete coverage provider.** With Vitest 5.1 or newer,
+this package can also merge and remap the coverage and write most reports in
+Rust. It replaces `@vitest/coverage-istanbul`, and the coverage numbers stay the
+same:
+
+```bash
+npm install -D oxc-coverage-instrument @vitest/istanbul-lib-coverage @vitest/istanbul-lib-report
+```
+
+```ts
+coverage: {
+  provider: 'custom',
+  customProviderModule: 'oxc-coverage-instrument/vitest-provider',
+},
+```
+
+Use `oxc-coverage-instrument/vitest-provider/v8` to replace
+`@vitest/coverage-v8`. See the
+[npm package README](crates/oxc_coverage_instrument_napi/README.md#vitest-coverage-provider)
+for the reports and the limits, and [`examples/vitest-provider`](examples/vitest-provider/)
+for a project that compares the providers.
+
 The [examples](examples/) show React, a monorepo with Vitest projects, and CI
 reports (`lcov`, `cobertura`, coverage thresholds).
 
@@ -178,25 +200,20 @@ your code ─► 1 Instrument ─► tests run ─► 2 Coverage data ─► 3 R
                         V8 engine coverage ─► 6 V8 conversion ─┘
 ```
 
-With the Vitest setup above, Vitest uses part 1 only. Vitest does steps 2 to 5
-with its own Istanbul packages. Those steps are fast: on the four projects
-above they take 0.9 s to 3.7 s per run, and the remap and the reports take
-0.1 s to 1.1 s of that
-([steps per project](examples/vitest-real-projects/#steps-after-the-test-run)).
-With `oxc-coverage-instrument` they take about the same time, a little more
-in three of the four projects. Vitest can also load a custom coverage provider
-or a custom reporter, but this package does not ship one. Parts 2 to 6 are for
-your own scripts, for example a CI step that writes the reports, and for tools
-that you build.
+With the `instrumenter` option above, Vitest uses part 1 only, and does steps 2
+to 5 with its own Istanbul packages. With the
+[coverage provider](#use-it-with-vitest), Vitest uses parts 1 to 5, or parts 2
+to 6 for V8 coverage. You can also use each part in your own scripts, for
+example in a CI step that writes the reports, and in tools that you build.
 
 | Part | What it does | npm function | Rust crate | Replaces |
 |:--|:--|:--|:--|:--|
 | 1. Instrument | Adds a counter to each statement, function, and branch. | `instrument()`, `createOxcInstrumenter()`, `oxc-coverage-instrument/babel` | [`oxc_coverage_instrument`](crates/oxc_coverage_instrument/README.md) | `istanbul-lib-instrument`, `babel-plugin-istanbul`, `swc-plugin-coverage-instrument` |
-| 2. Coverage data | Sets the format of the counts: `coverage-final.json`. | plain JSON | [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) | the data model and the merge of `istanbul-lib-coverage` |
+| 2. Coverage data | Sets the format of the counts: `coverage-final.json`. | plain JSON, `mergeCoverageMaps()` | [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) | the data model and the merge of `istanbul-lib-coverage` |
 | 3. Remap | Moves the positions from the built JavaScript back to your source files. | `remapCoverageMap()` | [`oxc_coverage_source_maps`](crates/oxc_coverage_source_maps/README.md) | `istanbul-lib-source-maps` |
 | 4. Summary | Calculates the totals and the percentages, per file and for the project. | `summarizeCoverage()` | [`oxc_coverage_report`](crates/oxc_coverage_report/README.md) | the summaries of `istanbul-lib-coverage` and `istanbul-lib-report` |
 | 5. Reports | Writes `text`, `lcov`, `cobertura`, `html`, and other formats. | `createReport()`, `writeHtmlReport()` | [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) | a part of `istanbul-reports` |
-| 6. V8 conversion | Turns the coverage that V8 records into the format of part 2. | `v8ToIstanbul()` | [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `ast-v8-to-istanbul`; more detail than `v8-to-istanbul` |
+| 6. V8 conversion | Turns the coverage that V8 records into the format of part 2. | `v8ToIstanbul()`, `mergeV8Functions()` | [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `ast-v8-to-istanbul`; more detail than `v8-to-istanbul` |
 
 All npm functions are in the `oxc-coverage-instrument` package. They take and
 return the coverage data as a JSON string.
@@ -293,8 +310,8 @@ Istanbul's. nyc and the other Istanbul tools read the output of this project,
 and this project reads their output.
 
 **How.** In JavaScript it is plain JSON: `JSON.parse()` it. In Rust, use the
-types of `oxc_coverage_types` (`FileCoverage`, `CoverageMap`). The npm package
-has no function to merge two coverage files.
+types of `oxc_coverage_types` (`FileCoverage`, `CoverageMap`). To merge coverage
+files, use `mergeCoverageMaps()`, which takes a list of JSON strings.
 
 ### 3. Remap
 
@@ -395,7 +412,7 @@ part 2, with statements, functions, and branches from the source code.
 
 **Why use it.** Use it when you collect V8 coverage yourself, for example with
 `node:inspector` or with Playwright's `page.coverage`, and want Istanbul data and
-reports. Vitest's `v8` provider does this step on its own.
+reports. In Vitest, use the `oxc-coverage-instrument/vitest-provider/v8` provider.
 
 **How.** Pass the script source and the `functions` array that V8 gives for
 that script:
