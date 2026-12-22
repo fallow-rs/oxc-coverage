@@ -165,6 +165,11 @@ const prepare = (project, oxcSpecifier, vitestOverride) => {
       `@vitest/coverage-istanbul@${version}`,
       `@vitest/coverage-v8@${version}`,
       `oxc-coverage-instrument@${oxcSpecifier}`,
+      // Peer dependencies of the custom providers. Yarn Plug'n'Play gives a
+      // package only the peers that the project itself has.
+      ...(oxcSpecifier.startsWith('file:')
+        ? ['@vitest/istanbul-lib-coverage@^2.1.0', '@vitest/istanbul-lib-report@^2.1.0']
+        : []),
     ]),
   ];
   if (project.packageManager === 'yarn') {

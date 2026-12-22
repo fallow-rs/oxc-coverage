@@ -18,9 +18,23 @@ const metrics = (summary) =>
     ]),
   );
 
+/** Numbers the branches of a file in their order, because the ids of a coverage map can have gaps. */
+const numberBranches = (record) => {
+  const ids = [];
+  return record.replace(/^(BRDA:\d+),(\d+)/gm, (_, line, id) => {
+    if (!ids.includes(id)) ids.push(id);
+    return `${line},${ids.indexOf(id)}`;
+  });
+};
+
 /** The native report has no parentheses in names, and `-` for a branch in code that never ran. */
 const normalizeLcov = (lcov) =>
-  lcov.replace(/\((anonymous_\d+)\)/g, '$1').replace(/^(BRDA:.*),-$/gm, '$1,0');
+  lcov
+    .replace(/\((anonymous_\d+)\)/g, '$1')
+    .replace(/^(BRDA:.*),-$/gm, '$1,0')
+    .split('end_of_record')
+    .map(numberBranches)
+    .join('end_of_record');
 
 test('Istanbul mode reports what @vitest/coverage-istanbul reports', async () => {
   const expected = await run('istanbul');
