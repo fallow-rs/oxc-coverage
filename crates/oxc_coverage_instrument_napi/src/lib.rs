@@ -16,7 +16,10 @@
     reason = "napi-derive keys its TypeScript emit on the `HashMap` ident to produce `Record<K, V>`"
 )]
 
+pub mod collector;
+mod ignored_lines;
 pub mod report;
+pub mod vitest;
 
 use std::{collections::HashMap, fmt};
 
@@ -108,6 +111,12 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `false`.
     pub compose_input_source_map: Option<bool>,
+    /// Compose the output source map with `inputSourceMap`, so it maps the
+    /// instrumented code to the original source. Set to `false` when the host
+    /// chains source maps itself, as Vite and Rollup do.
+    ///
+    /// Defaults to `true`.
+    pub compose_output_source_map: Option<bool>,
     /// Track truthy-value counts (`bT`) for logical expression operands.
     /// Defaults to `false`.
     pub report_logic: Option<bool>,
@@ -661,6 +670,8 @@ fn core_instrument_options_from(
         source_map: options.source_map.unwrap_or(false),
         input_source_map: options.input_source_map,
         compose_input_source_map: options.compose_input_source_map.unwrap_or(false),
+        compose_output_source_map: options.compose_output_source_map.unwrap_or(true),
+        range_ends: oxc_coverage_instrument::RangeEnds::default(),
         report_logic: options.report_logic.unwrap_or(false),
         track_optional_chain: options.track_optional_chain_branches.unwrap_or(true),
         ignore_class_methods: options.ignore_class_methods.unwrap_or_default(),
@@ -743,6 +754,7 @@ mod tests {
             source_map: None,
             input_source_map: None,
             compose_input_source_map: None,
+            compose_output_source_map: None,
             report_logic: None,
             track_optional_chain_branches: None,
             ignore_class_methods: None,
@@ -915,6 +927,7 @@ mod tests {
         assert_eq!(opts.coverage_variable, "__coverage__");
         assert!(!opts.source_map);
         assert!(!opts.compose_input_source_map);
+        assert!(opts.compose_output_source_map);
         assert!(!opts.report_logic);
         assert!(opts.track_optional_chain);
         assert_eq!(opts.ignore_class_methods, Vec::<String>::new());
@@ -933,6 +946,7 @@ mod tests {
         input.source_map = Some(true);
         input.input_source_map = Some(r#"{"version":3}"#.to_string());
         input.compose_input_source_map = Some(true);
+        input.compose_output_source_map = Some(false);
         input.report_logic = Some(true);
         input.track_optional_chain_branches = Some(false);
         input.ignore_class_methods = Some(vec!["render".to_string(), "toJSON".to_string()]);
@@ -949,6 +963,7 @@ mod tests {
         assert!(opts.source_map);
         assert_eq!(opts.input_source_map.as_deref(), Some(r#"{"version":3}"#));
         assert!(opts.compose_input_source_map);
+        assert!(!opts.compose_output_source_map);
         assert!(opts.report_logic);
         assert!(!opts.track_optional_chain);
         assert_eq!(opts.ignore_class_methods, ["render", "toJSON"]);

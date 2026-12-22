@@ -15,6 +15,14 @@
       "types": "./vitest.d.ts",
       "default": "./vitest.js"
     },
+    "./vitest-provider": {
+      "types": "./vitest-provider/index.d.ts",
+      "default": "./vitest-provider/istanbul.mjs"
+    },
+    "./vitest-provider/v8": {
+      "types": "./vitest-provider/index.d.ts",
+      "default": "./vitest-provider/v8.mjs"
+    },
     "./karma": {
       "types": "./karma.d.ts",
       "default": "./karma.js"
@@ -34,6 +42,7 @@
     "wasi-worker-browser.mjs",
     "vitest.js",
     "vitest.d.ts",
+    "vitest-provider",
     "karma.js",
     "karma.d.ts",
     "babel.js",
@@ -81,13 +90,29 @@
   },
   "peerDependencies": {
     "@babel/core": "^7.0.0 || ^8.0.0",
-    "test-exclude": "^6.0.0 || ^7.0.0 || ^8.0.0"
+    "@vitest/istanbul-lib-coverage": "^2.1.0",
+    "@vitest/istanbul-lib-report": "^2.1.0",
+    "magicast": "*",
+    "test-exclude": "^6.0.0 || ^7.0.0 || ^8.0.0",
+    "vitest": "*"
   },
   "peerDependenciesMeta": {
     "@babel/core": {
       "optional": true
     },
+    "@vitest/istanbul-lib-coverage": {
+      "optional": true
+    },
+    "@vitest/istanbul-lib-report": {
+      "optional": true
+    },
+    "magicast": {
+      "optional": true
+    },
     "test-exclude": {
+      "optional": true
+    },
+    "vitest": {
       "optional": true
     }
   },
@@ -97,6 +122,8 @@
     "@jridgewell/gen-mapping": "^0.3.13",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@napi-rs/cli": "3.10.12",
+    "@vitest/istanbul-lib-coverage": "^2.1.1",
+    "@vitest/istanbul-lib-report": "^2.1.1",
     "babel-plugin-istanbul": "^8.0.0",
     "emnapi": "2.0.0-beta.3",
     "istanbul-lib-coverage": "^3.2.2",
