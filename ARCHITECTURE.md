@@ -125,6 +125,71 @@ semantic rebuilding, and code generation remain owned by the host.
 `oxc_coverage_instrument` re-exports the remap, V8, and data-model surfaces, so a
 consumer that only needs the default path can depend on that one crate.
 
+## Core Coverage and Extensions
+
+The workspace has two goals, and neither goal pays for the other.
+
+- **Core coverage** is the Istanbul and V8 pipeline: instrumentation, the data
+  model, source-map remapping, V8 conversion, coverage merging, and the
+  reporters.
+- **Extensions** add data for the Fallow ecosystem: the `x_fallow_functionMap`
+  identity overlay and per-function wall-time sampling.
+
+Cargo features of `oxc_coverage_instrument` set the boundary. The default build
+is core coverage.
+
+| Feature | Adds | Cost that a core build does not pay |
+|:--------|:-----|:------------------------------------|
+| `function-identity` | `InstrumentOptions::function_identity_overlay` | The `sha2` dependency tree and one hash for each function. |
+| `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, `WALL_TIME_VARIABLE` | The wall-time transform and its helper text. |
+| `fallow` | Both extensions | |
+
+Each distribution selects its features:
+
+| Distribution | Instrumenter features | `html` reporter |
+|:-------------|:----------------------|:----------------|
+| `oxc_coverage_instrument` on crates.io | None by default | Not a dependency |
+| `oxc-coverage-instrument` binary | `wall-time`, for the `--wall-time` flag | Yes |
+| npm package, native bindings | `fallow` | Yes |
+| npm package, WebAssembly binding | `fallow` | No |
+
+Four rules keep the boundary.
+
+1. **One gate for each extension.** The code of an extension is in one module,
+   and one `cfg` attribute gates that module: `src/function_identity.rs` and
+   `src/transform/wall_time.rs`.
+2. **No extension branch in the traverse.** The visitor calls the wall-time
+   module through `WallTimePass` and `wall_time_hooks`. A core build compiles
+   `src/transform/wall_time_disabled.rs` in its place. That file has the same
+   items with empty bodies. The visitor thus has no `cfg` attribute, and a
+   core build has no wall-time field, branch, or helper text.
+3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
+   not depend on `oxc_coverage_report` or `oxc_coverage_reports`, so a Fallow
+   consumer of the instrumenter does not build a reporter. The `html` reporter
+   and its syntax highlighter are behind the `html` feature of
+   `oxc_coverage_reports`.
+4. **The data model has no gate.** `FileCoverage::x_fallow_function_map` and
+   `FunctionIdentity` are always in `oxc_coverage_types`. The field has no
+   dependency. A feature that adds a public field breaks each `FileCoverage`
+   struct literal in a build that enables it. A core build without the field
+   would also lose the overlay of each coverage file that it reads and writes.
+   The remap and merge code of `oxc_coverage_source_maps` keeps an overlay
+   aligned with `fnMap`, and does no overlay work for coverage without one.
+
+`./scripts/check.sh feature-matrix` enforces the rules. It tests and lints the
+instrumenter with no feature, with each extension, and with all features. It
+then runs `scripts/check-feature-boundaries.mjs`, which does two checks:
+
+- It reads `cargo tree` for each feature set. A core build must not reach
+  `sha2`, and no instrumenter build may reach a reporter crate or an `html`
+  dependency. No reporter build may reach the instrumenter.
+- It builds the `instrument` example with and without the `fallow` feature and
+  searches the executable for extension text. The build with the feature must
+  contain the text. That result proves that the search can find it.
+
+The Binary Size workflow tracks the size of the CLI, of the core example, and
+of the example with the extensions.
+
 ## Cross-Cutting Concerns
 
 ### Istanbul conformance

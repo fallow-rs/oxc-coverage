@@ -33,6 +33,22 @@ test, lint, doctest, and documentation gate:
 ./scripts/check.sh ast-api
 ```
 
+The default build of this crate is core coverage. The Fallow extensions are
+behind the `function-identity` and `wall-time` features. A workspace command
+such as `cargo test --workspace` enables both, because the CLI and the binding
+do. Only the feature matrix compiles the core build, each extension alone, and
+all features, and proves that no build reaches code of the other side:
+
+```sh
+./scripts/check.sh feature-matrix
+```
+
+To run the tests of one extension, enable its feature:
+
+```sh
+cargo test -p oxc_coverage_instrument --features wall-time --test instrument wall_time
+```
+
 After a change that can affect production bundles, prepare the pinned corpus
 and run both real-project gates before the push:
 

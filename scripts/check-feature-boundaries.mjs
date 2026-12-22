@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+// Proves the boundary between core coverage and the optional extensions.
+//
+// Two checks run. The dependency check reads `cargo tree` for each feature set
+// and fails when a build reaches a crate that belongs to the other side. The
+// binary check builds one example with and without the Fallow extensions and
+// searches the executable for extension text. The build with the extensions is
+// the control: it must contain the text, so a search that finds nothing in the
+// core build is a real result.
+
+import { execFileSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Crates that only the `function-identity` feature may reach. */
+const FALLOW_CRATES = ['sha2', 'digest'];
+/** Crates that only the `html` feature of the reporters may reach. */
+const HTML_CRATES = ['syntect', 'two-face', 'rayon', 'cap-std', 'cap-fs-ext'];
+/** The reporter crates. The instrumenter must not reach them. */
+const REPORTER_CRATES = ['oxc_coverage_report', 'oxc_coverage_reports'];
+/** The instrumenter and its parser. The reporters must not reach them. */
+const INSTRUMENTER_CRATES = ['oxc_coverage_instrument', 'oxc_parser', 'oxc_codegen'];
+
+export const DEPENDENCY_RULES = [
+  {
+    name: 'core instrumenter',
+    cargoArgs: ['-p', 'oxc_coverage_instrument'],
+    required: ['oxc_parser'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+  },
+  {
+    name: 'instrumenter with the Fallow extensions',
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'fallow'],
+    required: ['sha2'],
+    forbidden: [...HTML_CRATES, ...REPORTER_CRATES],
+  },
+  {
+    name: 'instrumenter with wall-time only',
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'wall-time'],
+    required: ['oxc_parser'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+  },
+  {
+    name: 'data model',
+    cargoArgs: ['-p', 'oxc_coverage_types'],
+    required: ['serde'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+  },
+  {
+    name: 'source-map remap',
+    cargoArgs: ['-p', 'oxc_coverage_source_maps'],
+    required: ['srcmap-remapping'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+  },
+  {
+    name: 'V8 conversion',
+    cargoArgs: ['-p', 'oxc_coverage_v8'],
+    required: ['oxc_coverage_types'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+  },
+  {
+    name: 'report tree',
+    cargoArgs: ['-p', 'oxc_coverage_report'],
+    required: ['oxc_coverage_types'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+  },
+  {
+    name: 'reporters without html',
+    cargoArgs: ['-p', 'oxc_coverage_reports', '--no-default-features'],
+    required: ['oxc_coverage_report'],
+    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+  },
+  {
+    name: 'reporters with html',
+    cargoArgs: ['-p', 'oxc_coverage_reports', '--features', 'html'],
+    required: ['syntect'],
+    forbidden: [...FALLOW_CRATES, ...INSTRUMENTER_CRATES],
+  },
+];
+
+/** Text that only extension code writes into an executable. */
+const EXTENSION_TEXT = ['__fallow_wall_time__', 'fallow:fn:'];
+
+export const BINARY_RULES = [
+  { name: 'core example', features: [], required: [], forbidden: EXTENSION_TEXT },
+  {
+    name: 'example with the Fallow extensions',
+    features: ['fallow'],
+    required: EXTENSION_TEXT,
+    forbidden: [],
+  },
+];
+
+/**
+ * Compare the items that a build contains with one rule.
+ *
+ * @param {{ name: string, required: string[], forbidden: string[] }} rule
+ * @param {(item: string) => boolean} has
+ * @returns {string[]} one message for each violation
+ */
+export function violations(rule, has) {
+  const messages = [];
+  for (const item of rule.required) {
+    if (!has(item)) {
+      messages.push(`${rule.name}: expected '${item}', which is absent`);
+    }
+  }
+  for (const item of rule.forbidden) {
+    if (has(item)) {
+      messages.push(`${rule.name}: found '${item}', which must be absent`);
+    }
+  }
+  return messages;
+}
+
+/**
+ * Read the crate names from `cargo tree --prefix none --format {p}` output.
+ *
+ * @param {string} output
+ * @returns {Set<string>}
+ */
+export function parseCrateNames(output) {
+  const names = new Set();
+  for (const line of output.split('\n')) {
+    const name = line.trim().split(' ')[0];
+    if (name) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+
+function cargo(args) {
+  return execFileSync('cargo', args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+}
+
+function dependencyViolations(rule) {
+  const output = cargo([
+    'tree',
+    '--locked',
+    '--edges',
+    'normal',
+    '--target',
+    'all',
+    '--prefix',
+    'none',
+    '--format',
+    '{p}',
+    ...rule.cargoArgs,
+  ]);
+  const names = parseCrateNames(output);
+  console.log(`[feature-boundaries] ${rule.name}: ${names.size} crates`);
+  return violations(rule, (name) => names.has(name));
+}
+
+function buildExample(features) {
+  const args = [
+    'build',
+    '--locked',
+    '-p',
+    'oxc_coverage_instrument',
+    '--example',
+    'instrument',
+    '--message-format',
+    'json',
+  ];
+  if (features.length > 0) {
+    args.push('--features', features.join(','));
+  }
+  let executable;
+  for (const line of cargo(args).split('\n')) {
+    if (!line.startsWith('{')) {
+      continue;
+    }
+    const message = JSON.parse(line);
+    if (message.reason === 'compiler-artifact' && message.target?.name === 'instrument' && message.executable) {
+      executable = message.executable;
+    }
+  }
+  if (!executable) {
+    throw new Error('cargo did not report the executable of the `instrument` example');
+  }
+  return executable;
+}
+
+function binaryResult(rule) {
+  // Both feature sets write the same path, so read the file before the next build.
+  const executable = buildExample(rule.features);
+  const bytes = readFileSync(executable);
+  const size = statSync(executable).size;
+  console.log(`[feature-boundaries] ${rule.name}: ${size} bytes`);
+  return { size, messages: violations(rule, (text) => bytes.includes(text)) };
+}
+
+function main() {
+  const messages = DEPENDENCY_RULES.flatMap(dependencyViolations);
+
+  const [core, extended] = BINARY_RULES.map(binaryResult);
+  messages.push(...core.messages, ...extended.messages);
+  if (core.size >= extended.size) {
+    messages.push(
+      `core example (${core.size} bytes) is not smaller than the example with the Fallow extensions (${extended.size} bytes)`,
+    );
+  }
+
+  if (messages.length > 0) {
+    for (const message of messages) {
+      console.error(`::error::${message}`);
+    }
+    process.exit(1);
+  }
+  console.log('[feature-boundaries] OK: no build reaches a crate or code of the other side');
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}
