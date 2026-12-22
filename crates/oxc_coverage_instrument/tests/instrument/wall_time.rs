@@ -689,6 +689,40 @@ fn avoids_collisions_with_user_bindings_matching_wall_time_suffixes() {
     assert_eq!(data["samples"], 1);
 }
 
+/// A helper suffix that is not reserved lets the coverage function keep a
+/// name for which the program already declares `<name><suffix>`. The helper
+/// then declares the binding of the program a second time.
+#[test]
+fn every_wall_time_helper_binding_is_reserved() {
+    let source = "async function g() { await 1; } function f() { return g(); }";
+    let baseline = instrument(source, "reserve.js", &wall_time(1.0)).unwrap();
+    let cov_fn =
+        |code: &str| code.split("function ").nth(1).unwrap().split('(').next().unwrap().to_string();
+    let base = cov_fn(&baseline.code);
+
+    // Every name that the output builds from the coverage function name.
+    let suffixes: std::collections::BTreeSet<String> = baseline
+        .code
+        .split(base.as_str())
+        .skip(1)
+        .map(|rest| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect())
+        .filter(|suffix: &String| !suffix.is_empty())
+        .collect();
+    for helper in ["_clz", "_cd", "_rec", "_t"] {
+        assert!(suffixes.contains(helper), "the scan finds `{helper}` in {suffixes:?}");
+    }
+
+    for suffix in &suffixes {
+        let colliding = format!("const {base}{suffix} = 1; {source}");
+        let result = instrument(&colliding, "reserve.js", &wall_time(1.0)).unwrap();
+        assert_ne!(
+            cov_fn(&result.code),
+            base,
+            "the program declares `{base}{suffix}`, so the coverage function needs another name"
+        );
+    }
+}
+
 #[test]
 fn monotonic_counters_and_reset_contract() {
     let source = "function ping() { return 1; }";

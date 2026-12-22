@@ -505,6 +505,7 @@ fn compose_cross_type_branch_fold_keeps_optional_chain_helper() {
     assert!(eager.code.matches("_oc(").count() >= 2, "the wrapped link still calls the helper");
 }
 
+#[cfg(feature = "function-identity")]
 #[test]
 fn compose_function_fold_conflict_drops_overlay() {
     // Two arrows fold onto one decl under the line-anchored map, but their
@@ -937,6 +938,7 @@ fn compose_input_source_map_unusable_map_backs_off() {
     );
 }
 
+#[cfg(feature = "function-identity")]
 #[test]
 fn compose_input_source_map_preserves_function_identity_overlay() {
     // The function-identity overlay is built before composition and the remap
@@ -988,6 +990,7 @@ fn compose_input_source_map_preserves_function_identity_overlay() {
     );
 }
 
+#[cfg(feature = "function-identity")]
 #[test]
 fn compose_input_source_map_prunes_overlay_for_dropped_functions() {
     // When eager compose drops an unmapped function, its

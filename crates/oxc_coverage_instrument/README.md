@@ -70,6 +70,29 @@ for (path, coverage) in &map {
 }
 ```
 
+### Cargo features
+
+The default build is core coverage: Istanbul-compatible instrumentation with no
+Fallow extension and no `sha2` dependency. Each extension is a feature.
+
+| Feature | Adds |
+|:--------|:-----|
+| `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
+| `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
+| `fallow` | Both extensions. |
+| `ast-api` | The experimental host-owned AST entry point. |
+
+```sh
+cargo add oxc_coverage_instrument --features fallow
+```
+
+A feature adds fields to `InstrumentOptions`. Build the options from
+`InstrumentOptions::default()`, with the `with_*` methods or with struct update
+syntax (`..InstrumentOptions::default()`). A struct literal that names every
+field does not compile when another crate in the build enables a feature.
+
+The npm package enables both extensions.
+
 ### Experimental AST API
 
 Enable the `ast-api` crate feature to instrument a `Program` and `Scoping`
@@ -135,7 +158,8 @@ instrumenter received.
 
 ### Function identity overlay
 
-Set `function_identity_overlay: true` to attach an `x_fallow_functionMap` to the
+This option needs the `function-identity` crate feature. Set
+`function_identity_overlay: true` to attach an `x_fallow_functionMap` to the
 coverage map. The overlay carries a `fallow:fn:<8 hex>` identity per function,
 keyed by the same ids as `fnMap`, computed as
 `SHA-256(path + name + decl.start.line + "function")` truncated to the first 4
@@ -393,7 +417,8 @@ Pinned by `if_consequent_location.rs`.
 
 ### 10. Per-function wall-time instrumentation (off by default)
 
-Set `wall_time: Some(WallTimeOptions::default())` (npm: `wallTime: true` or
+This option needs the `wall-time` crate feature. Set
+`wall_time: Some(WallTimeOptions::default())` (npm: `wallTime: true` or
 `wallTime: { sampleRate: 0.01 }`) to enable build-time wall-time sampling.
 When unset or `false`, the instrumenter emits identical code and coverage maps.
 

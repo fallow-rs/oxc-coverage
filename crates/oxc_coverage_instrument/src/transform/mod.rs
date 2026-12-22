@@ -75,6 +75,12 @@ mod logical;
 mod names;
 mod preamble;
 mod statements;
+// The wall-time transform is a Fallow extension. A core build compiles the
+// no-op stand-in, so the visitor below has no `cfg` attribute.
+#[cfg(feature = "wall-time")]
+mod wall_time;
+#[cfg(not(feature = "wall-time"))]
+#[path = "wall_time_disabled.rs"]
 mod wall_time;
 
 use counters::PendingInsertion;
@@ -83,10 +89,12 @@ use ignore::{
     is_ignored_case, jsx_attribute_ignored, jsx_child_ignored, jsx_spread_attribute_ignored,
 };
 use names::assignment_target_name;
-use wall_time::{TimedBody, WallTimeNames};
+use wall_time::WallTimePass;
 
 pub use preamble::{PreambleInputs, djb31_hex, generate_cov_fn_name, generate_preamble_source};
-pub use wall_time::{WALL_TIME_BINDING_SUFFIXES, WallTimePreambleInputs, append_wall_time_helpers};
+pub use wall_time::hooks as wall_time_hooks;
+#[cfg(feature = "wall-time")]
+pub use wall_time::{WALL_TIME_VARIABLE, WallTimeOptions};
 
 /// State carried through the traverse for coverage instrumentation.
 pub struct CoverageState {
@@ -252,17 +260,10 @@ pub struct CoverageTransform<'src, 'arena> {
     /// Set when an eager function fold merges two functions whose identities
     /// differ, so `finalize` drops the `x_fallow_functionMap` overlay the way
     /// the deferred merge does. Never set outside eager mode.
+    #[cfg(feature = "function-identity")]
     pub eager_function_overlay_conflict: bool,
-    /// Arena-interned wall-time helper names when wall-time instrumentation is
-    /// enabled; `None` when off.
-    wall_time: Option<WallTimeNames<'arena>>,
-    /// Per-entered-body stack of `fnMap` ids awaiting wall-time wrapping at
-    /// `exit_function_body`.
-    wall_time_frames: Vec<Option<usize>>,
-    /// Per-arrow stack of `fnMap` ids deferred from `exit_function_body` to
-    /// `exit_arrow_function_expression` so concise bodies are converted to
-    /// `return` before wrapping.
-    pending_arrow_wall_time: Vec<Option<usize>>,
+    /// Wall-time wrapper state. Zero-sized without the `wall-time` feature.
+    wall_time: WallTimePass<'arena>,
 }
 
 /// Inputs to [`CoverageTransform::new`], grouped so the constructor stays at
@@ -334,7 +335,7 @@ impl<'src, 'arena> CoverageTransform<'src, 'arena> {
             wall_time,
         } = init;
         let cov_fn_name = allocator.alloc_str(cov_fn_name);
-        let wall_time_names = wall_time.then(|| WallTimeNames::new(allocator, cov_fn_name));
+        let wall_time = WallTimePass::new(allocator, cov_fn_name, wall_time);
         Self {
             source,
             line_offsets: source_text::line_starts(source),
@@ -378,10 +379,9 @@ impl<'src, 'arena> CoverageTransform<'src, 'arena> {
             eager_statement_ids: BTreeMap::new(),
             eager_function_ids: BTreeMap::new(),
             eager_branch_ids: BTreeMap::new(),
+            #[cfg(feature = "function-identity")]
             eager_function_overlay_conflict: false,
-            wall_time: wall_time_names,
-            wall_time_frames: Vec::new(),
-            pending_arrow_wall_time: Vec::new(),
+            wall_time,
         }
     }
 }
@@ -409,9 +409,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         let fn_id = self.insert_function_counter(body, ctx);
-        if self.wall_time.is_some() {
-            self.wall_time_frames.push(fn_id);
-        }
+        self.wall_time.enter_function_body(fn_id);
         // The block that wraps a concise arrow body is not a block in Babel,
         // so a comment before the expression does not target it.
         let wraps_concise_body = matches!(ctx.parent(), Ancestor::ArrowFunctionExpressionBody(_))
@@ -426,25 +424,7 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         self.ignored_node_stack.pop();
-        let Some(names) = self.wall_time else { return };
-        let fn_id = self.wall_time_frames.pop().flatten();
-        match ctx.parent() {
-            // Defer concise-or-block arrow wrapping until after
-            // `convert_arrow_expression_body` turns a concise expression into
-            // a `return`. Push unconditionally to stay balanced with exit.
-            Ancestor::ArrowFunctionExpressionBody(_) => {
-                self.pending_arrow_wall_time.push(fn_id);
-            }
-            Ancestor::FunctionBody(func) if !*func.generator() => {
-                if let Some(fn_id) = fn_id
-                    && wall_time::can_wrap_body(func.params(), body)
-                {
-                    let timed = TimedBody { fn_id, leading: 1, is_async: *func.r#async() };
-                    wall_time::wrap_body_with_wall_time(body, timed, names, ctx);
-                }
-            }
-            _ => {}
-        }
+        self.wall_time.exit_function_body(body, ctx);
     }
 
     fn enter_block_statement(
@@ -501,14 +481,8 @@ impl<'a> Traverse<'a, CoverageState> for CoverageTransform<'_, 'a> {
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         self.convert_arrow_expression_body(arrow, ctx);
-        if let Some(names) = self.wall_time
-            && let Some(fn_id) = self.pending_arrow_wall_time.pop().flatten()
-            && let Some(body) = arrow.body.as_function_body_mut()
-            && wall_time::can_wrap_body(&arrow.params, body)
-        {
-            let timed = TimedBody { fn_id, leading: 1, is_async: arrow.r#async };
-            wall_time::wrap_body_with_wall_time(body, timed, names, ctx);
-        }
+        // After the conversion, so a concise body is already a `return`.
+        self.wall_time.exit_arrow_function_expression(arrow, ctx);
     }
 
     fn enter_variable_declaration(

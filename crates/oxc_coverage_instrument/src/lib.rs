@@ -39,6 +39,23 @@
 //! An experimental host-owned AST entry point is available with the `ast-api`
 //! crate feature. The default feature set exposes only the source-to-source API.
 //!
+//! ## Cargo features
+//!
+//! The default build is core coverage. It has no Fallow extension and no
+//! `sha2` dependency.
+//!
+//! | Feature | Adds |
+//! |:--------|:-----|
+//! | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
+//! | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
+//! | `fallow` | Both extensions. |
+//! | `ast-api` | The experimental host-owned AST entry point. |
+//!
+//! A feature adds fields to [`InstrumentOptions`]. Build the options from
+//! [`InstrumentOptions::default`], with the `with_*` methods or with struct
+//! update syntax. A struct literal that names every field does not compile
+//! when another crate in the build enables a feature.
+//!
 //! ### Composing an input source map
 //!
 //! [`InstrumentOptions::compose_input_source_map`] folds
@@ -137,8 +154,9 @@
 //!
 //! ### Wall-time instrumentation
 //!
-//! [`InstrumentOptions::wall_time`] turns on per-function wall-time sampling.
-//! When unset, the instrumenter emits identical code and coverage maps.
+//! With the `wall-time` crate feature, `InstrumentOptions::wall_time` turns on
+//! per-function wall-time sampling. When unset, the instrumenter emits
+//! identical code and coverage maps.
 //!
 //! Each wrapped function checks an inline `Int32Array` countdown. Unsampled
 //! calls do not read a clock or allocate an object. Sampled calls update
@@ -168,6 +186,8 @@
 
 mod arrow_body;
 mod coverage_builder;
+#[cfg(feature = "function-identity")]
+mod function_identity;
 mod instrument;
 mod pragma;
 mod source_text;
@@ -177,10 +197,12 @@ mod vite_code;
 
 pub use instrument::{
     CompatProfile, DecoratorMode, InstrumentError, InstrumentOptions, InstrumentResult,
-    InstrumentSourceType, WALL_TIME_VARIABLE, WallTimeOptions, instrument,
+    InstrumentSourceType, instrument,
 };
 #[cfg(feature = "ast-api")]
 pub use instrument::{InstrumentProgramResult, instrument_program};
+#[cfg(feature = "wall-time")]
+pub use instrument::{WALL_TIME_VARIABLE, WallTimeOptions};
 pub use oxc_coverage_source_maps::{
     PositionRemapper, RangeEnds, RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map,
     remap_coverage_map_with_loader, remap_coverage_map_with_loader_and_options,

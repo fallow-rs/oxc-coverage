@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+// Unit tests for the rule evaluation in `check-feature-boundaries.mjs`. Each
+// case gives the evaluation a build that breaks one rule and expects a
+// violation, so a rule that cannot fail does not pass unseen.
+
+import assert from 'node:assert/strict';
+
+import {
+  BINARY_RULES,
+  DEPENDENCY_RULES,
+  parseCrateNames,
+  violations,
+} from './check-feature-boundaries.mjs';
+
+const rule = (name) => {
+  const found = DEPENDENCY_RULES.find((candidate) => candidate.name === name);
+  assert.ok(found, `rule '${name}' exists`);
+  return found;
+};
+
+const hasAny = (names) => (name) => names.includes(name);
+
+// `cargo tree` prints a version, and a path for workspace members.
+assert.deepEqual(
+  [...parseCrateNames('oxc_coverage_types v0.4.2 (/repo/crates/oxc_coverage_types)\nserde v1.0.0\n\nserde v1.0.0 (*)\n')],
+  ['oxc_coverage_types', 'serde'],
+);
+
+// A build that satisfies its rule gives no message.
+assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'serde_json'])), []);
+
+// The core instrumenter must not reach `sha2` or a reporter crate.
+assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'sha2'])), [
+  "core instrumenter: found 'sha2', which must be absent",
+]);
+assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'oxc_coverage_reports'])), [
+  "core instrumenter: found 'oxc_coverage_reports', which must be absent",
+]);
+
+// The Fallow build must reach `sha2`. Without it the rule set tests nothing.
+assert.deepEqual(violations(rule('instrumenter with the Fallow extensions'), hasAny(['oxc_parser'])), [
+  "instrumenter with the Fallow extensions: expected 'sha2', which is absent",
+]);
+
+// A Fallow consumer must not get a reporter or the html dependencies.
+assert.deepEqual(violations(rule('instrumenter with the Fallow extensions'), hasAny(['sha2', 'syntect'])), [
+  "instrumenter with the Fallow extensions: found 'syntect', which must be absent",
+]);
+
+// The reporters without html must not reach the highlighter.
+assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverage_report', 'syntect'])), [
+  "reporters without html: found 'syntect', which must be absent",
+]);
+
+// The reporters must not reach the instrumenter in any feature set.
+assert.deepEqual(violations(rule('reporters with html'), hasAny(['syntect', 'oxc_coverage_instrument'])), [
+  "reporters with html: found 'oxc_coverage_instrument', which must be absent",
+]);
+
+// Each rule can fail in both directions that it declares.
+for (const candidate of DEPENDENCY_RULES) {
+  assert.ok(candidate.required.length > 0, `${candidate.name} requires a crate`);
+  assert.ok(candidate.forbidden.length > 0, `${candidate.name} forbids a crate`);
+  assert.equal(violations(candidate, () => true).length, candidate.forbidden.length);
+  assert.equal(violations(candidate, () => false).length, candidate.required.length);
+}
+
+// The identity-only build must reach `sha2`, and the AST API must not.
+assert.deepEqual(violations(rule('instrumenter with function-identity only'), hasAny(['oxc_parser'])), [
+  "instrumenter with function-identity only: expected 'sha2', which is absent",
+]);
+assert.deepEqual(violations(rule('core instrumenter with the AST API'), hasAny(['oxc_parser', 'sha2'])), [
+  "core instrumenter with the AST API: found 'sha2', which must be absent",
+]);
+
+// The binary rules cover each feature set. The core build is first and
+// forbids all extension text. Each text has a build that requires it and a
+// build of the other extension that forbids it, so one extension cannot pull
+// in the other unseen.
+const binary = (features) => {
+  const found = BINARY_RULES.find((candidate) => candidate.features.join(',') === features);
+  assert.ok(found, `a binary rule exists for features '${features}'`);
+  return found;
+};
+const core = binary('');
+assert.equal(BINARY_RULES[0], core);
+assert.deepEqual(core.required, []);
+assert.equal(core.forbidden.length, 2);
+assert.deepEqual(binary('fallow').required, core.forbidden);
+assert.deepEqual(binary('fallow').forbidden, []);
+assert.deepEqual(binary('function-identity').required, binary('wall-time').forbidden);
+assert.deepEqual(binary('wall-time').required, binary('function-identity').forbidden);
+assert.deepEqual(
+  [...binary('function-identity').required, ...binary('wall-time').required].sort(),
+  [...core.forbidden].sort(),
+);
+assert.deepEqual(violations(core, (text) => text === '__fallow_wall_time__'), [
+  "core example: found '__fallow_wall_time__', which must be absent",
+]);
+assert.deepEqual(violations(binary('function-identity'), () => true), [
+  "example with function-identity only: found '__fallow_wall_time__', which must be absent",
+]);
+assert.deepEqual(violations(binary('wall-time'), () => false), [
+  "example with wall-time only: expected '__fallow_wall_time__', which is absent",
+]);
+
+console.log('check-feature-boundaries tests passed');

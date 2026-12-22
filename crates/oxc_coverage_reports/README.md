@@ -74,5 +74,6 @@ than a stream, so it is driven through `Format::write_to_dir`, and calling
 `Format::write` on that variant returns an error instead of producing a
 half-formed report.
 
-The `html` feature is opt-in because it pulls in the syntect grammar and theme
-data, which dominates the binary size of a build that never renders HTML.
+The `html` feature is on by default. It adds the syntect grammar and theme data,
+which is the largest part of a build that renders no HTML. Set
+`default-features = false` to build the other reporters without it.

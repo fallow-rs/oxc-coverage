@@ -24,7 +24,8 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-oxc_coverage_instrument = { workspace = true }
+# `--wall-time` is an unconditional flag of the binary.
+oxc_coverage_instrument = { workspace = true, features = ["wall-time"] }
 oxc_coverage_report = { workspace = true }
 # `Format::Html` and `html::HtmlOptions` are used unconditionally, so the
 # reporter crate's optional `html` feature is a hard requirement here.

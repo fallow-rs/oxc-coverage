@@ -44,6 +44,10 @@ jobs:
         if: runner.os == 'Linux'
         run: ./scripts/check.sh ast-api
 
+      - name: Check feature matrix
+        if: runner.os == 'Linux'
+        run: ./scripts/check.sh feature-matrix
+
       - name: Run tests
         run: cargo test --workspace --all-targets
 

@@ -26,6 +26,7 @@ rust-test               primitive    Full workspace targets
 doc-test                primitive    Workspace documentation tests
 rust-doc                primitive    Documentation warnings
 ast-api                 aggregate    Experimental AST API tests, lint, and docs
+feature-matrix          aggregate    Core and extension feature sets, and their boundaries
 typos                   primitive    Repository spelling
 version-sync            primitive    Internal version pins
 napi-test               primitive    Native Node binding tests
@@ -199,6 +200,52 @@ run_ast_api() {
   cargo clippy -p oxc_coverage_instrument --features ast-api --all-targets -- -D warnings
   echo "[check:ast-api] RUSTDOCFLAGS='-D warnings' cargo doc -p oxc_coverage_instrument --features ast-api --no-deps --document-private-items"
   RUSTDOCFLAGS="-D warnings" cargo doc -p oxc_coverage_instrument --features ast-api --no-deps --document-private-items
+}
+
+# The workspace profiles build the instrumenter with the features that the CLI
+# and the binding enable, so they never compile the core feature set. This
+# profile builds the instrumenter alone: core, each extension, and all
+# features. It then proves that no feature set reaches a crate or code of
+# the other side.
+run_feature_matrix() {
+  require_tool cargo "Install Rust using rustup, including the clippy component."
+  require_tool node "Install Node.js 26."
+  local instrumenter=(-p oxc_coverage_instrument)
+  local lint=(--all-targets -- -D warnings)
+  local doc=(--no-deps --document-private-items)
+
+  echo "[check:feature-matrix] node scripts/check-feature-boundaries.test.mjs"
+  node scripts/check-feature-boundaries.test.mjs
+
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} --all-targets"
+  cargo test "${instrumenter[@]}" --all-targets
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} --doc"
+  cargo test "${instrumenter[@]}" --doc
+  echo "[check:feature-matrix] cargo clippy ${instrumenter[*]} ${lint[*]}"
+  cargo clippy "${instrumenter[@]}" "${lint[@]}"
+  echo "[check:feature-matrix] RUSTDOCFLAGS='-D warnings' cargo doc ${instrumenter[*]} ${doc[*]}"
+  RUSTDOCFLAGS="-D warnings" cargo doc "${instrumenter[@]}" "${doc[@]}"
+
+  local feature
+  for feature in function-identity wall-time; do
+    echo "[check:feature-matrix] cargo clippy ${instrumenter[*]} --features $feature ${lint[*]}"
+    cargo clippy "${instrumenter[@]}" --features "$feature" "${lint[@]}"
+  done
+
+  # `--all-features` also enables `codspeed`. That feature builds the benchmark
+  # target, which runs only under `cargo codspeed`.
+  local full=(--features fallow,ast-api)
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} ${full[*]} --all-targets"
+  cargo test "${instrumenter[@]}" "${full[@]}" --all-targets
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} ${full[*]} --doc"
+  cargo test "${instrumenter[@]}" "${full[@]}" --doc
+  echo "[check:feature-matrix] cargo clippy ${instrumenter[*]} ${full[*]} ${lint[*]}"
+  cargo clippy "${instrumenter[@]}" "${full[@]}" "${lint[@]}"
+  echo "[check:feature-matrix] RUSTDOCFLAGS='-D warnings' cargo doc ${instrumenter[*]} ${full[*]} ${doc[*]}"
+  RUSTDOCFLAGS="-D warnings" cargo doc "${instrumenter[@]}" "${full[@]}" "${doc[@]}"
+
+  echo "[check:feature-matrix] node scripts/check-feature-boundaries.mjs"
+  node scripts/check-feature-boundaries.mjs
 }
 
 run_typos() {
@@ -469,6 +516,7 @@ run_all_local() {
   run_self_test
   run_rust
   run_ast_api
+  run_feature_matrix
   run_rust_check
   run_rust_test_fast
   run_typos
@@ -508,6 +556,7 @@ case "$profile" in
   doc-test) run_doc_test ;;
   rust-doc) run_rust_doc ;;
   ast-api) run_ast_api ;;
+  feature-matrix) run_feature_matrix ;;
   typos) run_typos ;;
   version-sync) run_version_sync ;;
   napi-test) run_napi_test ;;
