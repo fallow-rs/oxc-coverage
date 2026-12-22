@@ -172,6 +172,8 @@ enum ArmMatch {
 struct CoverageRangeWithMode {
     range: V8CoverageRange,
     is_block_coverage: bool,
+    /// The outer range of a record, which is the function itself.
+    is_function: bool,
     /// The initializer for the outer range of an initializer record.
     initializer: Option<Initializer>,
 }
@@ -187,6 +189,35 @@ struct CoverageContext<'a> {
 }
 
 impl CoverageContext<'_> {
+    /// The count of a statement: the count of the smallest range that contains
+    /// its start.
+    ///
+    /// After a `throw`, `return`, `break` or `continue` in a nested block, V8
+    /// starts a new range that ends before the end of the function. It can end
+    /// inside the statement, for example before the last arm of
+    /// `return a ? b : c`, so no range has to contain the whole statement.
+    ///
+    /// A function that starts with the statement and ends in it is the value
+    /// of the statement, as in `const f = () => 1`. Its count is the number of
+    /// calls, not the number of times that the statement ran.
+    fn count_for_statement(&self, loc: &Location) -> u32 {
+        let (start, end) = self.location_utf16_span(loc);
+        self.container_ranges
+            .iter()
+            .find(|entry| {
+                let range = entry.range;
+                let is_value =
+                    entry.is_function && range.start_offset == start && range.end_offset <= end;
+                range.start_offset <= start
+                    && range.end_offset > start
+                    && !is_value
+                    && entry.initializer.is_none_or(|initializer| {
+                        self.initializer_runs(initializer, range, start, end)
+                    })
+            })
+            .map_or(0, |entry| entry.range.count)
+    }
+
     /// The count of the smallest range that contains the location. A range
     /// from a function-only record counts too.
     fn count_for_location(&self, loc: &Location) -> u32 {
@@ -484,6 +515,7 @@ pub fn apply_v8_coverage_with_class_members(
             function.ranges.iter().enumerate().map(move |(idx, range)| CoverageRangeWithMode {
                 range: *range,
                 is_block_coverage: function.is_block_coverage,
+                is_function: idx == 0,
                 initializer: initializer.filter(|_| idx == 0),
             })
         })
@@ -521,7 +553,7 @@ pub fn apply_v8_coverage_with_class_members(
 
 fn apply_statement_counts(file_coverage: &mut FileCoverage, context: &CoverageContext<'_>) {
     for (id, loc) in &file_coverage.statement_map {
-        let count = context.count_for_location(loc);
+        let count = context.count_for_statement(loc);
         if let Some(slot) = file_coverage.s.get_mut(id) {
             *slot = count;
         }
