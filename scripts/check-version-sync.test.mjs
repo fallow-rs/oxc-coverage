@@ -22,6 +22,21 @@ const publicVersion = '0.10.1';
 const optionalName = '@oxc-coverage-instrument/binding-darwin-arm64';
 const optionalPackagePath = `node_modules/${optionalName}`;
 
+const rootManifest = `[workspace]
+members = ["crates/*"]
+
+[workspace.dependencies]
+oxc_coverage_types = { version = "0.4.2", path = "crates/oxc_coverage_types" }
+`;
+const napiManifest = `[package]
+name = "oxc_coverage_instrument_napi"
+version = "0.2.0"
+publish = false
+
+[dependencies]
+oxc_coverage_types = { workspace = true }
+`;
+
 const writeJson = (path, value) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -37,6 +52,12 @@ const makeFixture = (version = publicVersion) => {
   chmodSync(resolve(root, 'scripts/check-version-sync.sh'), 0o755);
   chmodSync(resolve(root, 'scripts/sync-npm-versions.sh'), 0o755);
 
+  writeFileSync(resolve(root, 'Cargo.toml'), rootManifest);
+  mkdirSync(resolve(root, 'crates/oxc_coverage_types'), { recursive: true });
+  writeFileSync(
+    resolve(root, 'crates/oxc_coverage_types/Cargo.toml'),
+    '[package]\nname = "oxc_coverage_types"\nversion = "0.4.2"\n',
+  );
   mkdirSync(resolve(root, 'crates/oxc_coverage_instrument'), { recursive: true });
   writeFileSync(
     resolve(root, 'crates/oxc_coverage_instrument/Cargo.toml'),
@@ -45,12 +66,13 @@ const makeFixture = (version = publicVersion) => {
   mkdirSync(resolve(root, 'crates/oxc_coverage_instrument_napi'), { recursive: true });
   writeFileSync(
     resolve(root, 'crates/oxc_coverage_instrument_napi/Cargo.toml'),
-    '[package]\nname = "oxc_coverage_instrument_napi"\nversion = "0.2.0"\npublish = false\n',
+    napiManifest,
   );
   mkdirSync(resolve(root, '.github/workflows'), { recursive: true });
   writeFileSync(
     resolve(root, '.github/workflows/release-npm.yml'),
-    'jobs:\n  publish-crate:\n    steps:\n      - run: cargo publish -p oxc_coverage_instrument\n',
+    'jobs:\n  publish-crate:\n    steps:\n      - run: cargo publish -p oxc_coverage_types\n'
+      + '      - run: cargo publish -p oxc_coverage_instrument\n',
   );
 
   const optionalDependencies = { [optionalName]: version };
@@ -125,11 +147,40 @@ const expectDriftFailure = async (name, relativePath, mutate, expected) => {
   assert.match(`${result.stdout}\n${result.stderr}`, expected, name);
 };
 
+const expectPinFailure = async (name, relativePath, manifest, expected) => {
+  const root = makeFixture();
+  writeFileSync(resolve(root, relativePath), manifest);
+  const result = await runCheck(root);
+  assert.notEqual(result.status, 0, `${name} was accepted`);
+  assert.match(result.stderr, expected, name);
+};
+
 try {
   const results = await Promise.allSettled([
     runCheck(makeFixture()).then((result) => {
       assert.equal(result.status, 0, 'synchronized fixture must pass');
     }),
+    expectPinFailure(
+      'stale root pin that a member inherits',
+      'Cargo.toml',
+      rootManifest.replace('0.4.2', '0.1.0'),
+      /Cargo\.toml:5: pin 'oxc_coverage_types = "0\.1\.0"' != local oxc_coverage_types version "0\.4\.2"/,
+    ),
+    expectPinFailure(
+      'root entry without a path',
+      'Cargo.toml',
+      rootManifest.replace(/= \{.*\}/, '= "0.1.0"'),
+      /Cargo\.toml:5: dep 'oxc_coverage_types' is a workspace crate but has no path/,
+    ),
+    expectPinFailure(
+      'stale literal pin in a target table',
+      'crates/oxc_coverage_instrument_napi/Cargo.toml',
+      `${napiManifest}
+[target.'cfg(unix)'.dependencies]
+oxc_coverage_types = { version = "0.1.0", path = "../oxc_coverage_types" }
+`,
+      /oxc_coverage_instrument_napi: pin 'oxc_coverage_types = "0\.1\.0"'/,
+    ),
     expectDriftFailure(
       'published npm version drift',
       'crates/oxc_coverage_instrument_napi/package.json',
