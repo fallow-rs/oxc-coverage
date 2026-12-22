@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Proves the boundary between core coverage and the optional extensions.
+// Proves the boundary between core coverage and the optional extensions, and
+// the dependency set of the transform kernel.
 //
 // Two checks run. The dependency check reads `cargo tree` for each feature set
 // and fails when a build reaches a crate that belongs to the other side. It
@@ -28,9 +29,51 @@ const SOURCE_MAP_CRATES = ['oxc_coverage_source_maps', 'url'];
 /** The reporter crates. The instrumenter must not reach them. */
 const REPORTER_CRATES = ['oxc_coverage_report', 'oxc_coverage_reports'];
 /** The instrumenter and its parser. The reporters must not reach them. */
-const INSTRUMENTER_CRATES = ['oxc_coverage_instrument', 'oxc_parser', 'oxc_codegen'];
+const INSTRUMENTER_CRATES = [
+  'oxc_coverage_instrument',
+  'oxc_coverage_transform',
+  'oxc_parser',
+  'oxc_codegen',
+];
+/** The Oxc crates that the transform kernel uses. Its manifest lists no other. */
+const KERNEL_DEPENDENCIES = [
+  'oxc_allocator',
+  'oxc_ast',
+  'oxc_ast_visit',
+  'oxc_semantic',
+  'oxc_span',
+  'oxc_syntax',
+  'oxc_traverse',
+];
+/** Crates for the work that a host of the kernel does. */
+const KERNEL_HOST_CRATES = [
+  'oxc_parser',
+  'oxc_codegen',
+  'oxc_transformer',
+  'oxc_sourcemap',
+  'serde_json',
+  'srcmap-remapping',
+  'srcmap-sourcemap',
+  'oxc_coverage_instrument',
+  'oxc_coverage_source_maps',
+  'oxc_coverage_types',
+  'oxc_coverage_v8',
+];
 
 export const DEPENDENCY_RULES = [
+  {
+    name: 'transform kernel',
+    cargoArgs: ['-p', 'oxc_coverage_transform'],
+    required: ['oxc_traverse'],
+    forbidden: [...KERNEL_HOST_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+  },
+  {
+    // `oxc_index` depends on `serde`, so only the manifest can keep it out.
+    name: 'transform kernel manifest',
+    cargoArgs: ['-p', 'oxc_coverage_transform', '--depth', '1'],
+    required: KERNEL_DEPENDENCIES,
+    forbidden: ['serde'],
+  },
   {
     name: 'core instrumenter',
     cargoArgs: ['-p', 'oxc_coverage_instrument'],

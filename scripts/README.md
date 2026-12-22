@@ -23,7 +23,7 @@ prints the check profiles.
 | `scripts/generate-types-merge-fixtures.mjs` | Regenerates the `oxc_coverage_types` merge fixtures from `@vitest/istanbul-lib-coverage`; `--check` fails on drift. |
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
 | `scripts/check-version-sync.sh` | Internal version pins and release-workflow coverage. |
-| `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that core coverage and the Fallow extensions do not reach each other. |
+| `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that core coverage and the Fallow extensions do not reach each other, and that the transform kernel uses its Oxc crates only. |
 | `scripts/sync-npm-versions.sh` | Version sync across the npm and platform manifests. |
 | `scripts/pack-local-package.mjs` | Packs the npm package with the locally built native binary, so a project can install the code of a branch. |
 | `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |

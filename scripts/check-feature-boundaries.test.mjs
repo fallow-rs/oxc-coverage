@@ -26,6 +26,17 @@ assert.deepEqual(
   ['oxc_coverage_types', 'serde'],
 );
 
+// The kernel must not reach the crates of its host. `serde` comes with an Oxc
+// crate, so only the rule for the manifest forbids it.
+assert.deepEqual(violations(rule('transform kernel'), hasAny(['oxc_traverse', 'serde'])), []);
+assert.deepEqual(violations(rule('transform kernel'), hasAny(['oxc_traverse', 'oxc_parser'])), [
+  "transform kernel: found 'oxc_parser', which must be absent",
+]);
+assert.deepEqual(
+  violations(rule('transform kernel manifest'), (name) => name.startsWith('oxc_') || name === 'serde'),
+  ["transform kernel manifest: found 'serde', which must be absent"],
+);
+
 // A build that satisfies its rule gives no message.
 assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'serde_json'])), []);
 
