@@ -149,7 +149,7 @@ jobs:
           version: 0.14.1
 
       - name: Install cargo-zigbuild
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         if: contains(matrix.target, 'musl')
         with:
           tool: cargo-zigbuild
@@ -161,13 +161,6 @@ jobs:
       - name: Build native binding
         working-directory: crates/oxc_coverage_instrument_napi
         run: ${{ matrix.build }}
-
-      # Load the emnapi plugins from @emnapi/core in the regenerated WASI
-      # loaders. See scripts/patch-wasi-emnapi-plugins.mjs.
-      - name: Patch emnapi plugins in WASI loaders
-        if: startsWith(matrix.target, 'wasm32-')
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-wasi-emnapi-plugins.mjs .
 
       - name: Patch single-threaded WASI artifacts
         if: matrix.target == 'wasm32-wasip1'
