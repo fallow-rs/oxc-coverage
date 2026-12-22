@@ -111,9 +111,9 @@ impl Default for WallTimeOptions {
 }
 
 /// Binding suffixes appended to `cov_fn_name` by the wall-time helpers.
-const WALL_TIME_BINDING_SUFFIXES: [&str; 21] = [
-    "_wt", "_st", "_now", "_P", "_push", "_pop", "_rec", "_ts", "_te", "_tr", "_as", "_ap", "_ar",
-    "_ac", "_ae", "_atr", "_isp", "_cd", "_i", "_t", "_r",
+const WALL_TIME_BINDING_SUFFIXES: [&str; 22] = [
+    "_wt", "_st", "_now", "_P", "_push", "_pop", "_clz", "_rec", "_ts", "_te", "_tr", "_as", "_ap",
+    "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_i", "_t", "_r",
 ];
 
 /// Arena-interned names of the wall-time helpers of one file.
@@ -1336,4 +1336,48 @@ fn append_wall_time_helpers(buf: &mut String, inputs: &PreambleSite<'_>) {
         buf,
         "var {p}_cd = new Int32Array({n}); for (var {p}_i = 0; {p}_i < {n}; {p}_i++) {{ {p}_cd[{p}_i] = 1 + Math.floor(Math.random() * {every}); }}"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{PreambleSite, WALL_TIME_BINDING_SUFFIXES, append_wall_time_helpers};
+
+    /// Every name that the helper text builds from the coverage function name.
+    fn helper_suffixes(preamble: &str, cov_fn_name: &str) -> BTreeSet<String> {
+        preamble
+            .split(cov_fn_name)
+            .skip(1)
+            .map(|rest| {
+                rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
+            })
+            .collect()
+    }
+
+    /// A helper suffix that is not reserved lets the coverage function name
+    /// keep a base for which the program already declares
+    /// `<base><suffix>`. The helper then redeclares the binding of the
+    /// program.
+    #[test]
+    fn every_helper_binding_suffix_is_reserved() {
+        let mut preamble = String::new();
+        append_wall_time_helpers(
+            &mut preamble,
+            &PreambleSite {
+                path: "a.js",
+                coverage_hash: "hash",
+                cov_fn_name: "cov_zq9",
+                function_count: 1,
+                sample_every: 1,
+            },
+        );
+        let used = helper_suffixes(&preamble, "cov_zq9");
+        assert!(used.len() > 1, "the scan found the helper names: {used:?}");
+        let unreserved: Vec<_> = used
+            .iter()
+            .filter(|suffix| !WALL_TIME_BINDING_SUFFIXES.contains(&suffix.as_str()))
+            .collect();
+        assert!(unreserved.is_empty(), "helper suffixes that are not reserved: {unreserved:?}");
+    }
 }
