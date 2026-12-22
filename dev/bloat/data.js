@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797944079202,
+  "lastUpdate": 1797948411202,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "b7a81671e5563135ebb5d7836a56634114fdaa77",
-          "message": "perf: streamline v8 source map helpers",
-          "timestamp": "2026-06-18T11:03:06+02:00",
-          "tree_id": "ce1b3b64709872532e467780e390442fb4f853b6",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/b7a81671e5563135ebb5d7836a56634114fdaa77"
-        },
-        "date": 1781773497303,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970112,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2919,6 +2890,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions)",
             "value": 73211640,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "64357c037d1ff3ad206365e8cbfea547fca8114c",
+          "message": "feat(instrument)!: insert the coverage setup as AST and isolate the transform kernel (#409)\n\n* feat(instrument)!: insert the coverage setup as AST and isolate the transform kernel\n\nThe transform kernel is now in `crates/oxc_coverage_instrument/src/kernel/`.\nThe kernel uses only Oxc crates. The new unpublished crate\n`oxc_coverage_transform` compiles the same sources alone, and its tests\nenforce that dependency boundary.\n\nKernel:\n\n- `instrument_counters` adds the counters to a host program and returns the\n  statements, functions and branches as byte spans.\n- `insert_coverage_setup` adds the coverage setup as AST statements at the\n  start of the program. The code generator prints the setup. The text\n  marker, the replacement of the marker, and the source-map line shift are\n  gone. The coverage data is one `JSON.parse` call on a template literal, or\n  an object literal when the program declares a binding named `JSON`.\n- The returned scoping describes the instrumented program, so a host needs\n  no second semantic pass.\n- A `TransformHooks` value carries the host extensions. The kernel has no\n  Cargo feature and no Fallow extension code.\n\nAdapter:\n\n- `src/adapter.rs` converts the kernel records to the Istanbul coverage map\n  and holds the input-map gate.\n- The wall-time wrapper and the function identity overlay stay behind the\n  `wall-time` and `function-identity` features, outside the kernel.\n- A JSON writer for the coverage map and key-ordered map construction\n  replace the generic serializer on the hot path.\n\n`crates/oxc_coverage_transform/tests/bundler_pipeline.rs` is a prototype of\na bundler host: one parse, one semantic pass, `oxc_transformer`, the kernel,\nand one print.\n\nBREAKING CHANGE: `InstrumentProgramResult` of the `ast-api` feature has no\n`preamble` field. The program already contains the setup, and the new\n`instrumented` field is `false` for a file with an ignore-file hint.\n`InstrumentError::PreambleError` is deprecated because no code path returns\nit.\n\n* test(transform): read the manifest with either line ending\n\nA Windows checkout has CRLF line endings in Cargo.toml. The dependency policy test split the manifest on LF only and found no dependencies table there.",
+          "timestamp": "2026-12-22T14:58:49+01:00",
+          "tree_id": "39bc48cfb21a468ea88bd62dc87901a6035e4cbb",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/64357c037d1ff3ad206365e8cbfea547fca8114c"
+        },
+        "date": 1797948410673,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110217240,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71436784,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 74596968,
             "unit": "bytes"
           }
         ]
