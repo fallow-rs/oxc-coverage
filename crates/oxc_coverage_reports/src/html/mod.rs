@@ -76,7 +76,12 @@ pub use options::{HtmlOptions, HtmlOptionsError};
 use wall_time::WallTimeIndex;
 pub use wall_time::WallTimeStore;
 
-/// Render a complete HTML coverage report into `output_dir`.
+/// Render a complete HTML coverage report into `output_dir` and return the
+/// report tree that the pages show.
+///
+/// Read the totals for a coverage threshold from the returned tree. A separate
+/// [`summarize`] of `coverage_map` counts the generated code when an entry
+/// carries an `inputSourceMap`, so its percentages can differ from the pages.
 ///
 /// `coverage_map` may carry `inputSourceMap` entries; they are remapped
 /// through [`oxc_coverage_source_maps::remap_coverage_map`] before the
@@ -110,7 +115,7 @@ pub fn write(
     root_dir: &Path,
     output_dir: &Path,
     options: &HtmlOptions,
-) -> io::Result<()> {
+) -> io::Result<ReportNode> {
     write_report(coverage_map, root_dir, output_dir, options, || Ok(()))
 }
 
@@ -123,7 +128,7 @@ fn write_report(
     output_dir: &Path,
     options: &HtmlOptions,
     output_opened: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<ReportNode> {
     // Only pay for the remap (and its clone plus orphan-counter prune) when at
     // least one entry carries an `inputSourceMap`; a map with none renders
     // identically from the borrowed original. The skipped branch therefore does
@@ -163,7 +168,7 @@ fn write_report(
     for (name, contents) in wall_time_assets {
         output.write(Path::new(name), contents.as_bytes())?;
     }
-    Ok(())
+    Ok(root)
 }
 
 fn validate_report_paths(node: &ReportNode) -> io::Result<()> {

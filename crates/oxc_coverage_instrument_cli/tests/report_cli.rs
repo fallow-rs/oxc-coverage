@@ -344,6 +344,54 @@ fn report_counts_and_lists_files_with_one_normalized_path() {
 }
 
 #[test]
+fn report_html_and_fail_under_use_one_summary_of_the_remapped_map() {
+    // Two statements on two generated lines, which the source map puts on one
+    // original line: 50% of the generated lines, 100% of the original lines.
+    let cov = write_temp(
+        "report_html_gate_cov.json",
+        r#"{"a.js":{"path":"a.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"1":{"start":{"line":2,"column":0},"end":{"line":2,"column":1}}},"fnMap":{},"branchMap":{},"s":{"0":0,"1":1},"f":{},"b":{},"inputSourceMap":{"version":3,"names":[],"sources":["a.ts"],"sourcesContent":["a;b;"],"mappings":"AAAA,CAAC;AAAC,CAAC"}},
+          "b.js":{"path":"b.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"1":{"start":{"line":2,"column":0},"end":{"line":2,"column":1}}},"fnMap":{},"branchMap":{},"s":{"0":0,"1":1},"f":{},"b":{}}}"#,
+    );
+    let out_dir = temp_path("html_gate_out");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let html = |floor: &str| {
+        cli()
+            .args(["report", "--format", "html", "--fail-under", floor, "--output-dir"])
+            .arg(&out_dir)
+            .arg(&cov)
+            .output()
+            .unwrap()
+    };
+
+    let below = html("90");
+    let stderr = String::from_utf8(below.stderr).unwrap();
+    assert_eq!(below.status.code(), Some(2), "got: {stderr}");
+    let gate = stderr
+        .split_once("coverage ")
+        .and_then(|(_, rest)| rest.split_once(" is below --fail-under 90.00%"))
+        .map(|(percentage, _)| percentage)
+        .expect("the gate message states the percentage");
+    let index = std::fs::read_to_string(out_dir.join("index.html")).unwrap();
+    let shown = index
+        .split_once("[ Lines ]</span><span class=\"kpi-cell__value\">")
+        .and_then(|(_, rest)| rest.split_once('<'))
+        .map(|(percentage, _)| percentage)
+        .expect("the index page states the aggregate line percentage");
+    assert_eq!(gate, shown);
+    assert_eq!(gate, "66.66%");
+    assert_eq!(html("60").status.code(), Some(0), "the generated lines are at 50%");
+
+    let text = cli()
+        .args(["report", "--format", "text-summary", "--fail-under", "60"])
+        .arg(&cov)
+        .output()
+        .unwrap();
+    assert_eq!(text.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&text.stdout).contains("Lines        : 50% ( 2/4 )"));
+    assert!(String::from_utf8_lossy(&text.stderr).contains("coverage 50.00% is below"));
+}
+
+#[test]
 fn report_fail_under_passes_when_lines_meet_floor() {
     let cov = write_temp("report_fail_under_pass_cov.json", SAMPLE_COVERAGE);
     let out = cli()

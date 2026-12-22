@@ -483,11 +483,10 @@ fn run_report(args: &ReportArgs) -> ExitCode {
         Ok(map) => map,
         Err(code) => return code,
     };
-    let root = summarize(&map);
 
     match &args.output_dir {
-        Some(output_dir) => render_report_dir(args, &map, &root, output_dir),
-        None => render_report_stream(args, &root),
+        Some(output_dir) => render_report_dir(args, &map, output_dir),
+        None => render_report_stream(args, &summarize(&map)),
     }
 }
 
@@ -525,12 +524,7 @@ fn read_wall_time(path: &str) -> Result<WallTimeStore, ExitCode> {
     })
 }
 
-fn render_report_dir(
-    args: &ReportArgs,
-    map: &CoverageMap,
-    root: &ReportNode,
-    output_dir: &Path,
-) -> ExitCode {
+fn render_report_dir(args: &ReportArgs, map: &CoverageMap, output_dir: &Path) -> ExitCode {
     let mut html_opts = match HtmlOptions::new(args.green_threshold) {
         Ok(opts) => opts,
         Err(e) => {
@@ -544,12 +538,15 @@ fn render_report_dir(
             Err(code) => return code,
         }
     }
-    if let Err(e) = args.format.write_to_dir(map, &args.root_dir, output_dir, &html_opts) {
-        eprintln!("error: failed to render report: {e}");
-        return ExitCode::FAILURE;
-    }
+    let root = match args.format.write_to_dir(map, &args.root_dir, output_dir, &html_opts) {
+        Ok(root) => root,
+        Err(e) => {
+            eprintln!("error: failed to render report: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     eprintln!("HTML report written to {}", output_dir.display());
-    apply_fail_under(root, args.fail_under)
+    apply_fail_under(&root, args.fail_under)
 }
 
 fn render_report_stream(args: &ReportArgs, root: &ReportNode) -> ExitCode {
@@ -576,6 +573,7 @@ fn render_report_stream(args: &ReportArgs, root: &ReportNode) -> ExitCode {
     apply_fail_under(root, args.fail_under)
 }
 
+/// `root` is the tree that the report shows, so the gate and the report agree.
 fn apply_fail_under(root: &ReportNode, fail_under: Option<f64>) -> ExitCode {
     if let Some(floor) = fail_under {
         let actual = root.summary.lines.pct;
@@ -691,8 +689,13 @@ REPORT OPTIONS:
     --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
                                  globalThis.__fallow_wall_time__ from the same run as the
                                  coverage file. Rejected on non-html formats.
-    --fail-under <pct>           Render the report, then exit 2 if aggregate line coverage
-                                 falls below this percentage. Works with every format.
+    --fail-under <pct>           Render the report, then exit 2 if the aggregate line coverage
+                                 that it shows is below this percentage. Works with every format.
+
+SOURCE MAPS:
+    When the coverage file has inputSourceMap entries, html remaps them and shows
+    original source positions. The other formats do not remap: they show the paths and
+    positions of the generated code. The totals and the --fail-under result can differ.
 
 GLOBAL OPTIONS:
     -V, --version                Print version
@@ -741,9 +744,14 @@ OPTIONS:
     --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
                                  globalThis.__fallow_wall_time__ from the same run as the
                                  coverage file. Rejected on non-html formats.
-    --fail-under <pct>           Render the report, then exit 2 if aggregate line coverage
-                                 falls below this percentage. Works with every format.
-    -h, --help                   Print this help"
+    --fail-under <pct>           Render the report, then exit 2 if the aggregate line coverage
+                                 that it shows is below this percentage. Works with every format.
+    -h, --help                   Print this help
+
+SOURCE MAPS:
+    When the coverage file has inputSourceMap entries, html remaps them and shows
+    original source positions. The other formats do not remap: they show the paths and
+    positions of the generated code. The totals and the --fail-under result can differ."
     );
 }
 
