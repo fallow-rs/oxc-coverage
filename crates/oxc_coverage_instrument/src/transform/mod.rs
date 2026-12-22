@@ -212,9 +212,15 @@ pub struct CoverageTransform<'src, 'arena> {
     /// When true, arm 0 of an `if` branch records the consequent span instead
     /// of the whole `IfStatement`.
     if_consequent_location: bool,
+    /// The number of functions seen so far. It gives the `N` in
+    /// `(anonymous_N)`. It is higher than `fn_map.len()` when the eager gate
+    /// drops a function, as istanbul names functions before it remaps them.
+    function_count: usize,
     /// When true, a private class method (`#name() {}`) gets its own `fnMap`
     /// entry. Only the V8 collect path sets it.
     record_private_methods: bool,
+    /// Record logical assignments (`||=`, `&&=`, `??=`) as branches.
+    track_logical_assignment: bool,
     /// Whether transform details should match `istanbul-lib-instrument`.
     istanbul_compat: bool,
     /// Branch IDs of logical expression branches (for building the `bT` map).
@@ -297,6 +303,8 @@ pub struct TransformInit<'src, 'arena> {
     /// over, because a pass between parse and traverse rewrites spans. Default
     /// (empty) for every caller that runs no such pass.
     pub pre_expanded_arrows: PreExpandedArrows,
+    /// Record logical assignments (`||=`, `&&=`, `??=`) as branches.
+    pub track_logical_assignment: bool,
     /// Whether transform details should match `istanbul-lib-instrument`.
     pub istanbul_compat: bool,
     /// Eager-compose position-remap gate. `Some` only when
@@ -319,6 +327,7 @@ impl<'src, 'arena> CoverageTransform<'src, 'arena> {
             name_callback_arguments,
             if_consequent_location,
             record_private_methods,
+            track_logical_assignment,
             istanbul_compat,
             pre_expanded_arrows,
             eager_remapper,
@@ -347,6 +356,7 @@ impl<'src, 'arena> CoverageTransform<'src, 'arena> {
             ignored_node_stack: Vec::new(),
             ignored_if_arm_spans: Vec::new(),
             ignored_if_arm_push_counts: Vec::new(),
+            function_count: 0,
             skip_next: false,
             reserved_method_fns: Vec::new(),
             skip_current_var_decl: false,
@@ -360,6 +370,7 @@ impl<'src, 'arena> CoverageTransform<'src, 'arena> {
             name_callback_arguments,
             if_consequent_location,
             record_private_methods,
+            track_logical_assignment,
             istanbul_compat,
             logical_branch_ids: Vec::new(),
             used_optional_chain_helper: false,

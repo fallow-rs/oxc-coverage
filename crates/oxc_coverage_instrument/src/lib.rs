@@ -173,6 +173,7 @@ mod pragma;
 mod source_text;
 mod transform;
 mod v8_to_istanbul;
+mod vite_code;
 
 pub use instrument::{
     CompatProfile, DecoratorMode, InstrumentError, InstrumentOptions, InstrumentResult,
@@ -181,7 +182,7 @@ pub use instrument::{
 #[cfg(feature = "ast-api")]
 pub use instrument::{InstrumentProgramResult, instrument_program};
 pub use oxc_coverage_source_maps::{
-    PositionRemapper, RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map,
+    PositionRemapper, RangeEnds, RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map,
     remap_coverage_map_with_loader, remap_coverage_map_with_loader_and_options,
     remap_coverage_map_with_options, remap_coverage_with_loader,
     remap_coverage_with_loader_and_options, remap_coverage_with_options,
@@ -191,6 +192,6 @@ pub use oxc_coverage_types::{
     UnhandledPragma, parse_coverage_map, parse_coverage_map_validated,
 };
 pub use v8_to_istanbul::{
-    V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, v8_to_istanbul,
-    v8_to_istanbul_with_loader,
+    V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, v8_to_istanbul,
+    v8_to_istanbul_with_loader, v8_to_istanbul_with_options,
 };

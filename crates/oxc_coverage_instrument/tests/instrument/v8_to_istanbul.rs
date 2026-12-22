@@ -8,8 +8,8 @@
 use cow_utils::CowUtils;
 
 use oxc_coverage_instrument::{
-    V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, v8_to_istanbul,
-    v8_to_istanbul_with_loader,
+    V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, v8_to_istanbul,
+    v8_to_istanbul_with_loader, v8_to_istanbul_with_options,
 };
 
 fn range(start: u32, end: u32, count: u32) -> V8CoverageRange {
@@ -1433,4 +1433,99 @@ fn real_v8_node22_unreported_method_body_takes_the_instance_count() {
         .map(|(key, count)| (key.to_string(), count))
         .collect();
     assert_eq!(statement_counts(&fc), expected);
+}
+
+/// The count of the statement whose text starts with `prefix`.
+fn statement_count(
+    fc: &oxc_coverage_instrument::FileCoverage,
+    source: &str,
+    prefix: &str,
+) -> Option<u32> {
+    let lines: Vec<&str> = source.lines().collect();
+    fc.statement_map
+        .iter()
+        .find(|(_, loc)| {
+            lines[loc.start.line as usize - 1][loc.start.column as usize..].starts_with(prefix)
+        })
+        .and_then(|(id, _)| fc.s.get(id).copied())
+}
+
+/// After a `throw`, V8 ends the range of the remaining code at the `?` of the
+/// `return` statement, so no range with the right count contains the statement.
+#[test]
+fn real_v8_statement_after_a_throw_counts_from_its_start() {
+    let source = "function pick(n) {\n  if (n > 2) {\n    throw n;\n  }\n  return n ? \"a\" : \"b\";\n}\nfor (const n of [0, 1, 3]) {\n  try { pick(n); } catch {}\n}\n";
+    let functions = [
+        function("", vec![range(0, 136, 1), range(104, 135, 3), range(125, 133, 1)], true),
+        function(
+            "pick",
+            vec![
+                range(0, 76, 3),
+                range(32, 50, 1),
+                range(50, 62, 2),
+                range(62, 67, 1),
+                range(68, 73, 1),
+            ],
+            true,
+        ),
+    ];
+    let fc = v8_to_istanbul(source, "pick.js", &functions, 0).unwrap();
+
+    assert_eq!(statement_count(&fc, source, "if (n > 2)"), Some(3));
+    assert_eq!(statement_count(&fc, source, "throw n"), Some(1));
+    assert_eq!(statement_count(&fc, source, "return n"), Some(2));
+}
+
+/// Istanbul records the initializer of a declarator as the statement. When it
+/// is a function, the function range starts at the same offset.
+#[test]
+fn real_v8_function_value_counts_the_statement_and_not_the_calls() {
+    let source = "const label = (n) => n + 1;\nlabel(1);\nlabel(2);\nlabel(3);\n";
+    let functions = [
+        function("", vec![range(0, 58, 1)], true),
+        function("label", vec![range(14, 26, 3)], true),
+    ];
+    let fc = v8_to_istanbul(source, "label.js", &functions, 0).unwrap();
+
+    assert_eq!(statement_count(&fc, source, "(n) =>"), Some(1));
+    assert_eq!(statement_count(&fc, source, "n + 1"), Some(3));
+    assert_eq!(fc.f.values().copied().collect::<Vec<_>>(), [3]);
+}
+
+/// The code around the user code is the output of Vite 8 for the module runner.
+#[test]
+fn ignore_vite_code_leaves_out_what_vite_adds() {
+    let source = "\
+Object.defineProperty(__vite_ssr_exports__, \"add\", { enumerable: true, get(){ return add } });
+const __vite_ssr_import_0__ = await __vite_ssr_import__(\"/src/tax.ts\", {importedNames:[\"tax\"]});
+__vite_ssr_import_meta__.env = {\"MODE\":\"test\"};
+const __vite__cjsImport0_react = 1;
+const React = __vite__cjsImport0_react.__esModule ? __vite__cjsImport0_react.default : __vite__cjsImport0_react;
+function add(a) { return a + (0,__vite_ssr_import_0__.tax)(a); }
+if (__vite_ssr_import_meta__.vitest) { test(\"add\", () => { add(1); }); }
+const __vite_ssr_export_default__ = () => { add(2); };
+function kind(a) { switch (a) { case 1: return 1; } }
+";
+    let functions = [function("", vec![range(0, byte_len(source), 1)], true)];
+    let convert = |ignore| {
+        let options = V8ToIstanbulOptions::default().with_ignore_vite_code(ignore);
+        v8_to_istanbul_with_options(source, "add.js", &functions, &options).unwrap()
+    };
+    let start_lines = |fc: &oxc_coverage_instrument::FileCoverage| {
+        let mut lines: Vec<u32> = fc.statement_map.values().map(|loc| loc.start.line).collect();
+        lines.sort_unstable();
+        lines
+    };
+
+    let all = convert(false);
+    assert_eq!(start_lines(&all), [1, 1, 2, 3, 4, 5, 6, 7, 7, 7, 8, 8, 9, 9]);
+    assert_eq!(all.branch_map.len(), 3);
+
+    let user_code = convert(true);
+    // Line 8 keeps the statement in the default export, not the export itself.
+    assert_eq!(start_lines(&user_code), [4, 5, 6, 8, 9, 9]);
+    assert_eq!(user_code.branch_map.len(), 1);
+    assert_eq!(user_code.s.len(), user_code.statement_map.len());
+    let names: Vec<&str> = user_code.fn_map.values().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["add", "__vite_ssr_export_default__", "kind"]);
 }

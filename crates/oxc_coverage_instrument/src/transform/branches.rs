@@ -380,7 +380,7 @@ impl<'arena> CoverageTransform<'_, 'arena> {
         expr: &mut AssignmentExpression<'arena>,
         ctx: &TraverseCtx<'arena, CoverageState>,
     ) {
-        if self.istanbul_compat || !is_logical_assignment_operator(expr.operator) {
+        if !self.track_logical_assignment || !is_logical_assignment_operator(expr.operator) {
             return;
         }
         let left_span = expr.left.span();

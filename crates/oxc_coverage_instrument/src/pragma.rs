@@ -97,6 +97,12 @@ impl PragmaMap {
         )
     }
 
+    /// Ignore every node that starts in one of `ranges`, as `ignore start` and
+    /// `ignore stop` do.
+    pub fn ignore_ranges(&mut self, ranges: Vec<(u32, u32)>) {
+        self.ignored_ranges.extend(ranges);
+    }
+
     /// Get the ignore type for a given token start offset.
     pub fn get(&self, token_start: u32) -> Option<IgnoreType> {
         self.ignores
