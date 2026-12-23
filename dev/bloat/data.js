@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798035050110,
+  "lastUpdate": 1798036171220,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "318be71b70978384d0be256cccb4415f8a90b111",
-          "message": "style: trim duplicated and narrating comments\n\nThe optional-chain helper rationale lived in three places; the transform\nfield doc keeps it. The overlay-drop and else-arm comments shrink to the\nconstraint the code cannot show, and the smoke CI step comment to two lines.",
-          "timestamp": "2026-07-21T11:44:29+02:00",
-          "tree_id": "da053d9e8a26267615f22c81da9c7dedaf3c6fe5",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/318be71b70978384d0be256cccb4415f8a90b111"
-        },
-        "date": 1784627224142,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92234720,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3169,6 +3140,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49436752,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "59027cb9afdf1a4005225eb02940d666e7374013",
+          "message": "fix(wall-time): keep the name of a returned function with type syntax (#451)\n\n* fix(wall-time): keep the name of a returned function with type syntax\n\nThe wrapper moved an anonymous function with a type assertion to a variable. The variable gave its name to the function when a later step removed the type.\n\n* fix(wall-time): measure a returned class with a static then method\n\nSuch a class is a thenable. A class without a name stays in the return,\nbecause a variable gives its name to the class.",
+          "timestamp": "2026-12-23T15:25:31+01:00",
+          "tree_id": "9860c947c872cf52624ba3ed4f533083d8c31447",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/59027cb9afdf1a4005225eb02940d666e7374013"
+        },
+        "date": 1798036170506,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112703952,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43785648,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49440552,
             "unit": "bytes"
           }
         ]
