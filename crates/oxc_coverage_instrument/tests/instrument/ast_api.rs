@@ -31,6 +31,9 @@ struct Case {
     options: InstrumentOptions,
 }
 
+/// A program that declares every global the setup and its helpers read.
+const SHADOWED_GLOBALS: &str = "const globalThis = 1, global = 2, self = 3, Object = 4, Array = 5, JSON = 6;\nconst both = (a) => a || 0;\nboth(1);";
+
 fn cases() -> Vec<Case> {
     let default = InstrumentOptions::default;
     vec![
@@ -70,6 +73,16 @@ fn cases() -> Vec<Case> {
             name: "program bindings named like the globals of the setup",
             source: "var Object = globalThis.Object, Array = globalThis.Array;\nconst self = 1, global = 2, JSON = 3;\nconst both = (a) => a || self || global || JSON;",
             options: default().with_report_logic(true),
+        },
+        Case {
+            name: "program bindings named like every global of the setup",
+            source: SHADOWED_GLOBALS,
+            options: default().with_report_logic(true),
+        },
+        Case {
+            name: "program var named like a global of the setup",
+            source: "var globalThis, self;\nconsole.log('ok');",
+            options: default(),
         },
         Case {
             name: "custom coverage variable",
@@ -252,6 +265,41 @@ fn returned_scoping_equals_a_new_semantic_pass() {
         // The new pass writes its own ids into the nodes, so it runs second.
         let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
         assert_eq!(maintained, semantic_facts(&program, &rebuilt), "{}", case.name);
+    }
+}
+
+#[test]
+fn no_setup_reference_resolves_to_a_binding_of_the_program() {
+    let allocator = Allocator::default();
+    let options = InstrumentOptions::default().with_report_logic(true);
+    let (_, result) = instrument_as_host(&allocator, SHADOWED_GLOBALS, "__proto__", &options);
+    for name in ["globalThis", "global", "self", "Object", "Array", "JSON"] {
+        let symbol =
+            result.scoping.get_root_binding(name.into()).expect("the program declares the name");
+        assert_eq!(result.scoping.get_resolved_reference_ids(symbol).len(), 0, "{name}");
+    }
+}
+
+/// A `declare` statement describes the host global, so the setup still reads
+/// it. A host can run the TypeScript transform after the instrumentation. The
+/// statement is then in the program, and each read resolves to its symbol.
+#[test]
+fn a_setup_read_resolves_to_a_typescript_declare_statement() {
+    let allocator = Allocator::default();
+    let source = "declare const globalThis: any, Object: any, Array: any;\nconsole.log(1 || 2);";
+    let options = InstrumentOptions::default().with_report_logic(true);
+    let (mut program, result) =
+        instrument_as_host_with_type(&allocator, source, "a.ts", SourceType::ts(), &options);
+
+    let maintained = semantic_facts(&program, &result.scoping);
+    let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
+    assert_eq!(maintained, semantic_facts(&program, &rebuilt));
+
+    let lowered = Transformer::new(&allocator, Path::new("a.ts"), &TransformOptions::default())
+        .build_with_scoping(rebuilt, &mut program);
+    let code = print(&program, lowered.scoping, source);
+    for read in ["? globalThis : typeof global", " Object.values(", "Array.isArray("] {
+        assert!(code.contains(read), "{read}: {code}");
     }
 }
 

@@ -38,7 +38,7 @@
 use std::fmt::Write;
 use std::mem;
 
-use oxc_allocator::{Allocator, Vec as ArenaVec};
+use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
 use oxc_parser::Parser;
@@ -1254,6 +1254,9 @@ struct WallTimeHelperInputs<'a> {
 /// clears every span, because a helper node has no position in the source of
 /// the program and must get no source-map segment.
 ///
+/// The helpers find the global object with a copy of the expression that the
+/// setup uses. That expression reads no name that the program makes unusable.
+///
 /// The function registers no scope, symbol or reference for the helpers. A
 /// caller that returns semantic data rebuilds it after this call.
 fn insert_wall_time_helpers<'a>(
@@ -1265,10 +1268,17 @@ fn insert_wall_time_helpers<'a>(
     if inputs.site.function_count == 0 {
         return;
     }
-    let source = allocator.alloc_str(&wall_time_helper_source(inputs));
+    let global = setup_global_object(program, inputs.site.cov_fn_name).clone_in(allocator);
+    let clock = if program_declares_global_this(&global) {
+        ClockSource::GlobalObject
+    } else {
+        ClockSource::GlobalThis
+    };
+    let source = allocator.alloc_str(&wall_time_helper_source(inputs, clock));
     let mut parsed = Parser::new(allocator, source, SourceType::cjs()).parse();
     debug_assert!(!parsed.diagnostics.has_errors(), "the wall-time helper text parses");
     SpanEraser.visit_program(&mut parsed.program);
+    GlobalObjectWriter { allocator, global: &global }.visit_program(&mut parsed.program);
     let index = index.min(program.body.len());
     let mut rest = program.body.split_off(index);
     program.body.extend(parsed.program.body);
@@ -1284,6 +1294,81 @@ impl VisitMut<'_> for SpanEraser {
     }
 }
 
+/// The name that the helper text uses for the global object.
+/// [`GlobalObjectWriter`] replaces each identifier with this name.
+const GLOBAL_OBJECT: &str = "__global_object__";
+
+/// Replaces each [`GLOBAL_OBJECT`] identifier with a copy of `global`.
+struct GlobalObjectWriter<'a, 'g> {
+    allocator: &'a Allocator,
+    global: &'g Expression<'a>,
+}
+
+impl<'a> VisitMut<'a> for GlobalObjectWriter<'a, '_> {
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        if it.is_specific_id(GLOBAL_OBJECT) {
+            *it = self.global.clone_in(self.allocator);
+        } else {
+            walk_mut::walk_expression(self, it);
+        }
+    }
+}
+
+/// The initializer of `var coverage` in the coverage function: the expression
+/// that gives the global object.
+///
+/// # Panics
+///
+/// Panics when `program` has no coverage setup.
+fn setup_global_object<'p, 'a>(program: &'p Program<'a>, cov_fn_name: &str) -> &'p Expression<'a> {
+    program
+        .body
+        .iter()
+        .find_map(|statement| match statement {
+            Statement::FunctionDeclaration(function)
+                if function.id.as_ref().is_some_and(|id| id.name == cov_fn_name) =>
+            {
+                function.body.as_ref()
+            }
+            _ => None,
+        })
+        .and_then(|body| {
+            body.statements.iter().find_map(|statement| match statement {
+                Statement::VariableDeclaration(declaration) => declaration
+                    .declarations
+                    .iter()
+                    .find(|declarator| {
+                        declarator.id.get_identifier_name().is_some_and(|name| name == "coverage")
+                    })
+                    .and_then(|declarator| declarator.init.as_ref()),
+                _ => None,
+            })
+        })
+        .expect("the coverage setup declares `var coverage`")
+}
+
+/// True when the program declares `globalThis` at run time. Only then does the
+/// setup read `this` before `global` and `self`, with a `||`.
+fn program_declares_global_this(global: &Expression<'_>) -> bool {
+    match global {
+        Expression::LogicalExpression(_) => true,
+        Expression::ConditionalExpression(chain) => {
+            matches!(chain.alternate, Expression::LogicalExpression(_))
+        }
+        _ => false,
+    }
+}
+
+/// Where the clock helper finds `performance`.
+#[derive(Clone, Copy)]
+enum ClockSource {
+    /// `globalThis`, which is the global object for the complete run.
+    GlobalThis,
+    /// The global object that the helper finds before the program body runs.
+    /// The program declares `globalThis`, so that name can get another value.
+    GlobalObject,
+}
+
 /// The global wall-time store setup, the shared sync stack, and the timing
 /// helpers, as source text.
 ///
@@ -1291,7 +1376,7 @@ impl VisitMut<'_> for SpanEraser {
 /// during an ES module import cycle sees `undefined` and skips timing cleanly.
 /// Each countdown starts at a random value in `1..=sample_every` to avoid
 /// phase-locking callers and callees or always sampling the cold first call.
-fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
+fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>, clock: ClockSource) -> String {
     let WallTimeHelperInputs {
         site: HelperSite { path, coverage_hash, cov_fn_name, function_count },
         sample_every,
@@ -1311,16 +1396,22 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
 
     let _ = writeln!(
         buf,
-        "var {p}_wt = (function () {{ var g = typeof globalThis !== 'undefined' ? globalThis : typeof global !== 'undefined' ? global : typeof self !== 'undefined' ? self : this; var store = g.{var}; if (!store) {{ store = g.{var} = Object.create(null); }} var path = {path_json}; var hash = {hash_json}; var e = store[path]; if (!e || e.hash !== hash) {{ e = {{ path: path, hash: hash, sampleRate: {rate_json}, sampleEvery: {every}, f: {{}} }}; store[path] = e; }} return e; }})();"
+        "var {p}_wt = (function () {{ var g = {GLOBAL_OBJECT}; var store = g.{var}; if (!store) {{ store = g.{var} = Object.create(null); }} var path = {path_json}; var hash = {hash_json}; var e = store[path]; if (!e || e.hash !== hash) {{ e = {{ path: path, hash: hash, sampleRate: {rate_json}, sampleEvery: {every}, f: {{}} }}; store[path] = e; }} return e; }})();"
     );
     let _ = writeln!(
         buf,
-        "var {p}_st = (function () {{ var g = typeof globalThis !== 'undefined' ? globalThis : typeof global !== 'undefined' ? global : typeof self !== 'undefined' ? self : this; var store = g.{var}; var k = typeof Symbol === 'function' && typeof Symbol.for === 'function' ? Symbol.for('__fallow_wall_time_stack__') : '__fallow_wall_time_stack__'; var st = store[k]; if (!st) {{ st = {{ c: new Float64Array(256), d: 0 }}; if (typeof k === 'string') {{ Object.defineProperty(store, k, {{ value: st, enumerable: false, writable: true, configurable: true }}); }} else {{ store[k] = st; }} }} return st; }})();"
+        "var {p}_st = (function () {{ var g = {GLOBAL_OBJECT}; var store = g.{var}; var k = typeof Symbol === 'function' && typeof Symbol.for === 'function' ? Symbol.for('__fallow_wall_time_stack__') : '__fallow_wall_time_stack__'; var st = store[k]; if (!st) {{ st = {{ c: new Float64Array(256), d: 0 }}; if (typeof k === 'string') {{ Object.defineProperty(store, k, {{ value: st, enumerable: false, writable: true, configurable: true }}); }} else {{ store[k] = st; }} }} return st; }})();"
     );
-    let _ = writeln!(
-        buf,
-        "var {p}_now = typeof globalThis !== 'undefined' && globalThis.performance && typeof globalThis.performance.now === 'function' ? function () {{ return globalThis.performance.now(); }} : typeof performance !== 'undefined' && typeof performance.now === 'function' ? function () {{ return performance.now(); }} : Date.now;"
-    );
+    let _ = match clock {
+        ClockSource::GlobalThis => writeln!(
+            buf,
+            "var {p}_now = typeof globalThis !== 'undefined' && globalThis.performance && typeof globalThis.performance.now === 'function' ? function () {{ return globalThis.performance.now(); }} : typeof performance !== 'undefined' && typeof performance.now === 'function' ? function () {{ return performance.now(); }} : Date.now;"
+        ),
+        ClockSource::GlobalObject => writeln!(
+            buf,
+            "var {p}_now = (function () {{ var g = {GLOBAL_OBJECT}; return g.performance && typeof g.performance.now === 'function' ? function () {{ return g.performance.now(); }} : Date.now; }})();"
+        ),
+    };
     let _ = writeln!(buf, "var {p}_P = typeof Promise === 'function' ? Promise : null;");
     let _ = writeln!(
         buf,

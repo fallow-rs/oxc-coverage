@@ -15,6 +15,7 @@ mod fixture_validation;
 #[cfg(feature = "function-identity")]
 mod function_identity_overlay;
 mod function_names;
+mod global_shadow;
 mod if_consequent_location;
 mod integration;
 mod pragma;

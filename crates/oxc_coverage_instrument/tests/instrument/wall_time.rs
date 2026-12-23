@@ -946,3 +946,23 @@ await new Promise((r) => setImmediate(r));
     assert_eq!(override_entry["samples"], 1);
     assert_approx(override_entry["totalMs"].as_f64().unwrap(), 0.0, "asyncFinallyOverride total");
 }
+
+/// The helpers run before the program body and read the global object. The
+/// clock also reads it after the program body gave `globalThis` its own value.
+#[test]
+fn a_program_can_declare_global_this() {
+    for declaration in
+        ["const globalThis = 42;", "var globalThis = 42;", "function globalThis() {}"]
+    {
+        for directive in ["", "'use strict';\n"] {
+            let source = format!("{directive}function f() {{ return 'ok'; }}\n{declaration}");
+            let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+            let result = run_node(
+                &format!("{code}\nconst realGlobal = this;"),
+                "const value = f(); const file = realGlobal.__fallow_wall_time__['wall_time.js']; \
+                 console.log(JSON.stringify([value, Object.values(file.f)[0].samples]));",
+            );
+            assert_eq!(result, serde_json::json!(["ok", 1]), "{directive}{declaration}");
+        }
+    }
+}
