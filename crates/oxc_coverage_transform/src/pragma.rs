@@ -143,7 +143,9 @@ impl PragmaMap {
         self.get_by_offset(token_start)
     }
 
-    fn get_by_offset(&self, token_start: u32) -> Option<IgnoreType> {
+    /// As [`PragmaMap::get`], but without the pragma that only an arrow at
+    /// `token_start` has. For a statement, which can start at such an arrow.
+    pub(super) fn get_by_offset(&self, token_start: u32) -> Option<IgnoreType> {
         self.ignores
             .get(&token_start)
             .copied()

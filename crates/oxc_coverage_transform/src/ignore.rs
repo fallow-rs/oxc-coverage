@@ -79,10 +79,9 @@ pub fn enclosing_destructure_property_pragma(ctx: &TraverseCtx<'_, CoverageState
 pub fn is_ignored_case(case: &SwitchCase, pragmas: &PragmaMap, istanbul_compat: bool) -> bool {
     pragmas.get(case.span.start) == Some(IgnoreType::Next)
         || (!istanbul_compat
-            && case
-                .consequent
-                .first()
-                .is_some_and(|stmt| pragmas.ignores_statement(stmt.span().start)))
+            && case.consequent.first().is_some_and(|stmt| {
+                pragmas.get_by_offset(stmt.span().start) == Some(IgnoreType::Next)
+            }))
 }
 
 pub fn jsx_attribute_ignored(attr: &JSXAttribute, pragmas: &PragmaMap, skip_next: bool) -> bool {
