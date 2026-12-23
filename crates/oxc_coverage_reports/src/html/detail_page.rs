@@ -258,8 +258,13 @@ fn read_source(file: &FileCoverage, root_dir: &Path) -> Result<String, MissingSo
     let path = Path::new(&file.path);
     let absolute: PathBuf =
         if path.is_absolute() { path.to_path_buf() } else { root_dir.join(path) };
-    fs::read_to_string(&absolute).map_err(|_| MissingSource {
-        display_path: absolute.display().to_string(),
-        search_root: root_dir.display().to_string(),
-    })
+    // Node.js and istanbul-reports read an invalid UTF-8 byte as U+FFFD, so a
+    // Latin-1 character in a comment must not hide the source.
+    match fs::read(&absolute) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(_) => Err(MissingSource {
+            display_path: absolute.display().to_string(),
+            search_root: root_dir.display().to_string(),
+        }),
+    }
 }

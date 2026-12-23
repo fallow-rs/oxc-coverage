@@ -491,6 +491,20 @@ mod markup {
     }
 
     #[test]
+    fn source_with_an_invalid_utf8_byte_is_shown() {
+        let dir = tempfile::TempDir::new().unwrap();
+        // `caf\xe9` is Latin-1.
+        fs::write(dir.path().join("a.js"), b"// caf\xe9\nlet a;\n").unwrap();
+        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+        let map = parse_coverage_map(json).unwrap();
+        let out_dir = dir.path().join("html");
+        write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
+        let detail = fs::read_to_string(out_dir.join("a.js.html")).unwrap();
+        assert!(detail.contains("caf\u{FFFD}"), "got:\n{detail}");
+        assert!(!detail.contains("Source file unavailable"), "got:\n{detail}");
+    }
+
+    #[test]
     fn threshold_summary_counts_the_files_of_a_folder() {
         let file = |path: &str, hits: u32| {
             format!(
