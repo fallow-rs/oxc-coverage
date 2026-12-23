@@ -38,10 +38,6 @@
 //!   source view is escaped text in the same table.
 //! - **Parallel pages**: per-file rendering is CPU-bound, so it fans out
 //!   across cores via [`rayon`].
-//! - **Opt-in wall time**: a store from [`HtmlOptions::with_wall_time`] adds a
-//!   hot-function table to the pages with sampled functions, plus
-//!   `wall-time.css` and `wall-time.js`. Without a matching sample, no byte
-//!   of the output changes.
 //! - **Graceful missing-source**: if a file's source cannot be read from
 //!   disk (CI runs without the original tree, remapped path that does
 //!   not exist locally), the detail page shows a notice with the attempted
@@ -62,7 +58,6 @@ mod page;
 mod paths;
 #[cfg(feature = "highlight")]
 mod syntax;
-mod wall_time;
 
 use std::io;
 use std::path::{Component, Path};
@@ -77,10 +72,8 @@ use output::OutputDir;
 use paths::PhysicalPaths;
 
 pub use options::{HtmlOptions, HtmlOptionsError};
-use wall_time::WallTimeIndex;
 
 use crate::{CoverageMap, NodeKind, ReportNode, summarize};
-pub use wall_time::WallTimeStore;
 
 /// Render a complete HTML coverage report into `output_dir` and return the
 /// report tree that the pages show.
@@ -102,10 +95,6 @@ pub use wall_time::WallTimeStore;
 /// `base.js`. All three must travel together; copying only `base.css`
 /// to a new location without `coverage-tokens.css` leaves the report
 /// visually broken (the token cascade resolves to the browser default).
-///
-/// When `options` carries a [`WallTimeStore`] with samples for at least one
-/// function in `coverage_map`, the report also gets `wall-time.css` and
-/// `wall-time.js`.
 ///
 /// The caller supplies [`HtmlOptions`] so the public API has a single
 /// configured path instead of parallel default-vs-custom entry points.
@@ -154,28 +143,16 @@ fn write_report(
     };
     let root = summarize(report_map);
     validate_report_paths(&root)?;
-    let wall_time =
-        options.wall_time().and_then(|store| WallTimeIndex::build(store, coverage_map, report_map));
-    let wall_time_assets = if wall_time.is_some() { &wall_time::ASSETS[..] } else { &[] };
-    let physical_paths =
-        PhysicalPaths::build(&root, wall_time_assets.iter().map(|(name, _)| *name))?;
+    let physical_paths = PhysicalPaths::build(&root)?;
     let output = OutputDir::open(output_dir)?;
     output_opened()?;
 
-    let ctx = RenderContext {
-        root_dir,
-        options,
-        physical_paths: &physical_paths,
-        wall_time: wall_time.as_ref(),
-    };
+    let ctx = RenderContext { root_dir, options, physical_paths: &physical_paths };
     render_node(&root, &ctx, &output, 0)?;
 
     output.write(Path::new("base.css"), BASE_CSS.as_bytes())?;
     output.write(Path::new("coverage-tokens.css"), COVERAGE_TOKENS_CSS.as_bytes())?;
     output.write(Path::new("base.js"), BASE_JS.as_bytes())?;
-    for (name, contents) in wall_time_assets {
-        output.write(Path::new(name), contents.as_bytes())?;
-    }
     Ok(root)
 }
 
@@ -214,8 +191,6 @@ struct RenderContext<'a> {
     root_dir: &'a Path,
     options: &'a HtmlOptions,
     physical_paths: &'a PhysicalPaths,
-    /// [`None`] for a standard report.
-    wall_time: Option<&'a WallTimeIndex>,
 }
 
 /// `depth` drives the `../` prefix on stylesheet, script and breadcrumb

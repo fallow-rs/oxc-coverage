@@ -9,7 +9,7 @@
 #   SKIP_PRE_PUSH=1 git push
 #
 # Opt-in extras:
-#   RUN_TESTS=1 git push       # also run `cargo test --workspace` (~5-10s)
+#   RUN_TESTS=1 git push       # also run the workspace tests, with `ast-api`
 
 set -euo pipefail
 

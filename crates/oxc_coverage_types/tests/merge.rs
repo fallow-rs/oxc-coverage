@@ -71,15 +71,6 @@ fn known_columns_are_written_as_coverage_map_writes_them() {
 }
 
 #[test]
-fn merge_drops_the_function_overlay_it_renumbers() {
-    let json = r#"{"/a.js":{"path":"/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{},"x_fallow_functionMap":{"0":{"id":"fallow:fn:00000000","name":"f","path":"/a.js","decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"loc":{"start":{"line":1,"column":2},"end":{"line":2,"column":1}}}}}}"#;
-    let mut target: MergeableCoverageMap = serde_json::from_str(json).unwrap();
-    let incoming = target.clone();
-    merge_coverage_map(&mut target, &incoming, UnknownColumns::Null);
-    assert!(target.into_coverage_map()["/a.js"].x_fallow_function_map.is_none());
-}
-
-#[test]
 fn text_that_looks_like_an_unknown_column_is_not_rewritten() {
     // An id named `column` with the count `u32::MAX`, and an `inputSourceMap`
     // holding the same text, must come back as they went in.

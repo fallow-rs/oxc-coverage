@@ -117,7 +117,6 @@ fn file_coverage(entry_count: u32, map: serde_json::Value) -> FileCoverage {
         b,
         b_t: None,
         input_source_map: Some(map),
-        x_fallow_function_map: None,
     }
 }
 

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, FunctionIdentity};
+use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry};
 
 use crate::context::LocationKey;
 
@@ -31,8 +31,8 @@ fn id_order_key(id: &str) -> IdOrderKey<'_> {
     id.parse::<u64>().map_or(IdOrderKey::Text(id), IdOrderKey::Numeric)
 }
 
-/// An empty `FileCoverage` at `path` carrying the optional `bT` and
-/// `x_fallow_functionMap` sections exactly when `template` carries them.
+/// An empty `FileCoverage` at `path` carrying the optional `bT` section exactly
+/// when `template` carries it.
 pub fn empty_file_coverage(template: &FileCoverage, path: String) -> FileCoverage {
     FileCoverage {
         path,
@@ -44,7 +44,6 @@ pub fn empty_file_coverage(template: &FileCoverage, path: String) -> FileCoverag
         b: BTreeMap::new(),
         b_t: template.b_t.as_ref().map(|_| BTreeMap::new()),
         input_source_map: None,
-        x_fallow_function_map: template.x_fallow_function_map.as_ref().map(|_| BTreeMap::new()),
     }
 }
 
@@ -135,53 +134,22 @@ fn merge_functions(existing: &mut FileCoverage, incoming: &FileCoverage) {
     if incoming.fn_map.is_empty() {
         return;
     }
-    let existing_has_functions = !existing.fn_map.is_empty();
-    if !existing_has_functions {
-        existing.x_fallow_function_map =
-            incoming.x_fallow_function_map.as_ref().map(|_| BTreeMap::new());
-    }
     let mut ids: BTreeMap<LocationKey, String> = existing
         .fn_map
         .iter()
         .map(|(id, function)| (function_merge_key(function), id.clone()))
         .collect();
-    let incoming_overlay = incoming.x_fallow_function_map.as_ref();
-    let mut overlay_conflict = incoming_overlay.is_none()
-        || (existing_has_functions && existing.x_fallow_function_map.is_none());
-
     for (incoming_id, function) in numeric_id_order(&incoming.fn_map) {
         let key = function_merge_key(function);
-        let (output_id, existed) = if let Some(id) = ids.get(&key) {
-            (id.clone(), true)
+        let output_id = if let Some(id) = ids.get(&key) {
+            id.clone()
         } else {
             let id = existing.fn_map.len().to_string();
             existing.fn_map.insert(id.clone(), function.clone());
             ids.insert(key, id.clone());
-            (id, false)
+            id
         };
         merge_scalar_counter(&mut existing.f, &output_id, incoming.f.get(incoming_id).copied());
-
-        if overlay_conflict {
-            continue;
-        }
-        let incoming_identity = incoming_overlay.and_then(|overlay| overlay.get(incoming_id));
-        let existing_overlay = existing.x_fallow_function_map.as_mut().expect("checked above");
-        if existed {
-            let existing_identity = existing_overlay.get(&output_id);
-            if !matches!((existing_identity, incoming_identity),
-                (Some(left), Some(right)) if function_identities_equal(left, right))
-            {
-                overlay_conflict = true;
-            }
-        } else if let Some(identity) = incoming_identity {
-            existing_overlay.insert(output_id, identity.clone());
-        } else {
-            overlay_conflict = true;
-        }
-    }
-
-    if overlay_conflict {
-        existing.x_fallow_function_map = None;
     }
 }
 
@@ -246,12 +214,4 @@ fn merge_vector_counter(
     for (current, incoming) in current.iter_mut().zip(incoming) {
         *current = current.saturating_add(*incoming);
     }
-}
-
-fn function_identities_equal(left: &FunctionIdentity, right: &FunctionIdentity) -> bool {
-    left.id == right.id
-        && left.name == right.name
-        && left.path == right.path
-        && LocationKey::from(&left.decl) == LocationKey::from(&right.decl)
-        && LocationKey::from(&left.loc) == LocationKey::from(&right.loc)
 }

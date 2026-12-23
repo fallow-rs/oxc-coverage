@@ -24,10 +24,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
-# The npm package is the full distribution: it carries the TypeScript strip pass
-# (`stripTypescript`) and the Fallow extensions (`functionIdentityOverlay`,
-# `wallTime`) next to core coverage.
-fallow_coverage_extensions = { workspace = true }
+# With the TypeScript strip pass, for the `stripTypescript` option.
 oxc_coverage_instrument = { workspace = true, features = ["typescript"] }
 oxc_coverage_reports = { workspace = true }
 oxc_coverage_source_maps = { workspace = true }

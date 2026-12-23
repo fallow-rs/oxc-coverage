@@ -62,31 +62,6 @@ applies an `inputSourceMap`.
 cargo add oxc_coverage_reports --features highlight
 ```
 
-### Wall-time sections
-
-The HTML report can show the samples of the wall-time extension in
-[`fallow_coverage_extensions`](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md).
-Pass the JSON form of `globalThis.__fallow_wall_time__` with the coverage map of
-the same run:
-
-```rust
-use oxc_coverage_reports::html::{HtmlOptions, WallTimeStore};
-
-let options = HtmlOptions::default().with_wall_time(WallTimeStore::from_json(json)?);
-```
-
-- Each index and detail page with samples gets a table of its functions, hottest
-  first. The columns are self, total, mean, p95 and maximum time, the sample
-  count, and a histogram of the calls by total time.
-- The table sorts by column, filters by name or path, and can show only the hot
-  functions. These are the functions that make up 80% of the self time.
-- The p95 column gives the bound of a log2 bucket, not an exact time.
-- An index page lists at most 100 functions.
-- The store joins the coverage map on path and `fnMap` id. Pass the coverage map
-  as collected, before a remap or a merge. The reporter applies each
-  `inputSourceMap` to both.
-- Without a matching sample, the report is byte-identical to a standard report.
-
 ## Custom reporters
 
 `walk` drives a `Visitor` over the tree. It calls `on_summary` for each folder
@@ -135,6 +110,14 @@ in-memory buffer. The `html` reporter writes a directory tree, so it is not a
 that the pages show. Use that tree for a coverage threshold: the `html` reporter
 applies each `inputSourceMap` before it summarizes, so its totals can differ from
 `summarize` of the same coverage map.
+
+## Migration from `0.24`
+
+| `0.24` | Now |
+|:-------|:----|
+| `html::WallTimeStore` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| `html::HtmlOptions::with_wall_time` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| The `wall-time.css` and `wall-time.js` files of an HTML report | Removed. `@fallow-cli/instrument` has wall-time sampling. |
 
 ## Migration from `0.4`
 

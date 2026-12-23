@@ -131,7 +131,6 @@ fn line_fixture(lines: u32, unicode: bool) -> (String, FileCoverage, Vec<V8Funct
         b,
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     };
     let functions =
         vec![V8FunctionCoverage { function_name: String::new(), ranges, is_block_coverage: true }];
@@ -199,7 +198,6 @@ fn branch_heavy_fixture(branches: u32) -> BranchFixture {
         b,
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     };
     let functions =
         vec![V8FunctionCoverage { function_name: String::new(), ranges, is_block_coverage: true }];
@@ -306,7 +304,6 @@ fn scaling_fixture(
         b: BTreeMap::new(),
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     };
 
     (source, coverage, functions)

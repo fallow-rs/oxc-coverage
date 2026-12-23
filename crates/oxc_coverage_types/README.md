@@ -17,9 +17,8 @@ no conversion step.
 ## Key Features
 
 - `FileCoverage` with the `statementMap`, `fnMap`, `branchMap`, `s`, `f`, `b`,
-  and `bT` fields under their Istanbul names. `bT`, `inputSourceMap`, and the
-  `x_fallow_functionMap` extension are optional. The JSON omits each one that
-  has no value.
+  and `bT` fields under their Istanbul names. `bT` and `inputSourceMap` are
+  optional. The JSON omits each one that has no value.
 - `FnEntry`, `BranchEntry`, `Location`, and `Position` as the shared span
   vocabulary: 1-based line, 0-based UTF-16 column.
 - `UnhandledPragma` for coverage pragma comments that were recognized but not
@@ -54,5 +53,15 @@ offsets in the V8 converter, 0-based positions in the source-map remapper), whic
 keeps this crate a stable interchange format rather than a leaky one. Entries are
 stored in `BTreeMap`s so serialized key order is deterministic across runs.
 
+`FileCoverage` drops each key of a coverage file that it does not know.
+
 Depend on this crate directly when you need to read or write Istanbul coverage
 data without instrumenting anything.
+
+## Migration from `0.24`
+
+| `0.24` | Now |
+|:-------|:----|
+| `FileCoverage::x_fallow_function_map` | Removed, without a replacement. |
+| `FunctionIdentity` | Removed, without a replacement. |
+| The `x_fallow_functionMap` key of a coverage file | Dropped on read. Removed, without a replacement. |

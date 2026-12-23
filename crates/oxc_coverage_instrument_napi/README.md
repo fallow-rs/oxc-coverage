@@ -360,13 +360,12 @@ Options, with the same meaning as in `babel-plugin-istanbul`: `cwd`,
 `coverageVariable`, `reportLogic`, and `onCover`. After the transform,
 `result.metadata.coverage` holds the coverage object of the file.
 
-Three options are new:
+Two options are new:
 
 | Option | Default | Effect |
 |:--|:--|:--|
 | `compat` | `'istanbul'` | `null` turns on the branch entries of `oxc-coverage-instrument` for `??=`, `\|\|=`, `&&=`, and optional chains. |
 | `onlyWithIstanbul` | `false` | Instrument a file only when `babel-plugin-istanbul` is in the same Babel run, and use its options. |
-| `wallTime` | `false` | `true` or `{ sampleRate }` adds [wall-time sampling](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md#wall-time-sampling), a Fallow extension. A sampled call of a non-async function that returns a plain `Promise` [can return a new promise](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md#non-async-functions-that-return-a-promise). |
 
 **Jest.** With `coverageProvider: 'babel'` (the default), `babel-jest` adds
 `babel-plugin-istanbul` for `jest --coverage`. Set `onlyWithIstanbul: true`:
@@ -518,6 +517,25 @@ an error for `writeHtmlReport` and keeps the other reports.
 `createReport` and `summarizeCoverage` do not remap. Call `remapCoverageMap`
 first when the map carries an `inputSourceMap`.
 
+## Migration from `0.24`
+
+Remove these options from your configuration:
+
+- `instrument()` rejects a removed option, as it rejects each unknown option.
+- The integrations for Vitest and Karma ignore it.
+- The Babel plugin counts it as an explicit plugin option, as
+  `babel-plugin-istanbul` does with an unknown option. The plugin then does not
+  read the nyc config, so it can instrument a file that the nyc config excludes.
+
+| `0.24` | Now |
+|:-------|:----|
+| `functionIdentityOverlay` of `instrument()`, Vitest, and Karma | Removed, without a replacement. |
+| `x_fallow_functionMap` in a coverage map | Removed, without a replacement. |
+| The `IstanbulFunctionIdentity` type of `oxc-coverage-instrument/vitest` | Removed, without a replacement. |
+| `wallTime` of `instrument()`, Vitest, Babel, and Karma | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| The `WallTimeOptions`, `FunctionWallTime`, and `FileWallTime` types | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| The `OxcWallTimeOptions` and `WallTimeStore` types of `oxc-coverage-instrument/vitest` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+
 ## Migration from `0.22`
 
 | Before | After |
@@ -535,11 +553,9 @@ oxc-coverage-instrument report --format html --root /repo coverage-final.json --
 ## Architecture
 
 The package is a napi-rs binding over the crates of this repository.
-`instrument()` calls the instrumenter through `fallow_coverage_extensions`, which
-adds the `functionIdentityOverlay` and `wallTime` options. The Vitest coverage
-providers call the instrumenter directly. The instrumentation, remapping,
-conversion, and reporters of the binding are Rust code. The integrations for
-Vitest, Babel, and Karma are JavaScript code on top of the binding.
+The instrumentation, remapping, conversion, and reporters of the binding are
+Rust code. The integrations for Vitest, Babel, and Karma are JavaScript code on
+top of the binding.
 Coverage maps cross the boundary as JSON strings rather than as object graphs,
 which keeps one serialization format between the native and WebAssembly bindings.
 

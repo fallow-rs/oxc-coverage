@@ -12,7 +12,6 @@ use super::RenderContext;
 use super::highlight;
 use super::line_coverage::{BranchSummary, compute_branched_lines, compute_fn_lines};
 use super::page::{PageInput, SummaryHeaderInput, render_page, render_summary_header};
-use super::wall_time::render_file_section;
 use crate::ReportNode;
 use crate::escape::html_text;
 use crate::projection::line_hits;
@@ -38,10 +37,6 @@ pub(super) fn render_detail(
         threshold: ctx.options.green_threshold(),
     }));
     body.push_str("    <div class=\"pad1\">\n");
-    let wall_time = ctx.wall_time.and_then(|index| render_file_section(index, &coverage.path));
-    if let Some(section) = &wall_time {
-        body.push_str(section);
-    }
     body.push_str(
         "      <div class=\"detail-actions\">\n        <button type=\"button\" class=\"btn-ghost\" id=\"cov-next-uncovered\" aria-label=\"Jump to next uncovered line\" disabled>Next uncovered</button>\n      </div>\n",
     );
@@ -51,18 +46,12 @@ pub(super) fn render_detail(
         &statement_lines,
         &branched_lines,
         &fn_lines,
-        ctx.wall_time.into_iter().flat_map(|index| index.lines(&coverage.path)),
     ));
     body.push_str("    </div>\n");
     body.push_str(
         "    <div class=\"copy-toast\" id=\"cov-copy-toast\" role=\"status\" aria-atomic=\"true\"></div>\n",
     );
-    render_page(&PageInput {
-        title: &title,
-        depth,
-        body: &body,
-        has_wall_time: wall_time.is_some(),
-    })
+    render_page(&PageInput { title: &title, depth, body: &body })
 }
 
 fn render_detail_source(
@@ -71,7 +60,6 @@ fn render_detail_source(
     line_hits: &BTreeMap<u32, u32>,
     branched_lines: &BTreeMap<u32, BranchSummary>,
     fn_lines: &BTreeMap<u32, u32>,
-    timed_lines: impl Iterator<Item = u32>,
 ) -> String {
     let mut out = String::new();
     match source {
@@ -89,7 +77,6 @@ fn render_detail_source(
                 .chain(branched_lines.keys())
                 .chain(fn_lines.keys())
                 .copied()
-                .chain(timed_lines)
                 .collect();
             out.push_str(&render_source_unavailable(&lines, line_hits, branched_lines, fn_lines));
             out.push_str("      </table>\n");

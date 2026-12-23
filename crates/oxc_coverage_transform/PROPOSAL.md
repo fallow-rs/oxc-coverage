@@ -29,10 +29,10 @@ and the home are the decision of the Oxc maintainers.
 | V8 range conversion | no | yes |
 | Reporters and the report tree | no | yes |
 | CLI, N-API, WASI, and the Vitest adapter | no | yes, until a host calls the kernel |
-| `x_fallow_functionMap` identities and wall-time counters | no | yes, in an extension of the instrumenter |
+| Extension API of the instrumenter | no | yes |
 
-Reporters, source-map remapping, V8 conversion, runtime bindings, and the
-fallow identities do not belong in Oxc.
+Reporters, source-map remapping, V8 conversion, and runtime bindings do not
+belong in Oxc.
 
 ## Host inputs and returned state
 
@@ -76,16 +76,15 @@ These options change which counters exist, so they belong to the transform:
 `record_private_methods`, `record_arm_bodies`.
 
 These decisions belong to the host: the file path, the coverage variable, the
-hash of the coverage data, the source-map composition, the content of the
-coverage data, and the function identities.
+hash of the coverage data, the source-map composition, and the content of the
+coverage data.
 
 ## Dependencies
 
 The kernel uses `oxc_allocator`, `oxc_ast`, `oxc_ast_visit`, `oxc_semantic`,
 `oxc_span`, `oxc_syntax`, and `oxc_traverse`. It does not use a parser, a
-printer, `serde`, `sha2`, a source-map library, or the coverage data model. The
-manifest lists these crates only, so code that uses another crate does not
-compile.
+printer, `serde`, a source-map library, or the coverage data model. The manifest
+lists these crates only, so code that uses another crate does not compile.
 `scripts/check-feature-boundaries.mjs` checks the manifest and the dependency
 tree.
 

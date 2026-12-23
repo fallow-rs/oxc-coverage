@@ -30,14 +30,11 @@ pub(super) struct PageInput<'a> {
     /// page.
     pub(super) depth: usize,
     pub(super) body: &'a str,
-    /// Whether `body` holds a wall-time section, which needs its own
-    /// stylesheet and script.
-    pub(super) has_wall_time: bool,
 }
 
 /// Wrap `body` in the document shell.
 pub(super) fn render_page(input: &PageInput<'_>) -> String {
-    let PageInput { title, depth, body, has_wall_time } = *input;
+    let PageInput { title, depth, body } = *input;
     let css_href = relative_to_root(depth, "base.css");
     let js_href = relative_to_root(depth, "base.js");
     let mut out = String::with_capacity(body.len() + 1024);
@@ -53,12 +50,6 @@ pub(super) fn render_page(input: &PageInput<'_>) -> String {
     let _ = writeln!(out, "  <title>Coverage: {}</title>", html_text(title));
     let _ = writeln!(out, "  <link rel=\"stylesheet\" href=\"{}\">", html_attr(&css_href));
     let _ = writeln!(out, "  <script src=\"{}\" defer></script>", html_attr(&js_href));
-    if has_wall_time {
-        let css_href = relative_to_root(depth, "wall-time.css");
-        let js_href = relative_to_root(depth, "wall-time.js");
-        let _ = writeln!(out, "  <link rel=\"stylesheet\" href=\"{}\">", html_attr(&css_href));
-        let _ = writeln!(out, "  <script src=\"{}\" defer></script>", html_attr(&js_href));
-    }
     out.push_str("</head>\n<body>\n");
     out.push_str(body);
     out.push_str("</body>\n</html>\n");

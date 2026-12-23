@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use oxc_coverage_source_maps::{
     RemapOptions, SourceMapStore, SourceMaps, remap_coverage, remap_coverage_map,
 };
-use oxc_coverage_types::{BranchEntry, FunctionIdentity, Location, Position};
+use oxc_coverage_types::{BranchEntry, Location, Position};
 
 use crate::fixtures::{SRC_PATH, loc, mixed_mapped_file_coverage, one_line_identity_map};
 
@@ -51,39 +51,6 @@ fn drop_unmapped_prunes_functions_when_decl_or_loc_fails() {
     assert!(!remapped.f.contains_key("drop"));
     let kept = &remapped.fn_map["keep"];
     assert_eq!(kept.line, kept.loc.start.line, "FnEntry.line tracks loc.start.line after remap");
-}
-
-#[test]
-fn drop_unmapped_prunes_function_identity_overlay_with_its_function() {
-    // The overlay shares the fn-id keyspace, so it has to stay 1:1 with `fnMap`.
-    // Otherwise a consumer joining on `fnMap` keys finds an orphan identity for
-    // a function that no longer exists.
-    let identity = |id: &str, name: &str, l: u32| FunctionIdentity {
-        id: id.to_string(),
-        name: name.to_string(),
-        path: "src/app.ts".to_string(),
-        decl: loc(l, 0, l, 1),
-        loc: loc(l, 0, l, 10),
-    };
-
-    let mut fc = mixed_mapped_file_coverage();
-    let mut overlay = BTreeMap::new();
-    overlay.insert("keep".to_string(), identity("fallow:fn:keep", "k", 1));
-    overlay.insert("drop".to_string(), identity("fallow:fn:drop", "d", 1));
-    fc.x_fallow_function_map = Some(overlay);
-
-    let opts = RemapOptions::new().with_drop_unmapped(true);
-    let remapped =
-        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
-
-    let overlay = remapped.x_fallow_function_map.expect("overlay survives drop_unmapped");
-    assert!(overlay.contains_key("keep"), "kept function retains its overlay entry");
-    assert!(!overlay.contains_key("drop"), "dropped function's overlay entry is pruned");
-    assert_eq!(
-        overlay.keys().collect::<Vec<_>>(),
-        remapped.fn_map.keys().collect::<Vec<_>>(),
-        "overlay stays 1:1 with fnMap after drop",
-    );
 }
 
 #[test]

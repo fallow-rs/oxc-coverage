@@ -68,6 +68,7 @@ jobs:
           cargo check \
             --workspace \
             --exclude oxc_coverage_instrument_napi \
+            --features oxc_coverage_instrument/ast-api \
             --target ${{ matrix.target }}
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc

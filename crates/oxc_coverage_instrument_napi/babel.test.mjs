@@ -326,6 +326,24 @@ test('NYC_CONFIG is read when the Babel config sets no options', () => {
   }
 });
 
+test('an unknown option counts as an explicit option and turns NYC_CONFIG off, as in babel-plugin-istanbul', () => {
+  const previous = { NYC_CONFIG: process.env.NYC_CONFIG, NYC_CWD: process.env.NYC_CWD };
+  process.env.NYC_CONFIG = JSON.stringify({ cwd: project, exclude: ['src/**'] });
+  // Without `cwd`, both plugins take the project directory from nyc.
+  process.env.NYC_CWD = project;
+  try {
+    for (const plugin of [istanbulPluginPath, oxcPlugin]) {
+      assert.doesNotMatch(transform(SAMPLE, { plugins: [[plugin, {}]] }).code, /cov_/);
+      assert.match(transform(SAMPLE, { plugins: [[plugin, { unknownOption: false }]] }).code, /cov_/);
+    }
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test('without test-exclude, the built-in matcher gives the same decisions', () => {
   const blocker = join(project, 'block-test-exclude.cjs');
   writeFileSync(
@@ -470,35 +488,6 @@ test('a user binding with the name of the coverage function keeps coverage', () 
   assert.ok(ours.fileCoverage, 'the plugin should report coverage for the file');
   assert.match(ours.result.code, /\+\+cov_[0-9a-z]+\(\)\.s\[0\]/, 'the plugin should keep the counters');
   assert.match(ours.result.code, new RegExp(`var ${native} = \\(\\+\\+cov_[0-9a-z]+\\(\\)\\.s\\[0\\], 5\\);`), 'the user binding should stay');
-});
-
-test('wallTime option records per-function timings without changing Babel coverage', () => {
-  const filename = join(project, 'src', 'wall-time.js');
-  const code = 'function compute(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }\nmodule.exports = { compute };\n';
-  const plain = coverageOf(oxc({}), code, { filename });
-  const timed = coverageOf(oxc({ wallTime: { sampleRate: 1 } }), code, { filename });
-  assert.equal(JSON.stringify(timed.fileCoverage), JSON.stringify(plain.fileCoverage));
-  const context = { module: { exports: {} } };
-  vm.runInNewContext(`${timed.result.code}\nmodule.exports.compute(100);`, context);
-  const wt = context.__fallow_wall_time__[filename];
-  assert.ok(wt, 'wall-time store must be populated');
-  assert.equal(wt.hash, context.__coverage__[filename].hash, 'wall-time hash must match coverage hash');
-  assert.equal(wt.sampleRate, 1);
-  assert.equal(wt.f['0'].samples, 1);
-  assert.ok(wt.f['0'].totalMs >= 0);
-  assert.ok(wt.f['0'].selfMs <= wt.f['0'].totalMs);
-  assert.throws(
-    () => coverageOf(oxc({ wallTime: { sampleRate: 0 } }), code, { filename }),
-    TypeError,
-  );
-  assert.throws(
-    () => coverageOf(oxc({ wallTime: { sampleRate: 1e-12 } }), code, { filename }),
-    TypeError,
-  );
-  assert.throws(
-    () => coverageOf(oxc({ wallTime: { extra: 1 } }), code, { filename }),
-    TypeError,
-  );
 });
 
 console.log(`\nAll ${passed} oxc-coverage-instrument/babel tests passed (Babel ${babel.version}).`);

@@ -61,21 +61,19 @@ The default build of this crate is core coverage and the TypeScript strip pass
 `--no-default-features`. Gate a test that uses `InstrumentOptions::typescript`
 or `oxc_transformer` with `#[cfg(feature = "typescript")]`.
 
-The Fallow extensions are in `crates/fallow_coverage_extensions`, which uses the
-extension API. A change to `src/extension.rs`, or to the order of the calls,
-needs the tests of both crates:
+A change to `src/extension.rs`, or to the order of the calls, needs the tests of
+the extension API. They are the only extensions in this repository:
 
 ```sh
 cargo test -p oxc_coverage_instrument --features ast-api --test instrument extension
-cargo test -p fallow_coverage_extensions
 ```
 
-A workspace command such as `cargo test --workspace` enables `typescript` and
-`ast-api`, because the extensions crate does. Only the feature matrix compiles
-the core build, the default build, and each of them with `ast-api`. It also
-proves that no build of this crate reaches the extensions. For the core build
-and the default build, it proves that the example executable has no wall-time
-helper and no identity prefix:
+A workspace command such as `cargo test --workspace` enables `typescript`,
+because the CLI does. It does not enable `ast-api`. The workspace profiles of
+`scripts/check.sh` add `--features oxc_coverage_instrument/ast-api`. Only the
+feature matrix compiles the core build, the default build, and each of them with
+`ast-api`. It also proves that no build of this crate reaches a reporter, and
+that the core build does not reach the TypeScript strip pass:
 
 ```sh
 ./scripts/check.sh feature-matrix

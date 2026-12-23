@@ -29,13 +29,12 @@ use std::{
     process::ExitCode,
 };
 
-use fallow_coverage_extensions::{ExtensionOptions, WallTimeOptions, instrument};
 use oxc_coverage_instrument::{
-    CompatProfile, InstrumentOptions, InstrumentResult, TypeScriptOptions,
+    CompatProfile, InstrumentOptions, InstrumentResult, TypeScriptOptions, instrument,
 };
 use oxc_coverage_reports::{
     CoverageMap, Format, ReportNode,
-    html::{self, HtmlOptions, WallTimeStore},
+    html::{self, HtmlOptions},
     summarize,
 };
 use oxc_coverage_types::parse_coverage_map_validated;
@@ -80,7 +79,6 @@ struct InstrumentFlags {
     coverage_variable: String,
     compat: Option<CompatProfile>,
     strip_typescript: bool,
-    wall_time: Option<WallTimeOptions>,
 }
 
 impl InstrumentFlags {
@@ -92,7 +90,6 @@ impl InstrumentFlags {
             coverage_variable: DEFAULT_COVERAGE_VARIABLE.to_string(),
             compat: None,
             strip_typescript: false,
-            wall_time: None,
         }
     }
 
@@ -153,9 +150,6 @@ struct ReportArgs {
     /// render green; also the number quoted in the index page's
     /// "N of M files fall below the X% coverage threshold" sentence.
     green_threshold: f64,
-    /// `--wall-time-file` (html only). JSON form of
-    /// `globalThis.__fallow_wall_time__` from the same run as the coverage map.
-    wall_time_file: Option<String>,
     /// Aggregate line-coverage floor. When supplied, reports still render,
     /// then the process exits with [`EXIT_COVERAGE_THRESHOLD`] if total line
     /// coverage is below the configured percentage.
@@ -170,7 +164,6 @@ struct ReportArgsDraft {
     root_dir: Option<PathBuf>,
     green_threshold: f64,
     threshold_was_set: bool,
-    wall_time_file: Option<String>,
     fail_under: Option<f64>,
 }
 
@@ -184,7 +177,6 @@ impl ReportArgsDraft {
             root_dir: None,
             green_threshold: DEFAULT_GREEN_THRESHOLD,
             threshold_was_set: false,
-            wall_time_file: None,
             fail_under: None,
         }
     }
@@ -245,7 +237,6 @@ impl ReportArgsDraft {
             target,
             root_dir,
             green_threshold: self.green_threshold,
-            wall_time_file: self.wall_time_file,
             fail_under: self.fail_under,
         })
     }
@@ -270,12 +261,6 @@ impl ReportArgsDraft {
         if self.threshold_was_set && !target.is_html() {
             diagnostic!(
                 "error: --threshold only applies to --format html; remove it or switch formats"
-            );
-            return Err(ExitCode::FAILURE);
-        }
-        if self.wall_time_file.is_some() && !target.is_html() {
-            diagnostic!(
-                "error: --wall-time-file only applies to --format html; remove it or switch formats"
             );
             return Err(ExitCode::FAILURE);
         }
@@ -344,16 +329,6 @@ fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
                 flags.compat = Some(parse_compat_profile(&value)?);
             }
             "--strip-typescript" => flags.strip_typescript = true,
-            "--wall-time" => {
-                if flags.wall_time.is_none() {
-                    flags.wall_time = Some(WallTimeOptions::default());
-                }
-            }
-            "--wall-time-sample-rate" => {
-                let raw = take_value(args, &mut i, "--wall-time-sample-rate")?;
-                let rate = parse_sample_rate(&raw)?;
-                flags.wall_time = Some(WallTimeOptions::new(rate));
-            }
             "--version" | "-V" => {
                 print_version()?;
                 return Err(ExitCode::SUCCESS);
@@ -405,9 +380,6 @@ fn parse_report_args(args: &[String]) -> Result<ReportArgs, ExitCode> {
             "--threshold" => {
                 let value = take_value(args, &mut i, "--threshold")?;
                 report.set_threshold(&value)?;
-            }
-            "--wall-time-file" => {
-                report.wall_time_file = Some(take_value(args, &mut i, "--wall-time-file")?);
             }
             "--fail-under" => {
                 let value = take_value(args, &mut i, "--fail-under")?;
@@ -483,25 +455,6 @@ fn compat_profile_names() -> String {
     COMPAT_PROFILES.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ")
 }
 
-fn parse_sample_rate(value: &str) -> Result<f64, ExitCode> {
-    let parsed = value.parse::<f64>().map_err(|_| {
-        diagnostic!("error: --wall-time-sample-rate must be a number in (0, 1], got '{value}'");
-        ExitCode::FAILURE
-    })?;
-    if !parsed.is_finite() || parsed <= 0.0 || parsed > 1.0 {
-        diagnostic!(
-            "error: --wall-time-sample-rate must be a finite number in (0, 1], got '{value}'"
-        );
-        return Err(ExitCode::FAILURE);
-    }
-    let stride = (1.0 / parsed).round();
-    if !stride.is_finite() || stride < 1.0 || stride > f64::from(i32::MAX) {
-        diagnostic!("error: --wall-time-sample-rate stride exceeds {}, got '{value}'", i32::MAX);
-        return Err(ExitCode::FAILURE);
-    }
-    Ok(parsed)
-}
-
 fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
     let source = match fs::read_to_string(&cli.filename) {
         Ok(s) => s,
@@ -524,9 +477,8 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
         .with_source_map(cli.flags.source_map)
         .with_compat(cli.flags.compat)
         .with_typescript(cli.flags.strip_typescript.then(TypeScriptOptions::new));
-    let extensions = ExtensionOptions::default().with_wall_time(cli.flags.wall_time);
 
-    let result = match instrument(&source, &cli.filename, &opts, &extensions) {
+    let result = match instrument(&source, &cli.filename, &opts) {
         Ok(r) => r,
         Err(e) => {
             diagnostic!("error: {e}");
@@ -575,31 +527,14 @@ fn read_coverage_map(args: &ReportArgs) -> Result<CoverageMap, ExitCode> {
     Ok(map)
 }
 
-fn read_wall_time(path: &str) -> Result<WallTimeStore, ExitCode> {
-    let json = fs::read_to_string(path).map_err(|e| {
-        diagnostic!("error: cannot read {path}: {e}");
-        ExitCode::FAILURE
-    })?;
-    WallTimeStore::from_json(&json).map_err(|e| {
-        diagnostic!("error: {path} is not a valid wall-time file ({e})");
-        ExitCode::FAILURE
-    })
-}
-
 fn render_html_report(args: &ReportArgs, map: &CoverageMap) -> ExitCode {
-    let mut html_opts = match HtmlOptions::new(args.green_threshold) {
+    let html_opts = match HtmlOptions::new(args.green_threshold) {
         Ok(opts) => opts,
         Err(e) => {
             diagnostic!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    if let Some(path) = &args.wall_time_file {
-        match read_wall_time(path) {
-            Ok(store) => html_opts = html_opts.with_wall_time(store),
-            Err(code) => return code,
-        }
-    }
     let root = match html::write(map, &args.root_dir, &args.output_dir, &html_opts) {
         Ok(root) => root,
         Err(e) => {
@@ -757,10 +692,6 @@ INSTRUMENT OPTIONS:
     --strip-typescript           Remove TypeScript syntax from the output (default: keep it)
     --                           End the options, so that the file name can start with `-`
 
-INSTRUMENT OPTIONS (FALLOW EXTENSION):
-    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
-    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]
-
 REPORT OPTIONS:
     -f, --format <fmt>           Output format: text (default), text-summary, json-summary, lcov, cobertura, html
     -o, --output <file>          Write report to file (default: stdout). Not valid for --format html.
@@ -770,9 +701,6 @@ REPORT OPTIONS:
                                  (0-100, default: 80). Cells below this go amber down to 50%
                                  and red below 50%. Affects display only; does not gate the
                                  process exit code. Rejected on non-html formats.
-    --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
-                                 globalThis.__fallow_wall_time__ from the same run as the
-                                 coverage file. Rejected on non-html formats.
     --fail-under <pct>           Render the report, then exit 2 if the aggregate line coverage
                                  that it shows is below this percentage. Works with every format.
 
@@ -806,11 +734,7 @@ OPTIONS:
     --strip-typescript           Remove TypeScript syntax from the output (default: keep it)
     --                           End the options, so that the file name can start with `-`
     -V, --version                Print version
-    -h, --help                   Print this help
-
-OPTIONS (FALLOW EXTENSION):
-    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
-    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]",
+    -h, --help                   Print this help",
         compat_profiles = compat_profile_names()
     );
 }
@@ -831,9 +755,6 @@ OPTIONS:
                                  (0-100, default: 80). Cells below this go amber down to 50%
                                  and red below 50%. Affects display only; does not gate the
                                  process exit code. Rejected on non-html formats.
-    --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
-                                 globalThis.__fallow_wall_time__ from the same run as the
-                                 coverage file. Rejected on non-html formats.
     --fail-under <pct>           Render the report, then exit 2 if the aggregate line coverage
                                  that it shows is below this percentage. Works with every format.
     -h, --help                   Print this help

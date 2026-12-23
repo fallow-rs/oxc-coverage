@@ -22,7 +22,7 @@ use oxc_span::{GetSpan, SourceType, Span};
 use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
 use crate::coverage_builder::build_file_coverage;
 use crate::coverage_json::coverage_json;
-use crate::extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
+use crate::extension::{InstrumentExtension, SetupSite, TransformSite};
 use crate::input_source_map::{InputMapCoverage, InputSourceMap};
 use crate::source_text::LineIndex;
 #[cfg(feature = "typescript")]
@@ -445,10 +445,8 @@ fn may_need_template_escape(coverage: &FileCoverage) -> bool {
         b: _,
         b_t: _,
         input_source_map,
-        x_fallow_function_map,
     } = coverage;
     input_source_map.is_some()
-        || x_fallow_function_map.is_some()
         || can_escape(path)
         || fn_map.values().any(|FnEntry { name, line: _, decl: _, loc: _ }| can_escape(name))
         || branch_map.values().any(|BranchEntry { branch_type, loc: _, line: _, locations: _ }| {
@@ -506,31 +504,29 @@ pub fn instrument(
 ///
 /// # Example
 ///
-/// An extension that records the name of each function:
+/// An extension that records the `fnMap` id of each function:
 ///
 /// ```
 /// # #[cfg(feature = "ast-api")]
 /// # {
 /// use oxc_allocator::Allocator;
-/// use oxc_coverage_instrument::{
-///     CoverageMapFacts, FileCoverage, InstrumentExtension, InstrumentOptions, instrument_with,
-/// };
+/// use oxc_coverage_instrument::{InstrumentExtension, InstrumentOptions, instrument_with};
 ///
-/// struct FunctionNames<'n>(&'n mut Vec<String>);
+/// struct FunctionIds<'n>(&'n mut Vec<usize>);
 ///
-/// impl InstrumentExtension<'_> for FunctionNames<'_> {
-///     fn coverage_map(&mut self, coverage_map: &mut FileCoverage, _facts: CoverageMapFacts) {
-///         self.0.extend(coverage_map.fn_map.values().map(|entry| entry.name.clone()));
+/// impl InstrumentExtension<'_> for FunctionIds<'_> {
+///     fn enter_function_body(&mut self, function_id: Option<usize>) {
+///         self.0.extend(function_id);
 ///     }
 /// }
 ///
-/// let mut names = Vec::new();
+/// let mut ids = Vec::new();
 /// let allocator = Allocator::default();
 /// let options = InstrumentOptions::default();
 /// let source = "function add(a, b) { return a + b; }";
-/// instrument_with(&allocator, source, "add.js", &options, FunctionNames(&mut names)).unwrap();
+/// instrument_with(&allocator, source, "add.js", &options, FunctionIds(&mut ids)).unwrap();
 ///
-/// assert_eq!(names, ["add"]);
+/// assert_eq!(ids, [0]);
 /// # }
 /// ```
 pub fn instrument_with<'a, E: InstrumentExtension<'a>>(
@@ -741,18 +737,9 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
             .with_pre_expanded_arrows(pre_expanded_arrows),
         hooks,
     );
-    let SatelliteHooks { eager, mut extension } = hooks;
+    let SatelliteHooks { mut extension, .. } = hooks;
     let transform_fn_count = metadata.functions.len();
-    let mut coverage_map = file_coverage(filename, metadata, &lines);
-    // Before the composition, so the extension reads the positions in
-    // `source`, as it does when a caller instruments and then remaps. The
-    // remap does not rewrite extension data.
-    extension.coverage_map(
-        &mut coverage_map,
-        CoverageMapFacts {
-            conflicting_function_fold: eager.is_some_and(|eager| eager.conflicting_function_fold),
-        },
-    );
+    let coverage_map = file_coverage(filename, metadata, &lines);
     let coverage_map = compose_coverage_map(coverage_map, options, prepared_input_source_map);
     // Serialize once and reuse it for the hash guard and the coverage data of
     // the setup.
@@ -1031,9 +1018,8 @@ fn compose_coverage_map(
     // Fold the embedded `inputSourceMap` in before the map is serialized into
     // the coverage data of the setup, so the runtime `__coverage__`
     // ships original-source positions and a later `remap_coverage` is a no-op.
-    // Ordered after the extension, which reads pre-remap positions. An input
-    // map that cannot compose yields `None` here. The code below then embeds
-    // it for the lazy remap path when its text is JSON.
+    // An input map that cannot compose yields `None` here. The code below then
+    // embeds it for the lazy remap path when its text is JSON.
     if composed_range_ends(options).is_some()
         && let Some(composed) =
             prepared_input_source_map.and_then(|prepared| prepared.remap_coverage(&coverage_map))

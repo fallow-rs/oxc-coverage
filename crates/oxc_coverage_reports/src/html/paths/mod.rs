@@ -64,18 +64,12 @@ impl NodeKey {
 
 impl PhysicalPaths {
     /// Allocate an output path for every node in the tree rooted at `root`.
-    /// `extra_assets` names the files this report writes at its root next to
-    /// [`ROOT_ASSETS`].
     ///
     /// # Errors
     /// Returns [`io::Error`] with kind `InvalidInput` if an allocated path
     /// is still unsafe or still collides, which would mean the mapping
     /// rules below failed rather than the input being hostile.
-    pub(super) fn build<'a>(
-        root: &ReportNode,
-        extra_assets: impl Iterator<Item = &'a str>,
-    ) -> io::Result<Self> {
-        let assets: Vec<&str> = ROOT_ASSETS.into_iter().chain(extra_assets).collect();
+    pub(super) fn build(root: &ReportNode) -> io::Result<Self> {
         let mut nodes = BTreeMap::new();
         nodes.insert(
             NodeKey::from_node(root),
@@ -84,8 +78,8 @@ impl PhysicalPaths {
                 href_from_parent: INDEX_FILE.to_owned(),
             },
         );
-        allocate_children(&mut nodes, Path::new(""), root.children(), &assets)?;
-        validate_unique_outputs(&nodes, &assets)?;
+        allocate_children(&mut nodes, Path::new(""), root.children(), &ROOT_ASSETS)?;
+        validate_unique_outputs(&nodes)?;
         Ok(Self { nodes })
     }
 
@@ -97,19 +91,6 @@ impl PhysicalPaths {
     /// Percent-encoded href linking `node`'s parent index page to it.
     pub(super) fn href_from_parent(&self, node: &ReportNode) -> &str {
         &self.node(node).href_from_parent
-    }
-
-    /// Percent-encoded href from the index page of `folder` to the page of
-    /// `file`, which must be below `folder`.
-    pub(super) fn href_below(&self, folder: &ReportNode, file: &ReportNode) -> String {
-        let folder_dir = self.output_path(folder).parent().unwrap_or(Path::new(""));
-        let path = self.output_path(file);
-        path.strip_prefix(folder_dir)
-            .expect("a file page is written below the folder that contains it")
-            .iter()
-            .map(|segment| percent_encode_segment(&segment.to_string_lossy()))
-            .collect::<Vec<_>>()
-            .join("/")
     }
 
     fn node(&self, node: &ReportNode) -> &PhysicalNode {
@@ -226,12 +207,9 @@ fn allocate_leaf(request: LeafRequest<'_>) -> String {
     unreachable!("u32 collision suffix space is sufficient for a finite report tree")
 }
 
-fn validate_unique_outputs(
-    nodes: &BTreeMap<NodeKey, PhysicalNode>,
-    root_assets: &[&str],
-) -> io::Result<()> {
+fn validate_unique_outputs(nodes: &BTreeMap<NodeKey, PhysicalNode>) -> io::Result<()> {
     let mut outputs = BTreeSet::new();
-    for asset in root_assets {
+    for asset in ROOT_ASSETS {
         outputs.insert(ascii_case_key(asset));
     }
     for physical in nodes.values() {

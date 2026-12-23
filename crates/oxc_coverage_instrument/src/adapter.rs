@@ -41,10 +41,10 @@ impl<'a, E: InstrumentExtension<'a>> TransformHooks<'a> for SatelliteHooks<'_, E
         &mut self,
         candidate: &FunctionRecord,
         next_id: usize,
-        registered: &[FunctionRecord],
+        _registered: &[FunctionRecord],
     ) -> Admission {
         match &mut self.eager {
-            Some(eager) => eager.function(candidate, next_id, registered),
+            Some(eager) => eager.function(candidate, next_id),
             None => Admission::New,
         }
     }
@@ -129,9 +129,6 @@ pub struct EagerGate<'s> {
     statement_ids: BTreeMap<EagerMergeKey, usize>,
     function_ids: BTreeMap<EagerMergeKey, usize>,
     branch_ids: BTreeMap<BranchKey, usize>,
-    /// Set when two functions with a different name, declaration or body fold
-    /// onto one declaration.
-    pub conflicting_function_fold: bool,
 }
 
 impl<'s> EagerGate<'s> {
@@ -142,7 +139,6 @@ impl<'s> EagerGate<'s> {
             statement_ids: BTreeMap::new(),
             function_ids: BTreeMap::new(),
             branch_ids: BTreeMap::new(),
-            conflicting_function_fold: false,
         }
     }
 
@@ -182,43 +178,17 @@ impl<'s> EagerGate<'s> {
     /// as in the function prune of the deferred path. A function whose
     /// remapped `decl` collides with an earlier one takes the id of that
     /// function, as in the decl-keyed fold of `merge_file_coverage`.
-    fn function(
-        &mut self,
-        candidate: &FunctionRecord,
-        next_id: usize,
-        registered: &[FunctionRecord],
-    ) -> Admission {
+    fn function(&mut self, candidate: &FunctionRecord, next_id: usize) -> Admission {
         let decl = self.lines.location(candidate.decl);
         if !self.remapper.location_maps(&decl) || !self.maps(candidate.body) {
             return Admission::Skip;
         }
         let Some(key) = self.merge_key(&decl) else { return Admission::New };
         if let Some(&id) = self.function_ids.get(&key) {
-            self.record_function_fold(registered.get(id), candidate);
             return Admission::Existing(id);
         }
         self.function_ids.insert(key, next_id);
         Admission::New
-    }
-
-    /// Record a fold of `candidate` onto `existing` when the two differ.
-    ///
-    /// The deferred merge compares the locations of two functions that fold
-    /// onto one declaration (`function_identities_equal`). Two spans are equal
-    /// exactly when their locations are, so this comparison gives the same
-    /// result.
-    fn record_function_fold(
-        &mut self,
-        existing: Option<&FunctionRecord>,
-        candidate: &FunctionRecord,
-    ) {
-        if let Some(existing) = existing
-            && (existing.name != candidate.name
-                || existing.decl != candidate.decl
-                || existing.body != candidate.body)
-        {
-            self.conflicting_function_fold = true;
-        }
     }
 
     /// The id of an earlier branch whose remapped arm vector equals the one

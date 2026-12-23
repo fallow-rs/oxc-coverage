@@ -21,11 +21,6 @@ export interface OxcInstrumenterOptions {
    */
   trackOptionalChainBranches?: boolean;
   /**
-   * Attach the optional `x_fallow_functionMap` extension to the last file
-   * coverage object. Defaults to false.
-   */
-  functionIdentityOverlay?: boolean;
-  /**
    * Name an otherwise-anonymous function/arrow that is a direct call/`new`
    * argument from the callee (`arr.map(cb)` -> `"map"`), instead of the
    * `(anonymous_N)` fallback. Binding names still take precedence. Defaults to
@@ -39,18 +34,6 @@ export interface OxcInstrumenterOptions {
    * `compat: 'istanbul'` ignores it. Defaults to false (the Istanbul shape).
    */
   ifConsequentLocation?: boolean;
-  /**
-   * Enable opt-in per-function wall-time instrumentation.
-   *
-   * Pass `true` for the default 1-in-100 sampling rate (`sampleRate: 0.01`),
-   * `{ sampleRate }` for a custom rate in `(0, 1]`, or `false` / `undefined`
-   * to disable. Sampled timings accumulate on
-   * `globalThis.__fallow_wall_time__[path]` keyed by Istanbul `fnMap` id.
-   *
-   * A sampled call of a non-async function that returns a plain `Promise`
-   * can return a new promise.
-   */
-  wallTime?: boolean | OxcWallTimeOptions;
   /**
    * Run the TypeScript-strip pass before instrumentation. When omitted
    * (default), the adapter auto-detects: it strips when the filename matches
@@ -97,50 +80,6 @@ export interface OxcInstrumenterOptions {
    */
   strictNullChecks?: boolean;
 }
-
-/** Options for opt-in per-function wall-time instrumentation. */
-export interface OxcWallTimeOptions {
-  /** Fraction of calls sampled per function in `(0, 1]`. Defaults to `0.01`. */
-  sampleRate?: number;
-}
-
-/** Per-function monotonic wall-time aggregates. */
-export interface FunctionWallTime {
-  /**
-   * Monotonic count of sampled calls that completed. A call that measures until a
-   * promise settles counts after the promise settles.
-   */
-  samples: number;
-  /** Monotonic sum of sampled total wall time in milliseconds. */
-  totalMs: number;
-  /** Monotonic sum of sampled self time in milliseconds. */
-  selfMs: number;
-  /** Maximum single-call total wall time observed in milliseconds. */
-  maxTotalMs: number;
-  /**
-   * Monotonic counts of sampled calls by total wall time, in 16 log2 buckets.
-   * Bucket `0` is below 0.25 ms, bucket `k` is `[2^(k-3), 2^(k-2))` ms, and
-   * bucket `15` is 4096 ms or more.
-   */
-  histogram: number[];
-}
-
-/** Per-file wall-time entry on `globalThis.__fallow_wall_time__[path]`. */
-export interface FileWallTime {
-  /** File path matching `globalThis.__coverage__[path].path`. */
-  path: string;
-  /** Coverage map hash matching `globalThis.__coverage__[path].hash`. */
-  hash: string;
-  /** Effective sampling rate in `(0, 1]`, equal to `1 / sampleEvery`. */
-  sampleRate: number;
-  /** Integer sampling stride (`1` samples every call, `100` samples 1 in 100). */
-  sampleEvery: number;
-  /** Per-function wall-time aggregates keyed by Istanbul `fnMap` id (`"0"`, `"1"`, ...). */
-  f: Record<string, FunctionWallTime>;
-}
-
-/** Global runtime wall-time store on `globalThis.__fallow_wall_time__`. */
-export type WallTimeStore = Record<string, FileWallTime>;
 
 /** A JSON primitive accepted in an input source map. */
 export type JsonPrimitive = string | number | boolean | null;
@@ -208,15 +147,6 @@ export interface IstanbulBranch {
   locations: IstanbulLocation[];
 }
 
-/** Stable function identity metadata attached by the optional overlay. */
-export interface IstanbulFunctionIdentity {
-  id: string;
-  name: string;
-  path: string;
-  decl: IstanbulLocation;
-  loc: IstanbulLocation;
-}
-
 /** Coverage data for one instrumented file. */
 export interface IstanbulFileCoverage {
   path: string;
@@ -228,7 +158,6 @@ export interface IstanbulFileCoverage {
   b: Record<string, number[]>;
   bT?: Record<string, number[]>;
   inputSourceMap?: JsonValue;
-  x_fallow_functionMap?: Record<string, IstanbulFunctionIdentity>;
 }
 
 /** Instrumenter returned by `createOxcInstrumenter`. */

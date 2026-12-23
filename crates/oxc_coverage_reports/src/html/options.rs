@@ -14,8 +14,6 @@ pub struct HtmlOptions {
     /// The amber-to-red boundary stays fixed at 50%. Must be in
     /// `[0.0, 100.0]`. Defaults to `80.0`, Istanbul's traditional value.
     green_threshold: f64,
-    /// Samples for the wall-time sections, or [`None`] for a standard report.
-    wall_time: Option<super::WallTimeStore>,
 }
 
 /// Rejected [`HtmlOptions`] argument.
@@ -43,22 +41,7 @@ impl HtmlOptions {
         if !green_threshold.is_finite() || !(0.0..=100.0).contains(&green_threshold) {
             return Err(HtmlOptionsError { value: green_threshold });
         }
-        Ok(Self { green_threshold, wall_time: None })
-    }
-
-    /// Add wall-time sections built from `store`.
-    ///
-    /// Pages list the sampled functions of the file or folder, hottest first,
-    /// with a histogram of the call times. A store without a sample for a
-    /// function in the coverage map leaves the report unchanged.
-    #[must_use]
-    pub fn with_wall_time(mut self, store: super::WallTimeStore) -> Self {
-        self.wall_time = Some(store);
-        self
-    }
-
-    pub(super) fn wall_time(&self) -> Option<&super::WallTimeStore> {
-        self.wall_time.as_ref()
+        Ok(Self { green_threshold })
     }
 
     /// The percentage at or above which a metric renders green.
@@ -69,6 +52,6 @@ impl HtmlOptions {
 
 impl Default for HtmlOptions {
     fn default() -> Self {
-        Self { green_threshold: 80.0, wall_time: None }
+        Self { green_threshold: 80.0 }
     }
 }

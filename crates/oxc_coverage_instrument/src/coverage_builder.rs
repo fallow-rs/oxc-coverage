@@ -26,18 +26,7 @@ pub fn build_file_coverage(
         branch_map.iter().map(|(k, entry)| (k.clone(), vec![0; entry.locations.len()])).collect();
     let b_t = build_truthy_hit_map(&branch_map, logical_branch_ids);
 
-    FileCoverage {
-        path,
-        statement_map,
-        fn_map,
-        branch_map,
-        s,
-        f,
-        b,
-        b_t,
-        input_source_map: None,
-        x_fallow_function_map: None,
-    }
+    FileCoverage { path, statement_map, fn_map, branch_map, s, f, b, b_t, input_source_map: None }
 }
 
 /// The ids below `count` in the order of their decimal strings:

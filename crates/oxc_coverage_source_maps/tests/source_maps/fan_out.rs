@@ -33,8 +33,6 @@ fn map_remap_fans_one_generated_file_out_by_original_source() {
     assert_eq!(b.branch_map.len(), 1);
     assert_eq!(a.b_t.as_ref().expect("bT preserved").len(), 1);
     assert_eq!(b.b_t.as_ref().expect("bT preserved").len(), 1);
-    assert_eq!(a.x_fallow_function_map.as_ref().expect("overlay preserved").len(), 1);
-    assert_eq!(b.x_fallow_function_map.as_ref().expect("overlay preserved").len(), 1);
 }
 
 #[test]
@@ -78,7 +76,6 @@ fn branch_ownership_falls_back_to_first_retained_arm_when_umbrella_is_unmapped()
     coverage.s.clear();
     coverage.fn_map.clear();
     coverage.f.clear();
-    coverage.x_fallow_function_map = None;
     coverage.branch_map.retain(|id, _| id == "0");
     coverage.b.retain(|id, _| id == "0");
     coverage.b_t.as_mut().expect("bT").retain(|id, _| id == "0");
@@ -114,7 +111,6 @@ fn branch_ownership_uses_mapped_arms_when_umbrella_maps_to_another_source() {
     coverage.s.clear();
     coverage.fn_map.clear();
     coverage.f.clear();
-    coverage.x_fallow_function_map = None;
     coverage.branch_map.retain(|id, _| id == "0");
     coverage.b.retain(|id, _| id == "0");
     coverage.b_t.as_mut().expect("bT").retain(|id, _| id == "0");
@@ -145,7 +141,6 @@ fn single_result_api_preserves_sparse_nonzero_ids_for_multi_source_maps() {
     coverage.branch_map.retain(|id, _| id == "0");
     coverage.b.retain(|id, _| id == "0");
     coverage.b_t.as_mut().expect("bT").retain(|id, _| id == "0");
-    coverage.x_fallow_function_map.as_mut().expect("overlay").retain(|id, _| id == "0");
 
     let statement = coverage.statement_map.remove("0").expect("statement");
     let statement_hits = coverage.s.remove("0").expect("statement hits");
@@ -153,11 +148,8 @@ fn single_result_api_preserves_sparse_nonzero_ids_for_multi_source_maps() {
     coverage.s.insert("7".to_string(), statement_hits);
     let function = coverage.fn_map.remove("0").expect("function");
     let function_hits = coverage.f.remove("0").expect("function hits");
-    let identity =
-        coverage.x_fallow_function_map.as_mut().expect("overlay").remove("0").expect("identity");
     coverage.fn_map.insert("9".to_string(), function);
     coverage.f.insert("9".to_string(), function_hits);
-    coverage.x_fallow_function_map.as_mut().expect("overlay").insert("9".to_string(), identity);
     let branch = coverage.branch_map.remove("0").expect("branch");
     let branch_hits = coverage.b.remove("0").expect("branch hits");
     let branch_truthy = coverage.b_t.as_mut().expect("bT").remove("0").expect("truthy hits");
@@ -174,10 +166,6 @@ fn single_result_api_preserves_sparse_nonzero_ids_for_multi_source_maps() {
         assert_eq!(remapped.branch_map.keys().collect::<Vec<_>>(), vec!["11"]);
         assert_eq!(remapped.b.keys().collect::<Vec<_>>(), vec!["11"]);
         assert_eq!(remapped.b_t.as_ref().expect("bT").keys().collect::<Vec<_>>(), vec!["11"]);
-        assert_eq!(
-            remapped.x_fallow_function_map.as_ref().expect("overlay").keys().collect::<Vec<_>>(),
-            vec!["9"]
-        );
     };
 
     let remapped = remap_coverage(

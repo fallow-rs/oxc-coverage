@@ -145,35 +145,14 @@ The `coverage_map_json` field of `InstrumentResult` and
 `result.into_coverage_map_json()` for an owned `String` of an
 `InstrumentResult`.
 
-This crate has no function identity overlay and no wall-time sampling. The
-[extension API](#extension-api) is the public way to add such a part. Version
-`0.22` had both parts in each build, without a crate feature. They are now in
-[`fallow_coverage_extensions`][extensions]:
+Version `0.22` also had two options for data that Istanbul does not define:
 
-| `0.22`, in `oxc_coverage_instrument` | Now, in `fallow_coverage_extensions` |
-|:-------------------------------------|:-------------------------------------|
-| `InstrumentOptions::function_identity_overlay` | `ExtensionOptions::function_identity_overlay` |
-| `InstrumentOptions::with_function_identity_overlay` | `ExtensionOptions::with_function_identity_overlay` |
-| `InstrumentOptions::wall_time` | `ExtensionOptions::wall_time` |
-| `InstrumentOptions::with_wall_time` | `ExtensionOptions::with_wall_time` |
-| `WallTimeOptions`, `WALL_TIME_VARIABLE` | The same names |
-| `instrument(source, filename, &options)` with one of these options | `instrument(source, filename, &options, &extensions)` |
-| `instrument_program(&allocator, &mut program, scoping, source, filename, &options)` with one of these options | `instrument_program(&allocator, &mut program, scoping, source, filename, &options, &extensions)` |
-| `InstrumentError::InvalidWallTimeSampleRate` | `ExtensionError::InvalidWallTimeSampleRate` |
-
-The features `function-identity`, `wall-time` and `fallow` existed only on the
-`main` branch after `0.22`, and in no release. Remove them from a Git dependency
-that enables one.
-
-`fallow_coverage_extensions` is not on crates.io, so depend on it from Git. Take
-`oxc_coverage_instrument` from the same Git source and revision, because the two
-crates exchange `InstrumentOptions`. Cargo treats a type from crates.io and the
-same type from Git as two different types.
-
-The npm options `functionIdentityOverlay` and `wallTime` and the `--wall-time`
-flag of the command did not change.
-
-[extensions]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md
+| `0.22` | Now |
+|:-------|:----|
+| `InstrumentOptions::function_identity_overlay`, `with_function_identity_overlay` | Removed, without a replacement. |
+| `InstrumentOptions::wall_time`, `with_wall_time` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| `WallTimeOptions`, `WALL_TIME_VARIABLE` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| `InstrumentError::InvalidWallTimeSampleRate` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
 
 ### Experimental AST API
 
@@ -237,30 +216,28 @@ one time.
 
 The `ast-api` crate feature also adds `InstrumentExtension`. An extension takes
 part in one instrumentation run, for example to wrap function bodies or to add
-data to the coverage map. Pass it to `instrument_with` for source text or to
+statements after the coverage setup. Pass it to `instrument_with` for source text or to
 `instrument_program_with` for a parsed program.
 
 ```rust
 use oxc_allocator::Allocator;
-use oxc_coverage_instrument::{
-    CoverageMapFacts, FileCoverage, InstrumentExtension, InstrumentOptions, instrument_with,
-};
+use oxc_coverage_instrument::{InstrumentExtension, InstrumentOptions, instrument_with};
 
-struct FunctionNames<'n>(&'n mut Vec<String>);
+struct FunctionIds<'n>(&'n mut Vec<usize>);
 
-impl InstrumentExtension<'_> for FunctionNames<'_> {
-    fn coverage_map(&mut self, coverage_map: &mut FileCoverage, _facts: CoverageMapFacts) {
-        self.0.extend(coverage_map.fn_map.values().map(|entry| entry.name.clone()));
+impl InstrumentExtension<'_> for FunctionIds<'_> {
+    fn enter_function_body(&mut self, function_id: Option<usize>) {
+        self.0.extend(function_id);
     }
 }
 
-let mut names = Vec::new();
+let mut ids = Vec::new();
 let allocator = Allocator::default();
 let options = InstrumentOptions::default();
 let source = "function add(a, b) { return a + b; }";
-instrument_with(&allocator, source, "add.js", &options, FunctionNames(&mut names))?;
+instrument_with(&allocator, source, "add.js", &options, FunctionIds(&mut ids))?;
 
-assert_eq!(names, ["add"]);
+assert_eq!(ids, [0]);
 ```
 
 | Method | When the host calls it |
@@ -270,7 +247,6 @@ assert_eq!(names, ["add"]);
 | `enter_function_body` | When it enters a function body. The argument is the `fnMap` id of the function, or `None` for a function without a counter. |
 | `exit_function_body` | When it leaves a function body, after the counters of that body are in place. |
 | `exit_arrow_function_expression` | When it leaves an arrow function, after `exit_function_body` for its body. No other function gets this call. |
-| `coverage_map` | Before it composes the map with an input source map and serializes it. |
 | `after_setup` | After it inserted the coverage setup. |
 
 Each method has a default that changes nothing. The documentation of the trait
@@ -285,6 +261,21 @@ expression is correct.
 An extension must not decide which counters exist, so it must not change the
 state of the host in `TraverseCtx::state`. A host that needs that decision uses the `TransformHooks` trait of
 [`oxc_coverage_transform`](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/README.md).
+
+#### Migration from `0.24`
+
+| `0.24` | Now |
+|:-------|:----|
+| `InstrumentExtension::coverage_map` | Removed. Read `coverage_map` of the result after the run. See the note below. |
+| `CoverageMapFacts` | Removed, without a replacement. |
+| `FileCoverage::x_fallow_function_map` | Removed, without a replacement. |
+| The function identity overlay of `fallow_coverage_extensions`, from Git | Removed, without a replacement. |
+| The wall-time sampling of `fallow_coverage_extensions`, from Git | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+
+The result has the final coverage map. With `InputMapCoverage::Compose`, its path
+and positions are those of the original source. The removed hook got the map
+before the composition, with the positions of the generated code. The API has no
+hook before the composition.
 
 ### Composing the input source map eagerly
 

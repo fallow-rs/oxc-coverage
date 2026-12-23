@@ -21,9 +21,7 @@ pub struct RemapOptions {
     /// `transformer.js`:
     /// - **statement**: dropped when either `start` or `end` fails to remap.
     /// - **function**: dropped when any of `decl.start`, `decl.end`,
-    ///   `loc.start`, `loc.end` fails to remap. A matching
-    ///   `x_fallow_functionMap` overlay entry, if present, drops with it so the
-    ///   overlay stays 1:1 with `fnMap`.
+    ///   `loc.start`, `loc.end` fails to remap.
     /// - **branch**: per-arm prune when either arm endpoint fails to remap;
     ///   the whole branch is dropped when no arms survive or retained arms
     ///   resolve to different sources. An unmapped umbrella `loc` falls back

@@ -1,9 +1,9 @@
 // Instruments the real lodash build with oxc-coverage-instrument, runs the
 // workload, and gives the collected __coverage__ to monocart-coverage-reports.
 // It does this for the strict `istanbul` profile and for the default profile.
-// The default profile adds branch types and `x_` fields that Istanbul does
-// not write. The script exits with code 1 when the monocart totals differ from
-// the totals of oxc-coverage-instrument.
+// The default profile adds branch types that Istanbul does not write. The
+// script exits with code 1 when the monocart totals differ from the totals of
+// oxc-coverage-instrument.
 
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ const source = readLodash();
 
 const profiles = [
   { name: 'istanbul', options: { compat: 'istanbul' } },
-  { name: 'default', options: { functionIdentityOverlay: true } },
+  { name: 'default', options: {} },
 ];
 
 for (const { name, options } of profiles) {

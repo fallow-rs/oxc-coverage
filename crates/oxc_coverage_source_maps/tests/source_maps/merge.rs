@@ -34,16 +34,6 @@ fn map_remap_merges_same_source_collisions_by_location() {
         shared.b_t.as_ref().expect("bT preserved").keys().map(String::as_str).collect::<Vec<_>>(),
         expected_ids,
     );
-    assert_eq!(
-        shared
-            .x_fallow_function_map
-            .as_ref()
-            .expect("overlay preserved")
-            .keys()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        expected_ids,
-    );
     let shared_statement_id = shared
         .statement_map
         .iter()
@@ -115,29 +105,6 @@ fn collision_count_addition_saturates_at_u32_max() {
 }
 
 #[test]
-fn conflicting_function_overlays_drop_the_optional_overlay() {
-    let first_map = generated_map("dist/first.js", &[("src/shared.ts", 0), ("src/shared.ts", 1)]);
-    let second_map = generated_map("dist/second.js", &[("src/shared.ts", 0), ("src/shared.ts", 2)]);
-    let first = mapped_full_shape_coverage("dist/first.js", first_map, 0);
-    let mut second = mapped_full_shape_coverage("dist/second.js", second_map, 20);
-    second.x_fallow_function_map.as_mut().expect("overlay").get_mut("0").expect("identity").id =
-        "fallow:fn:conflict".to_string();
-    let mut coverage_map = BTreeMap::new();
-    coverage_map.insert(first.path.clone(), first);
-    coverage_map.insert(second.path.clone(), second);
-
-    let remapped = remap_coverage_map(
-        &coverage_map,
-        SourceMaps::Embedded,
-        RemapOptions::new().with_drop_unmapped(true),
-    );
-    assert!(
-        remapped["src/shared.ts"].x_fallow_function_map.is_none(),
-        "an optional overlay is dropped instead of choosing a conflicting identity",
-    );
-}
-
-#[test]
 fn function_and_branch_merge_identities_match_istanbul() {
     let first_map = generated_map("dist/first.js", &[("src/shared.ts", 0), ("src/shared.ts", 1)]);
     let second_map = generated_map("dist/second.js", &[("src/shared.ts", 0), ("src/shared.ts", 2)]);
@@ -180,21 +147,21 @@ fn function_and_branch_merge_identities_match_istanbul() {
 }
 
 #[test]
-fn statement_only_collision_does_not_erase_complete_function_overlay() {
+fn functions_survive_a_collision_with_a_chunk_without_functions() {
     for (full_path, statement_path) in [
         ("dist/a-functions.js", "dist/z-statements.js"),
         ("dist/z-functions.js", "dist/a-statements.js"),
     ] {
-        let map = generated_map(full_path, &[("src/shared.ts", 0), ("src/shared.ts", 1)]);
-        let full = mapped_full_shape_coverage(full_path, map, 0);
-        let map = generated_map(statement_path, &[("src/shared.ts", 0), ("src/shared.ts", 1)]);
-        let mut statement_only = mapped_full_shape_coverage(statement_path, map, 20);
+        let sources = [("src/shared.ts", 0), ("src/shared.ts", 1)];
+        let full = mapped_full_shape_coverage(full_path, generated_map(full_path, &sources), 0);
+        let mut statement_only =
+            mapped_full_shape_coverage(statement_path, generated_map(statement_path, &sources), 20);
         statement_only.fn_map.clear();
         statement_only.f.clear();
-        statement_only.x_fallow_function_map = None;
-        let mut coverage_map = BTreeMap::new();
-        coverage_map.insert(full.path.clone(), full);
-        coverage_map.insert(statement_only.path.clone(), statement_only);
+        let coverage_map = BTreeMap::from([
+            (full.path.clone(), full),
+            (statement_only.path.clone(), statement_only),
+        ]);
 
         let remapped = remap_coverage_map(
             &coverage_map,
@@ -202,14 +169,13 @@ fn statement_only_collision_does_not_erase_complete_function_overlay() {
             RemapOptions::new().with_drop_unmapped(true),
         );
         let shared = &remapped["src/shared.ts"];
-        assert_eq!(
-            shared
-                .x_fallow_function_map
-                .as_ref()
-                .expect("complete overlay survives")
-                .keys()
-                .collect::<Vec<_>>(),
-            shared.fn_map.keys().collect::<Vec<_>>(),
-        );
+        let functions: Vec<_> = shared
+            .fn_map
+            .iter()
+            .map(|(id, function)| (function.name.as_str(), shared.f[id]))
+            .collect();
+        assert_eq!(functions, [("f1", 11), ("f2", 12)], "{full_path}");
+        assert_eq!(shared.f.len(), 2, "{full_path}");
+        assert_eq!(shared.s.values().copied().collect::<Vec<_>>(), [22, 24], "{full_path}");
     }
 }

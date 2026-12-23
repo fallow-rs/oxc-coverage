@@ -58,8 +58,6 @@ field). A plain `coverage-final.json` does not have that shape.
 - The MCR `v8` report (its own HTML UI) needs V8 data. With Istanbul input,
   MCR writes the Istanbul reports (`html`, `lcov`, `json-summary`, and the
   others) and its `console-summary`, `markdown-summary`, and `raw` reports.
-- MCR ignores the `x_`-prefixed fields, for example `x_fallow_functionMap`.
-  The totals do not change.
 
 ## V8 input
 

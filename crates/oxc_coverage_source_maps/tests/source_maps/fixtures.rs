@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_types::{
-    BranchEntry, FileCoverage, FnEntry, FunctionIdentity, Location, Position,
-};
+use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position};
 use srcmap_generator::SourceMapGenerator;
 
 pub const SRC_PATH: &str = "src/app.ts";
@@ -67,7 +65,6 @@ pub fn full_shape_file_coverage(input_source_map: Option<serde_json::Value>) -> 
         b,
         b_t: None,
         input_source_map,
-        x_fallow_function_map: None,
     }
 }
 
@@ -90,8 +87,8 @@ pub fn generated_map(path: &str, sources: &[(&str, u32)]) -> serde_json::Value {
 }
 
 /// Coverage for the first two generated lines of `path`, populating every
-/// section including `bT` and the function identity overlay. `count_base`
-/// offsets the hit counts so two fixtures can be told apart after a merge.
+/// section including `bT`. `count_base` offsets the hit counts so two fixtures
+/// can be told apart after a merge.
 pub fn mapped_full_shape_coverage(
     path: &str,
     map: serde_json::Value,
@@ -104,7 +101,6 @@ pub fn mapped_full_shape_coverage(
     let mut f = BTreeMap::new();
     let mut b = BTreeMap::new();
     let mut b_t = BTreeMap::new();
-    let mut overlay = BTreeMap::new();
 
     for generated_line in 1..=2 {
         let key = (generated_line - 1).to_string();
@@ -122,7 +118,7 @@ pub fn mapped_full_shape_coverage(
         branch_map.insert(
             key.clone(),
             BranchEntry {
-                loc: entry_loc.clone(),
+                loc: entry_loc,
                 line: generated_line,
                 branch_type: "if".to_string(),
                 locations: vec![
@@ -134,20 +130,7 @@ pub fn mapped_full_shape_coverage(
         s.insert(key.clone(), count_base + generated_line);
         f.insert(key.clone(), count_base + generated_line + 10);
         b.insert(key.clone(), vec![count_base + generated_line, count_base + generated_line + 1]);
-        b_t.insert(
-            key.clone(),
-            vec![count_base + generated_line + 2, count_base + generated_line + 3],
-        );
-        overlay.insert(
-            key,
-            FunctionIdentity {
-                id: format!("fallow:fn:{generated_line:08x}"),
-                name: format!("f{generated_line}"),
-                path: "src/identity.ts".to_string(),
-                decl: loc(generated_line, 0, generated_line, 1),
-                loc: entry_loc,
-            },
-        );
+        b_t.insert(key, vec![count_base + generated_line + 2, count_base + generated_line + 3]);
     }
 
     FileCoverage {
@@ -160,7 +143,6 @@ pub fn mapped_full_shape_coverage(
         b,
         b_t: Some(b_t),
         input_source_map: Some(map),
-        x_fallow_function_map: Some(overlay),
     }
 }
 
@@ -259,7 +241,6 @@ pub fn mixed_mapped_file_coverage() -> FileCoverage {
         b,
         b_t: Some(b_t),
         input_source_map: Some(one_line_identity_map()),
-        x_fallow_function_map: None,
     }
 }
 
@@ -309,6 +290,5 @@ pub fn single_statement_coverage(
         b: BTreeMap::new(),
         b_t: None,
         input_source_map: Some(map),
-        x_fallow_function_map: None,
     }
 }

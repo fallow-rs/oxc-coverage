@@ -36,9 +36,11 @@ jobs:
           mkdir -p coverage
           # Workspace-wide coverage. The napi crate is excluded: it builds as a
           # cdylib and its tests run through Node (its own `test.mjs`), not
-          # `cargo test`, so cargo-llvm-cov cannot instrument them.
+          # `cargo test`, so cargo-llvm-cov cannot instrument them. No crate of
+          # the workspace enables `ast-api`, so the command names the feature.
           cargo llvm-cov --workspace \
             --exclude oxc_coverage_instrument_napi \
+            --features oxc_coverage_instrument/ast-api \
             --lcov --output-path coverage/lcov.info
 
       - name: Compute coverage
