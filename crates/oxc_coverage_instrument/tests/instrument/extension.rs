@@ -162,7 +162,8 @@ fn an_ignored_file_calls_no_method() {
 }
 
 /// Counts the calls of each function in its own binding, without semantic
-/// data for the nodes that it adds.
+/// data for the nodes that it adds. The binding also keeps the hash of the setup
+/// site.
 #[derive(Default)]
 struct CallCounter<'a> {
     name: &'a str,
@@ -195,7 +196,10 @@ impl<'a> InstrumentExtension<'a> for CallCounter<'a> {
         site: &SetupSite<'_>,
     ) -> bool {
         let name = self.name;
-        let helper = format!("function {name}() {{ {name}.count = ({name}.count || 0) + 1; }}");
+        let helper = format!(
+            "function {name}() {{ {name}.count = ({name}.count || 0) + 1; }}\n{name}.hash = '{}';",
+            site.coverage_hash
+        );
         let parsed =
             Parser::new(allocator, allocator.alloc_str(&helper), SourceType::cjs()).parse();
         for (offset, statement) in parsed.program.body.into_iter().enumerate() {
@@ -208,7 +212,8 @@ impl<'a> InstrumentExtension<'a> for CallCounter<'a> {
 
 /// The program already uses the name that the extension derives from the
 /// default coverage function name, so the host picks another one. The nodes of
-/// the extension have no semantic data, so the host builds it again.
+/// the extension have no semantic data, so the host builds it again. The hash of
+/// the setup site is the hash of the runtime coverage object.
 #[test]
 fn an_extension_can_add_bindings_without_semantic_data() {
     let filename = "calls.js";
@@ -225,20 +230,19 @@ fn an_extension_can_add_bindings_without_semantic_data() {
     let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
     assert_eq!(maintained, semantic_facts(&program, &rebuilt));
 
-    let run = eval_in_node_worker(&format!(
-        "{code}\nconsole.log(run(), {default_name}_1_calls.count, {default_name}_1().f[0]);"
-    ));
+    let probe = format!(
+        "const {{ f, hash }} = {default_name}_1();\nconsole.log(run(), {default_name}_1_calls.count, f[0], typeof hash, {default_name}_1_calls.hash === hash);"
+    );
+    let run = eval_in_node_worker(&format!("{code}\n{probe}"));
     assert!(run.ok, "{}\n{code}", run.stderr);
-    assert_eq!(run.stdout.trim(), "mine 3 3");
+    assert_eq!(run.stdout.trim(), "mine 3 3 string true");
 
     let options = InstrumentOptions::default();
     let printed = instrument_with(&allocator, &source, filename, &options, CallCounter::default())
         .expect("instrument source")
         .code;
-    let run = eval_in_node_worker(&format!(
-        "{printed}\nconsole.log(run(), {default_name}_1_calls.count, {default_name}_1().f[0]);"
-    ));
-    assert_eq!(run.stdout.trim(), "mine 3 3", "{}\n{printed}", run.stderr);
+    let run = eval_in_node_worker(&format!("{printed}\n{probe}"));
+    assert_eq!(run.stdout.trim(), "mine 3 3 string true", "{}\n{printed}", run.stderr);
 }
 
 /// Moves each function body into the block of a `try` statement, and calls the
@@ -302,17 +306,25 @@ impl<'a> InstrumentExtension<'a> for BodyWrapper<'a> {
     }
 }
 
+/// The 0-based line and column of the first `needle` in ASCII text.
+fn position_of(text: &str, needle: &str) -> (u32, u32) {
+    let line = text.lines().position(|line| line.contains(needle)).expect("the text has it");
+    let column = text.lines().nth(line).and_then(|text| text.find(needle)).expect("same line");
+    (u32::try_from(line).unwrap(), u32::try_from(column).unwrap())
+}
+
 /// The `finally` block runs for a return, for an end without a return, and for
-/// an error. Each function keeps its result and its counter.
+/// an error. Each function keeps its result and its counter, and each statement
+/// that the extension moved keeps its original position in the source map.
 #[test]
 fn an_extension_can_wrap_each_function_body() {
     let filename = "wrap.js";
     let name = coverage_function(filename);
-    let source = "function declared() { return 'a'; }\nconst concise = () => 'b';\nconst block = () => { void 0; };\nfunction fails() { throw new Error('c'); }\nlet message;\ntry { fails(); } catch (error) { message = error.message; }\nconst results = [declared(), concise(), block(), message];";
+    let source = "function declared() {\n  return String('a');\n}\nasync function later() {\n  const value = await 'd';\n  return value;\n}\nconst concise = () => 'b';\nconst block = () => { void 0; };\nfunction fails() { throw new Error('c'); }\nlet message;\ntry { fails(); } catch (error) { message = error.message; }\nconst results = [declared(), concise(), block(), message];";
     let probe = format!(
-        "console.log(JSON.stringify([results, {name}_calls.count, Object.values({name}().f)]));"
+        "later().then((value) => console.log(JSON.stringify([results, value, {name}_calls.count, Object.values({name}().f)])));"
     );
-    let expected = r#"[["a","b",null,"c"],4,[1,1,1,1]]"#;
+    let expected = r#"[["a","b",null,"c"],"d",5,[1,1,1,1,1]]"#;
 
     let allocator = Allocator::default();
     let (program, result) =
@@ -321,13 +333,22 @@ fn an_extension_can_wrap_each_function_body() {
     assert_eq!(semantic_facts(&program, &result.scoping), semantic_facts(&program, &rebuilt));
     let ast_code = print(&program, result.scoping, source);
 
-    let options = InstrumentOptions::default();
-    let source_code =
-        instrument_with(&allocator, source, filename, &options, BodyWrapper::default())
-            .expect("instrument source")
-            .code;
+    let options = InstrumentOptions::default().with_source_map(true);
+    let result = instrument_with(&allocator, source, filename, &options, BodyWrapper::default())
+        .expect("instrument source");
+    let source_map = result.source_map.expect("source map");
+    let source_map = oxc_sourcemap::SourceMap::from_json_string(&source_map).expect("valid map");
+    for moved in ["return String", "const value", "return value"] {
+        let generated = position_of(&result.code, moved);
+        let token = source_map
+            .get_tokens()
+            .find(|token| (token.get_dst_line(), token.get_dst_col()) == generated)
+            .unwrap_or_else(|| panic!("no mapping for {moved}\n{}", result.code));
+        let original = (token.get_src_line(), token.get_src_col());
+        assert_eq!(original, position_of(source, moved), "{moved}\n{}", result.code);
+    }
 
-    for code in [ast_code, source_code] {
+    for code in [ast_code, result.code] {
         let run = eval_in_node_worker(&format!("{code}\n{probe}"));
         assert!(run.ok, "{}\n{code}", run.stderr);
         assert_eq!(run.stdout.trim(), expected, "{code}");

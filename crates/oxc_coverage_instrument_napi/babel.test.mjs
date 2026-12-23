@@ -326,6 +326,24 @@ test('NYC_CONFIG is read when the Babel config sets no options', () => {
   }
 });
 
+test('an unknown option counts as an explicit option and turns NYC_CONFIG off, as in babel-plugin-istanbul', () => {
+  const previous = { NYC_CONFIG: process.env.NYC_CONFIG, NYC_CWD: process.env.NYC_CWD };
+  process.env.NYC_CONFIG = JSON.stringify({ cwd: project, exclude: ['src/**'] });
+  // Without `cwd`, both plugins take the project directory from nyc.
+  process.env.NYC_CWD = project;
+  try {
+    for (const plugin of [istanbulPluginPath, oxcPlugin]) {
+      assert.doesNotMatch(transform(SAMPLE, { plugins: [[plugin, {}]] }).code, /cov_/);
+      assert.match(transform(SAMPLE, { plugins: [[plugin, { unknownOption: false }]] }).code, /cov_/);
+    }
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test('without test-exclude, the built-in matcher gives the same decisions', () => {
   const blocker = join(project, 'block-test-exclude.cjs');
   writeFileSync(
