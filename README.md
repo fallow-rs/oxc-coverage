@@ -451,16 +451,18 @@ V8 does not record each branch path. When a count is the same as the count of
 the code around it, V8 removes that range. A branch path with no range of its
 own therefore gets a count from the code around it:
 
-- A ternary path, or the implicit `else` of an `if`, gets the count of the
-  code where the branch starts, minus the counts of the other paths.
-- An `if` body, a `switch` case, an operand of `&&`, `||` or `??`, and a
-  default value get the count of the code around them.
+- The implicit `else` of an `if`, and the path of an optional chain (`?.`) that
+  stops, get the count of the code where the branch starts, minus the count of
+  the other path.
+- Each other path gets the count of the code around it.
 
 V8 has no range for a default value, so a default parameter gets the call
-count of its function, not the number of calls that used the default. An
-optional chain (`?.`) path with no range gets 0, and so does the right side
-of `||=`, `&&=` and `??=`. When an `istanbul ignore` comment removes one path
-of a ternary or an `if`, the other path does not take the remainder.
+count of its function, not the number of calls that used the default. A branch
+in a default value can be too high for the same reason. V8 also
+has no range for the test and the update of a loop, so a branch there can get a
+count from the code around the loop. The right side of `||=`, `&&=` and `??=`
+gets 0. When an `istanbul ignore` comment removes the body of an `if`, the
+implicit `else` gets 0.
 
 On the lodash 4.17.21 build, this rule gives a branch total within 1% of the
 Istanbul instrumentation of the same workload.

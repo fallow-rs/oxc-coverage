@@ -365,16 +365,29 @@ unpack({}); unpack({ a: 5 }); unpack({ a: 5, b: 6 });`,
   return o ? v : w;
 }
 read(null); read({}); read({ a: { b: 1 } }); read({ a: {} });`,
-    // Istanbul has no reference for these arms. The values pin the converter
-    // output: an arm with no V8 range gets 0 (README part 6).
+    // Istanbul has no reference for these arms. The optional-chain values are
+    // the counts of the code that `instrument()` returns. The right side of a
+    // logical assignment gets 0 (README part 6).
     extensionCounts: {
-      'optional-chain 2:10-2:17': [0, 3],
-      'optional-chain 2:10-2:14': [0, 3],
+      'optional-chain 2:10-2:17': [2, 2],
+      'optional-chain 2:10-2:14': [1, 3],
       'binary-expr 3:2-3:15': [4, 0],
       'binary-expr 4:2-4:15': [4, 0],
-      'optional-chain 5:10-5:14': [0, 3],
+      'optional-chain 5:10-5:14': [1, 3],
       'binary-expr 6:2-6:9': [4, 0],
     },
+  },
+  {
+    name: 'minified code and loop clauses',
+    // In code with no spaces, the ranges of two parts can touch, and a range
+    // can be near an arm that it does not belong to.
+    code: `function guard(x){if(x||1)g()}function g(){}
+function both(x){for(const i of [0,1]){if(x+i)x;else x=0;}}
+function pick(x,y=x?1:2){return y}
+function join(x){return x ? 123:45678}
+function update(n){for(let i=0;i<n;i+=i?1:2);}
+function test(n){while(n?n--:0);}
+guard(0);guard(1);guard(1);both(0);pick(1);pick(0);pick(0,1);join(1);join(0);update(3);update(3);test(3);test(0);`,
   },
   {
     name: 'optional chains inside operands',
@@ -388,16 +401,16 @@ read(null); read({}); read({ a: { b: 1 } }); read({ a: {} });`,
 }
 read(undefined, 0); read({ p: 0 }, 1); read({ p: { q: 1 }, 0: 1 }, 2); read(null, 3);`,
     extensionCounts: {
-      'optional-chain 2:12-2:16': [0, 2],
-      'optional-chain 3:18-3:22': [0, 0],
-      'optional-chain 4:31-4:35': [0, 1],
-      'optional-chain 5:12-5:19': [0, 2],
-      'optional-chain 5:12-5:16': [0, 2],
+      'optional-chain 2:12-2:16': [2, 2],
+      'optional-chain 3:18-3:22': [1, 0],
+      'optional-chain 4:31-4:35': [2, 1],
+      'optional-chain 5:12-5:19': [2, 2],
+      'optional-chain 5:12-5:16': [2, 2],
       'optional-chain 5:30-5:34': [0, 0],
-      'optional-chain 6:6-6:10': [0, 2],
-      'optional-chain 6:18-6:24': [0, 2],
-      'optional-chain 7:26-7:30': [0, 2],
-      'optional-chain 7:33-7:37': [0, 0],
+      'optional-chain 6:6-6:10': [2, 2],
+      'optional-chain 6:18-6:24': [2, 2],
+      'optional-chain 7:26-7:30': [1, 2],
+      'optional-chain 7:33-7:37': [1, 0],
     },
   },
 ];

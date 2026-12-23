@@ -393,6 +393,23 @@ fn offsets_at_the_u32_limit_do_not_overflow() {
     }
 }
 
+#[test]
+fn reversed_spans_do_not_overflow() {
+    let source = "class A {\n  a = 1;\n  static b = 2;\n}\n";
+    let reversed =
+        Location { start: Position { line: 1, column: 9 }, end: Position { line: 1, column: 6 } };
+    let mut fc = single_statement_coverage(reversed);
+    apply_v8_coverage_with_class_members(
+        &mut fc,
+        source,
+        &same_span_initializers(source),
+        0,
+        &BTreeMap::new(),
+        &ClassMemberSpans::new(vec![(9, 8)], Vec::new(), Vec::new()),
+    );
+    assert_eq!(fc.s["0"], 1, "the static member gives the static count");
+}
+
 /// The V8 records of Node.js 22 for a class with one instance field and one
 /// static field. Both initializers have the class body as outer range.
 fn same_span_initializers(source: &str) -> Vec<V8FunctionCoverage> {
