@@ -43,7 +43,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # grammars. The WebAssembly binding has to stay under its size ceiling, so only
 # the native bindings carry it.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-oxc_coverage_reports = { workspace = true, features = ["html"] }
+oxc_coverage_reports = { workspace = true, features = ["html", "highlight"] }
 
 [build-dependencies]
 napi-build = { workspace = true }

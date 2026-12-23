@@ -57,13 +57,23 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Test reports without default features
+      # The workspace build enables `html` and `highlight`, because the CLI and
+      # the binding do.
+      - name: Test reports without html
         if: runner.os == 'Linux'
-        run: cargo test -p oxc_coverage_reports --no-default-features --all-targets
+        run: cargo test -p oxc_coverage_reports --all-targets
 
-      - name: Clippy reports without default features
+      - name: Clippy reports without html
         if: runner.os == 'Linux'
-        run: cargo clippy -p oxc_coverage_reports --no-default-features --all-targets -- -D warnings
+        run: cargo clippy -p oxc_coverage_reports --all-targets -- -D warnings
+
+      - name: Test reports with html and without highlight
+        if: runner.os == 'Linux'
+        run: cargo test -p oxc_coverage_reports --features html --all-targets
+
+      - name: Clippy reports with html and without highlight
+        if: runner.os == 'Linux'
+        run: cargo clippy -p oxc_coverage_reports --features html --all-targets -- -D warnings
 
       - name: Format
         run: cargo fmt --all --check
@@ -117,10 +127,15 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: ./scripts/check.sh rust-doc
 
-      - name: Check reports documentation without default features
+      - name: Check reports documentation without html
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc -p oxc_coverage_reports --no-default-features --no-deps --document-private-items
+        run: cargo doc -p oxc_coverage_reports --no-deps --document-private-items
+
+      - name: Check reports documentation with html and without highlight
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc -p oxc_coverage_reports --features html --no-deps --document-private-items
 
   typos:
     name: Typos

@@ -17,21 +17,15 @@ categories.workspace = true
 workspace = true
 
 [features]
-# `html` pulls in the multi-file HTML reporter and its embedded syntect-based
-# server-side syntax highlighter (~500 KB of grammar / theme data in the
-# resulting binary). It also pulls in the source-map remap, which only the HTML
-# reporter applies. Downstream consumers that only need text / lcov /
-# cobertura / json-summary can opt out with `default-features = false`.
-default = ["html"]
-html = [
-    "dep:cap-fs-ext",
-    "dep:cap-std",
-    "dep:oxc_coverage_source_maps",
-    "dep:rayon",
-    "dep:syntect",
-    "dep:two-face",
-]
+default = []
+# The multi-file HTML reporter. Source text is escaped and not highlighted.
+html = ["dep:cap-fs-ext", "dep:cap-std", "dep:oxc_coverage_source_maps", "dep:rayon"]
+# Server-side syntax highlighting of the source view in the HTML reporter.
+highlight = ["html", "dep:syntect", "dep:two-face"]
 codspeed = ["criterion2/codspeed"]
+
+[package.metadata.docs.rs]
+features = ["highlight"]
 
 [dependencies]
 oxc_coverage_source_maps = { workspace = true, optional = true }
@@ -57,7 +51,7 @@ tempfile = { workspace = true }
 name = "html"
 harness = false
 test = false
-required-features = ["codspeed", "html"]
+required-features = ["codspeed", "highlight"]
 
 [[bench]]
 name = "formats"

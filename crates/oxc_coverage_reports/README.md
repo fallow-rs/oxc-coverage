@@ -36,11 +36,28 @@ json_summary::write(&root, &mut buf).unwrap();
 ```
 
 The HTML report ships sortable index tables, a filter box, an auto/light/dark
-theme toggle, server-side syntax highlighting via
-[syntect](https://docs.rs/syntect), copyable line anchors, a jump-to-next-uncovered
-button, and a strict Content-Security-Policy so the rendered report performs zero
-outbound network requests. Detail pages colour each line by hit, miss, or partial
-branch.
+theme toggle, copyable line anchors, a jump-to-next-uncovered button, and a strict
+Content-Security-Policy so the rendered report performs zero outbound network
+requests. Detail pages colour each line by hit, miss, or partial branch. The
+`highlight` feature adds server-side syntax highlighting via
+[syntect](https://docs.rs/syntect).
+
+### Features
+
+No feature is on by default.
+
+| Feature | Adds | Dependencies |
+|:--------|:-----|:-------------|
+| `html` | The `html` module. Source text is escaped and not highlighted. | `cap-std`, `cap-fs-ext`, `rayon`, `oxc_coverage_source_maps` |
+| `highlight` | Syntax highlighting of the source view, and `html`. | `syntect`, `two-face` |
+
+`highlight` adds the grammar data, which is the largest part of a build with both
+features. `html` adds `oxc_coverage_source_maps`, because only the HTML reporter
+applies an `inputSourceMap`.
+
+```bash
+cargo add oxc_coverage_reports --features highlight
+```
 
 ### Wall-time sections
 
@@ -107,19 +124,13 @@ the plain name, and the others get a number: `x.js` and `x.js (2)`. The number
 skips a name that another file or subfolder of the folder owns. The `path` of
 each `FileCoverage` stays as recorded.
 
-Single-file reporters implement `Visitor` and write into any
-`io::Write`, so the caller decides between a file, stdout, and an in-memory
-buffer. The `html` reporter writes a directory tree, so it is not a `Format`. Its
-entry point is `html::write`, which returns the `ReportNode` tree that the pages
-show. Use that tree for a coverage threshold: the `html` reporter applies each
-`inputSourceMap` before it summarizes, so its totals can differ from `summarize`
-of the same coverage map.
-
-The `html` feature is on by default. It adds the syntect grammar and theme data,
-which is the largest part of a build that renders no HTML. It also adds
-`oxc_coverage_source_maps`, because only the HTML reporter applies an
-`inputSourceMap`. Set `default-features = false` to build the other reporters
-without these dependencies.
+Each reporter of a `Format` implements `Visitor` or reads the tree directly, and
+writes into any `io::Write`, so the caller decides between a file, stdout, and an
+in-memory buffer. The `html` reporter writes a directory tree, so it is not a
+`Format`. Its entry point is `html::write`, which returns the `ReportNode` tree
+that the pages show. Use that tree for a coverage threshold: the `html` reporter
+applies each `inputSourceMap` before it summarizes, so its totals can differ from
+`summarize` of the same coverage map.
 
 ## Migration from `0.4`
 
@@ -137,3 +148,6 @@ dependency and use the paths of this crate.
 | `Format::is_multi_file` | none: each `Format` writes one stream |
 | a `match` on `Format` without a wildcard arm | add a wildcard arm: `Format` is `#[non_exhaustive]` |
 | `html::HtmlOptions` without the `html` feature | enable the `html` feature |
+| `oxc_coverage_reports` with default features, for the HTML report | `features = ["highlight"]` |
+| `default-features = false` | no longer necessary: no feature is on by default |
+| `features = ["html"]`, for highlighted source | `features = ["highlight"]`; `html` alone gives escaped source without token spans |

@@ -20,8 +20,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Crates that only the `function-identity` feature may reach. */
 const FALLOW_CRATES = ['sha2', 'digest'];
-/** Crates that only the `html` feature of the reporters may reach. */
-const HTML_CRATES = ['syntect', 'two-face', 'rayon', 'cap-std', 'cap-fs-ext'];
+/** Crates that only the `highlight` feature of the reporters may reach. */
+const HIGHLIGHT_CRATES = ['syntect', 'two-face'];
+/** Crates that only the `html` and `highlight` features of the reporters may reach. */
+const HTML_CRATES = ['rayon', 'cap-std', 'cap-fs-ext', ...HIGHLIGHT_CRATES];
 /**
  * The source-map remap and the URL parser below it. In the reporter crate,
  * only the `html` feature may reach them.
@@ -120,14 +122,20 @@ export const DEPENDENCY_RULES = [
   },
   {
     name: 'reporters without html',
-    cargoArgs: ['-p', 'oxc_coverage_reports', '--no-default-features'],
+    cargoArgs: ['-p', 'oxc_coverage_reports'],
     required: ['oxc_coverage_types'],
     forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...SOURCE_MAP_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
     name: 'reporters with html',
     cargoArgs: ['-p', 'oxc_coverage_reports', '--features', 'html'],
-    required: ['syntect'],
+    required: ['cap-std', 'oxc_coverage_source_maps'],
+    forbidden: [...FALLOW_CRATES, ...HIGHLIGHT_CRATES, ...INSTRUMENTER_CRATES],
+  },
+  {
+    name: 'reporters with html and highlight',
+    cargoArgs: ['-p', 'oxc_coverage_reports', '--features', 'highlight'],
+    required: ['cap-std', ...HIGHLIGHT_CRATES],
     forbidden: [...FALLOW_CRATES, ...INSTRUMENTER_CRATES],
   },
 ];

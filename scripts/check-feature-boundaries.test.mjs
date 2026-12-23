@@ -98,10 +98,26 @@ assert.deepEqual(
   ],
 );
 
+// The html reporter without `highlight` must not reach the highlighter.
+assert.deepEqual(
+  violations(
+    rule('reporters with html'),
+    hasAny(['cap-std', 'oxc_coverage_source_maps', 'syntect', 'two-face']),
+  ),
+  [
+    "reporters with html: found 'syntect', which must be absent",
+    "reporters with html: found 'two-face', which must be absent",
+  ],
+);
+
 // The reporters must not reach the instrumenter in any feature set.
-assert.deepEqual(violations(rule('reporters with html'), hasAny(['syntect', 'oxc_coverage_instrument'])), [
-  "reporters with html: found 'oxc_coverage_instrument', which must be absent",
-]);
+assert.deepEqual(
+  violations(
+    rule('reporters with html and highlight'),
+    hasAny(['cap-std', 'syntect', 'two-face', 'oxc_coverage_instrument']),
+  ),
+  ["reporters with html and highlight: found 'oxc_coverage_instrument', which must be absent"],
+);
 
 // Each rule can fail in both directions that it declares.
 for (const candidate of DEPENDENCY_RULES) {

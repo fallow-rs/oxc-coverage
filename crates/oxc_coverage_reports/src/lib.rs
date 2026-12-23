@@ -20,10 +20,11 @@
 //! - [`cobertura`]: Cobertura XML consumed by GitLab MR widget, Jenkins,
 //!   Azure DevOps, and Codecov.
 //! - `html`: self-contained directory of HTML pages with per-file source
-//!   gutter. This format is available with the `html` Cargo feature. It ships
-//!   sortable index tables, an auto/light/dark theme toggle, server-side
-//!   syntax highlighting via [syntect], and a strict Content-Security-Policy
-//!   so the report performs zero outbound network requests.
+//!   gutter. This reporter is available with the `html` Cargo feature. It ships
+//!   sortable index tables, an auto/light/dark theme toggle, and a strict
+//!   Content-Security-Policy so the report performs zero outbound network
+//!   requests. The `highlight` Cargo feature adds server-side syntax
+//!   highlighting via [syntect].
 //!
 //! [syntect]: https://docs.rs/syntect
 //!

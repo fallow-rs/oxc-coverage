@@ -186,7 +186,7 @@ is core coverage.
 
 Each distribution selects its features:
 
-| Distribution | Instrumenter features | `html` reporter |
+| Distribution | Instrumenter features | `html` reporter with `highlight` |
 |:-------------|:----------------------|:----------------|
 | `oxc_coverage_instrument` on crates.io | None by default | Not a dependency |
 | `oxc-coverage-instrument` binary | `wall-time`, for the `--wall-time` flag | Yes |
@@ -208,9 +208,10 @@ Four rules keep the boundary.
    field, branch, or helper text.
 3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
    not depend on `oxc_coverage_reports`, so a Fallow consumer of the
-   instrumenter does not build a reporter. The `html` reporter,
-   its syntax highlighter, and its use of `oxc_coverage_source_maps` are behind
-   the `html` feature of `oxc_coverage_reports`.
+   instrumenter does not build a reporter. `oxc_coverage_reports` has no default
+   feature. Its `html` feature adds the HTML reporter and the use of
+   `oxc_coverage_source_maps`. Its `highlight` feature adds the syntax
+   highlighter to that reporter.
 4. **The data model has no gate.** `FileCoverage::x_fallow_function_map` and
    `FunctionIdentity` are always in `oxc_coverage_types`. The field has no
    dependency. A feature that adds a public field breaks each `FileCoverage`
@@ -232,7 +233,8 @@ does three checks:
   feature set. A core build must not reach `sha2`, and no instrumenter build
   may reach the reporter crate or an `html` dependency. No reporter build may
   reach the instrumenter. A reporter build without `html` must not reach
-  `oxc_coverage_source_maps`. The transform kernel must not reach a parser, a
+  `oxc_coverage_source_maps`. A reporter build without `highlight` must not reach
+  `syntect` or `two-face`. The transform kernel must not reach a parser, a
   printer, a source-map library, or another crate of the workspace.
 - It builds the `instrument` example with no feature, with each extension
   alone, and with the `fallow` feature. It searches each executable for
