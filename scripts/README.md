@@ -22,7 +22,7 @@ prints the check profiles.
 | `scripts/replacement-benchmarks.mjs` | Timing of each coverage stage against the Istanbul package it replaces and its Vitest fork. |
 | `scripts/generate-types-merge-fixtures.mjs` | Regenerates the `oxc_coverage_types` merge fixtures from `@vitest/istanbul-lib-coverage`; `--check` fails on drift. |
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
-| `scripts/check-self-test.sh` | Regression tests of the `check.sh` dispatcher. |
+| `scripts/tests/` | Tests of the helper scripts. `./scripts/check.sh script-tests` runs them. |
 | `scripts/version.py` | `set <version>` writes the workspace version for the crates, the npm package and its platform packages. `check` fails when one of them has another version, or when the publish list of the release workflow is not complete. `unpublished` selects the crates that a release publishes. |
 | `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that the instrumenter does not reach the Fallow extensions, that the core build and the extensions do not reach the TypeScript strip pass, that the transform kernel uses its Oxc crates only, and that the CLI has the syntax highlighter and the npm binding does not. |
 | `scripts/pack-local-package.mjs` | Packs the npm package with the locally built native binary, so a project can install the code of a branch. |

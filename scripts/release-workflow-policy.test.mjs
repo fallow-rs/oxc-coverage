@@ -120,6 +120,9 @@ assertPublisherIsolation(publish);
 assert.throws(() => assertPublisherIsolation(publish.replace(' --provenance --ignore-scripts', ' --provenance')));
 assert.throws(() => assertPublisherIsolation(publish + '\n        run: npx napi artifacts'));
 
+const releaseSource = textOf(findBlock(jobs, 'release-source', 2));
+assert.match(releaseSource, /git merge-base --is-ancestor/);
+assert.match(prepublish, /^\s{4}needs: release-source$/m);
 
 const benchmarkWorkflow = readFileSync(`${root}/.github/workflows/bench.yml`, 'utf8');
 const assertSimulationHost = (text) => {
@@ -238,6 +241,86 @@ const extractRunBlocks = (yamlText) => {
   return runs;
 };
 
+// Split a run block into its commands. A comment, a line continuation and a
+// quoted separator do not end or hide a command.
+const shellCommands = (text) => {
+  const commands = [];
+  let command = '';
+  let quote = '';
+  const joined = text.replace(/\\\n/g, ' ');
+  for (let index = 0; index < joined.length; index += 1) {
+    const char = joined[index];
+    if (quote) {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '#' && /^$|[\s;|&()]$/.test(command)) {
+      while (index + 1 < joined.length && joined[index + 1] !== '\n') index += 1;
+      continue;
+    } else if (/[;|&()\n]/.test(char)) {
+      commands.push(command.trim());
+      command = '';
+      continue;
+    }
+    command += char;
+  }
+  return [...commands, command.trim()].filter(Boolean);
+};
+
+// The release installs the exact lock file, runs no lifecycle script of a
+// dependency, installs nothing in the job with the npm token, and gives each
+// npm package a provenance statement.
+const npmVersionCheck = 'test "$(npm --version)" = 11.21.3';
+const assertReleaseNpmPolicy = (jobTexts) => {
+  const runs = Object.fromEntries(
+    Object.entries(jobTexts).map(([job, text]) => [job, extractRunBlocks(text)]),
+  );
+  for (const [job, blocks] of Object.entries(runs)) {
+    const commands = blocks.flatMap(({ command }) => shellCommands(command));
+    const installs = commands.filter((command) => /\bnpm\b.*\s(?:ci|clean-install|i|install|add)(?:\s|$)/.test(command));
+    const expected = job === 'publish' ? [] : ['npm ci --ignore-scripts'];
+    assert.deepEqual(installs, expected, `${job} must have no other npm install`);
+    if (job !== 'build') {
+      assert.ok(
+        blocks.some(({ command }) => command === npmVersionCheck),
+        `${job} must check the npm version`,
+      );
+    }
+  }
+  const publishes = runs.publish
+    .flatMap(({ command }) => shellCommands(command))
+    .filter((command) => /\bnpm\b.*\spublish(?:\s|$)/.test(command));
+  assert.ok(publishes.length > 0, 'publish must have an npm publish command');
+  for (const command of publishes) {
+    assert.match(command, /\s--provenance(?:\s|$)/, 'each npm publish must have --provenance');
+  }
+  assert.ok(
+    runs['prepare-npm'].some(
+      ({ command }) => command === 'node scripts/npm-pack-surface-check.mjs --require-release-artifacts',
+    ),
+    'prepare-npm must check the release artifacts',
+  );
+};
+const releaseJobs = { prepublish, build, 'prepare-npm': prepare, publish };
+assertReleaseNpmPolicy(releaseJobs);
+for (const [job, from, to] of [
+  ['build', 'npm ci --ignore-scripts', 'npm ci'],
+  ['build', 'npm ci --ignore-scripts', 'npm ci --ignore-scripts || npm install'],
+  ['build', 'npm ci --ignore-scripts', '|\n          npm --silent \\\n            install'],
+  ['prepublish', npmVersionCheck, 'npm install -g npm@latest'],
+  ['prepare-npm', ' --require-release-artifacts', ''],
+  ['publish', npmVersionCheck, `${npmVersionCheck} && npm install example-package`],
+  ['publish', ' --provenance --ignore-scripts', ' --ignore-scripts # --provenance'],
+  ['publish', ' --provenance --ignore-scripts', ' --provenance --ignore-scripts || npm publish "$file"'],
+]) {
+  const changed = releaseJobs[job].replace(from, () => to);
+  assert.notEqual(changed, releaseJobs[job], `${job} has no "${from}"`);
+  assert.throws(
+    () => assertReleaseNpmPolicy({ ...releaseJobs, [job]: changed }),
+    `${job} must reject "${to}"`,
+  );
+}
+
 // Run the two publish steps. A stub of the version script reports one published
 // crate, and a stub of cargo can fail for one crate.
 const publishRuns = extractRunBlocks(publishCrate).map(({ command }) => command);
@@ -325,6 +408,26 @@ const checkProfiles = new Set(
     .split(/\r?\n/)
     .map((line) => line.trim().split(/\s+/)[0])
     .filter(Boolean),
+);
+
+for (const document of ['AGENTS.md', 'CONTRIBUTING.md', 'scripts/README.md']) {
+  const text = readFileSync(join(root, document), 'utf8');
+  for (const [, profile] of text.matchAll(/\.\/scripts\/check\.sh ([a-z][a-z0-9-]*)/g)) {
+    assert.ok(checkProfiles.has(profile), `${document} names the unknown profile ${profile}`);
+  }
+}
+
+// `CI` is the required check of `main`. A job that it does not need cannot
+// block a merge.
+const ciWorkflow = readFileSync(`${root}/.github/workflows/ci.yml`, 'utf8');
+const ciJobs = [...ciWorkflow.slice(ciWorkflow.indexOf('\njobs:\n')).matchAll(/^ {2}([\w-]+):$/gm)]
+  .map(([, job]) => job)
+  .filter((job) => job !== 'ci-ok');
+const ciNeeds = ciWorkflow.match(/^ {2}ci-ok:\n(?: {4}.*\n)*? {4}needs:\n((?: {6}- .*\n)+)/m)?.[1];
+assert.deepEqual(
+  ciNeeds?.split('\n').filter(Boolean).map((line) => line.replace('      - ', '')).sort(),
+  ciJobs.sort(),
+  'ci-ok must need each job of ci.yml',
 );
 
 const collectTestsInRustFile = (filePath, prefix, results) => {
