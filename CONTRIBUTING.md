@@ -93,16 +93,68 @@ npm ci --ignore-scripts
 
 ## Version policy
 
-- `oxc_coverage_instrument` and the published npm package move together and
-  share the public package version.
-- The companion crates (`oxc_coverage_transform`, `oxc_coverage_types`,
-  `oxc_coverage_source_maps`, `oxc_coverage_v8`, `oxc_coverage_reports`) carry
-  their own versions and may stay on lower 0.x numbers while their APIs settle.
-- The unpublished crates (`oxc_coverage_instrument_cli`,
-  `oxc_coverage_instrument_napi`) do not define the public release version.
-- `./scripts/check.sh version-sync` checks that every internal path dependency
-  pins the version its target crate actually declares, and that every
-  publishable crate appears in the release workflow.
+The workspace crates, the npm package and its platform packages have one
+version, the workspace version. The crates that are not published have it too.
+The private root `package.json` and the examples do not have it.
+
+`[workspace.package] version` in the root `Cargo.toml` is the source:
+
+- Each crate has `version.workspace = true`.
+- Each suite crate in `[workspace.dependencies]` has the version as a literal,
+  because `cargo publish` needs it.
+- The npm manifest, its lock file, and the platform manifests have the version
+  as a literal.
+- An install snippet in a README has the major and the minor version only.
+
+One command writes the version in each of these places and in `Cargo.lock`:
+
+```bash
+./scripts/version.py set 1.2.3
+```
+
+A version is `MAJOR.MINOR.PATCH`. The release workflow has no npm distribution
+tag for a prerelease, so the script rejects a version such as `1.2.3-rc.1`.
+
+`./scripts/check.sh version-sync` fails when one of these places has another
+version. It also fails when a publishable crate is not in the publish list of
+`release-npm.yml`, or is before a crate that it depends on.
+
+A release publishes every publishable crate, also a crate without a change since
+the last release.
+
+## Releasing
+
+A maintainer releases from `main`:
+
+1. Run `./scripts/version.py set <version>`.
+2. Open a pull request with the change, and merge it. The merge commit is the
+   release commit.
+3. If a publishable crate is not on crates.io, do its first publish as described
+   below.
+4. Push the tag `v<version>` on the release commit.
+
+The tag starts `.github/workflows/release-npm.yml`. The workflow publishes the
+crates first, then the npm packages. It fails before the build when the tag is
+not `v<workspace version>`.
+
+Before the first publish, the workflow compares each crate that crates.io
+already has at this version with the source of the tag. An equal crate gets no
+second publish, so you can run a failed workflow again. A different crate fails
+the job. Then use a new version.
+
+### First publish of a crate
+
+crates.io trusted publishing cannot create a crate. `oxc_coverage_transform` is
+not on crates.io. A maintainer does these steps one time, before step 4 of the
+release:
+
+1. Check out the release commit. A publish from another commit can fail the
+   comparison in the workflow.
+2. Run `cargo publish -p oxc_coverage_transform` with a crates.io API token.
+3. Register the trusted publisher in the crates.io settings of the crate:
+   - repository: `fallow-rs/oxc-coverage`
+   - workflow: `release-npm.yml`
+   - environment: `release`
 
 ## Submitting changes
 
