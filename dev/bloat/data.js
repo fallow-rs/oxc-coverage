@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798050799135,
+  "lastUpdate": 1798055716575,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "c16b862bf867c543084cdd9b6ce88ce2c6310ae9",
-          "message": "chore: bump the Rust toolchain to 1.99.0 (#263)\n\nThe MSRV stays at 1.96. Clippy 1.99 no longer reports float_cmp in two\ntest modules, so the expect attributes are removed. A new\nassert_is_empty lint is fixed, and the deprecated unit-bindings lint\nname is changed to unit_bindings.",
-          "timestamp": "2026-10-14T16:48:18Z",
-          "tree_id": "79c8b446efae130b7c7292b4b36e7eaf031c6fad",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/c16b862bf867c543084cdd9b6ce88ce2c6310ae9"
-        },
-        "date": 1791996731884,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 97489024,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3319,6 +3290,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 51066544,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "365be9c19e2857a8d7cae87e9d93042cb2adb273",
+          "message": "fix(transform): let the last ignore comment before parentheses win (#489)\n\nIstanbul reads only the last hint of the comments that Babel attaches to\na node. Babel has no node for parentheses, so a comment before `(` and a\ncomment after it attach to the same expression.\n\nThe transform ignored the expression when one of the parentheses had an\n`ignore next` comment. In the source below, Istanbul reports the\nconditional, but the transform dropped it:\n\n    x = /* istanbul ignore next */ (/* istanbul ignore else */ (a ? b : c));\n\nThe transform now reads the comment nearest to the expression.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T20:51:31+01:00",
+          "tree_id": "206139eb38e46e2ef27d37d045ab85bdd005b4d3",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/365be9c19e2857a8d7cae87e9d93042cb2adb273"
+        },
+        "date": 1798055715763,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 115532672,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45318936,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 51078224,
             "unit": "bytes"
           }
         ]
