@@ -21,7 +21,9 @@
 //!   `oxc-coverage-instrument report --format html --root /repo COVERAGE.json --output-dir coverage/`
 
 use std::{
-    env, fmt, fs,
+    env,
+    ffi::OsString,
+    fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -282,7 +284,14 @@ impl ReportArgsDraft {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
+    // `env::args` panics on an argument that is not valid Unicode.
+    let args: Vec<String> = match env::args_os().map(OsString::into_string).collect() {
+        Ok(args) => args,
+        Err(arg) => {
+            diagnostic!("error: argument is not valid Unicode: {}", arg.display());
+            return ExitCode::FAILURE;
+        }
+    };
     match dispatch(&args) {
         Ok(code) | Err(code) => code,
     }
