@@ -145,6 +145,17 @@ uses only the generated lines of the range, and a range without a mapped end has
 no original position. It also drops a branch whose own range has no original
 position.
 
+### Unresolved range ends
+
+Istanbul has no position for some range ends. A range without a next token on its
+line ends at the column `Infinity`. An empty range without a next token has an end
+line of `null`. By default, a remap gives these ends the nearest valid position.
+
+A merge of two remapped files compares the ends to find the range around an
+entry, so it needs the difference. Set `with_unresolved_ends(true)` on the
+`PositionRemapper`. Merge the files with `merge_file_coverage` of
+`oxc_coverage_types`, then call `FileCoverage::resolve_ends`.
+
 ## Migration from `0.9`
 
 In this table, `*` is `coverage`, `coverage_to_map` or `coverage_map`. The new

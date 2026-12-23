@@ -34,9 +34,9 @@ enum EndResult {
     Mapped { source: u32, line: u32, column: u32 },
     /// No segment follows on the same original line: the span extends to the
     /// end of the line (istanbul's `Infinity`). Clamped to the line's UTF-16
-    /// length at use via [`RemapCaches::original_line_end_column`].
+    /// length at use via [`RemapCaches::end_of_line_column`].
     ///
-    /// [`RemapCaches::original_line_end_column`]: crate::context::RemapCaches::original_line_end_column
+    /// [`RemapCaches::end_of_line_column`]: crate::context::RemapCaches::end_of_line_column
     EndOfLine { source: u32, line: u32 },
 }
 
@@ -216,7 +216,7 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
     let (end_source, mut end_line, mut end_col, end_is_eol) = match end {
         EndResult::Mapped { source, line, column } => (source, line, column, false),
         EndResult::EndOfLine { source, line } => {
-            (source, line, ctx.caches.original_line_end_column(ctx.sm, source, line), true)
+            (source, line, ctx.caches.end_of_line_column(ctx.sm, source, line), true)
         }
     };
 
@@ -255,6 +255,14 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
         // counts of the two entries.
         (end_line, end_col) = if let Some(lub) = lub {
             (lub.line, lub.column.saturating_sub(1))
+        } else if ctx.caches.unresolved_ends {
+            return Some(MappedLocation {
+                source: start.source,
+                location: Location {
+                    start: Position { line: start.line + 1, column: start.column },
+                    end: Position { line: 0, column: 0 },
+                },
+            });
         } else {
             (start.line, start.column)
         };

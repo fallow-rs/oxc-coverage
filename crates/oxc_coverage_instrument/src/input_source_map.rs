@@ -37,6 +37,13 @@ pub struct InputSourceMap {
     ///
     /// [`InstrumentOptions::source_map`]: crate::InstrumentOptions::source_map
     pub chain_output: bool,
+    /// Whether [`InputMapCoverage::Compose`] leaves some range ends unresolved in
+    /// the coverage map that it returns. The instrumented code and the JSON text
+    /// of the map have resolved ends. See
+    /// [`PositionRemapper::with_unresolved_ends`](crate::PositionRemapper::with_unresolved_ends).
+    ///
+    /// Defaults to `false`.
+    pub unresolved_ends: bool,
 }
 
 /// What the coverage map does with an [`InputSourceMap`].
@@ -64,7 +71,12 @@ impl InputSourceMap {
     /// The input map `json`, embedded in the coverage map and chained into the
     /// output source map.
     pub fn new(json: impl Into<String>) -> Self {
-        Self { json: json.into(), coverage: InputMapCoverage::Embed, chain_output: true }
+        Self {
+            json: json.into(),
+            coverage: InputMapCoverage::Embed,
+            chain_output: true,
+            unresolved_ends: false,
+        }
     }
 
     /// Set [`InputSourceMap::coverage`].
@@ -78,6 +90,13 @@ impl InputSourceMap {
     #[must_use]
     pub const fn with_chain_output(mut self, chain_output: bool) -> Self {
         self.chain_output = chain_output;
+        self
+    }
+
+    /// Set [`InputSourceMap::unresolved_ends`].
+    #[must_use]
+    pub const fn with_unresolved_ends(mut self, unresolved_ends: bool) -> Self {
+        self.unresolved_ends = unresolved_ends;
         self
     }
 }

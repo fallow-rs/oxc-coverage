@@ -46,7 +46,29 @@ impl PositionRemapper {
     /// Resolve range ends with `range_ends` in every lookup of this remapper.
     #[must_use]
     pub fn with_range_ends(mut self, range_ends: RangeEnds) -> Self {
-        self.caches = RefCell::new(RemapCaches::new(range_ends));
+        let unresolved_ends = self.caches.get_mut().unresolved_ends;
+        self.caches = RefCell::new(RemapCaches::new(range_ends, unresolved_ends));
+        self
+    }
+
+    /// Whether a range end that Istanbul cannot resolve stays unresolved. The
+    /// default is `false`: the end gets the nearest valid position.
+    ///
+    /// - Istanbul has the column `Infinity` for a range that goes to the end of
+    ///   its line. The end column gets the [`LINE_END_MARK`].
+    /// - Istanbul has the line `null` for an empty range without a next token.
+    ///   The end gets the unknown line `0`.
+    ///
+    /// Use it when the coverage of two source maps is merged with
+    /// [`merge_file_coverage`] after the remap, because the merge compares these
+    /// ends. Call [`FileCoverage::resolve_ends`] after the merge.
+    ///
+    /// [`merge_file_coverage`]: oxc_coverage_types::merge_file_coverage
+    /// [`LINE_END_MARK`]: oxc_coverage_types::LINE_END_MARK
+    #[must_use]
+    pub fn with_unresolved_ends(mut self, unresolved_ends: bool) -> Self {
+        let range_ends = self.caches.get_mut().range_ends;
+        self.caches = RefCell::new(RemapCaches::new(range_ends, unresolved_ends));
         self
     }
 

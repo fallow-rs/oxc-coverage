@@ -1053,3 +1053,23 @@ function f(a) {
         serde_json::to_value(&lazy.branch_map).unwrap(),
     );
 }
+
+/// The unresolved ends are for a later merge of the returned map. The runtime
+/// coverage and the JSON text go to reports.
+#[test]
+fn unresolved_ends_stay_out_of_the_instrumented_code() {
+    let (js, map) = three_line_inputs();
+    let run = |unresolved_ends| {
+        let input = composed_input(map.clone()).with_unresolved_ends(unresolved_ends);
+        let options = InstrumentOptions::default().with_input_source_map(Some(input));
+        instrument(&js, "src/app.js", &options).expect("the source is valid")
+    };
+    let (resolved, mut unresolved) = (run(false), run(true));
+    assert_eq!(unresolved.code, resolved.code);
+    assert_eq!(unresolved.coverage_map_json(), resolved.coverage_map_json());
+
+    let end = |map: &FileCoverage| map.statement_map["0"].end.column;
+    assert_ne!(end(&unresolved.coverage_map), end(&resolved.coverage_map));
+    unresolved.coverage_map.resolve_ends();
+    assert_eq!(end(&unresolved.coverage_map), end(&resolved.coverage_map));
+}
