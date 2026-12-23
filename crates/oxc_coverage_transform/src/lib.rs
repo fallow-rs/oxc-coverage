@@ -117,7 +117,7 @@ mod metadata;
 mod names;
 mod pragma;
 mod setup;
-pub mod source_text;
+mod source_text;
 mod statements;
 
 use arrow_body::wrap_concise_arrow_body;
