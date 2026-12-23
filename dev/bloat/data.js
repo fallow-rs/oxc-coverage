@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797989458651,
+  "lastUpdate": 1798007755868,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "498f9613c8aeac7e1f207b753c6a52c1e4ca5dd8",
-          "message": "fix(instrument): resolve parenthesized callees in callback naming (#153)\n\n* fix(instrument): resolve parenthesized callees in callback naming\n\nThe opt-in `name_callback_arguments` (#151) left `(foo)(cb)` and\n`foo((cb))` as `(anonymous_N)` because Oxc keeps `ParenthesizedExpression`\nas a real AST node (Babel strips it). Unwrap parens in `callee_name`\n(`(foo)(cb)` -> foo, `(a.b)(cb)` -> b) and skip `ParenthesizedExpression`\nancestors in `callback_argument_name` (`foo((function(){}))` -> foo). An\nIIFE whose parenthesized callee is a function stays anonymous (the callee\nposition is not an argument), guarded by a new test. Naming only; no counter,\nspan, or default-path change.\n\n* test(instrument): reword IIFE comment to satisfy typos",
-          "timestamp": "2026-07-01T17:22:11+02:00",
-          "tree_id": "9f1899e235b0cf42a59afd7b9a8cd353e4964286",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/498f9613c8aeac7e1f207b753c6a52c1e4ca5dd8"
-        },
-        "date": 1782919488517,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 87047216,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3019,6 +2990,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49268976,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aed8dbe2811c21977d6ff5c524fb9977db6769df",
+          "message": "chore(deps): bump criterion2 from 3.0.5 to 3.2.0 (#429)\n\nBumps [criterion2](https://github.com/Boshen/criterion2.rs) from 3.0.5 to 3.2.0.\n- [Release notes](https://github.com/Boshen/criterion2.rs/releases)\n- [Changelog](https://github.com/Boshen/criterion2.rs/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/Boshen/criterion2.rs/commits/v3.2.0)\n\n---\nupdated-dependencies:\n- dependency-name: criterion2\n  dependency-version: 3.2.0\n  dependency-type: direct:production\n  update-type: version-update:semver-minor\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-23T06:31:51Z",
+          "tree_id": "88026c2c031d2556bf491c69d90e4e6cbb365095",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/aed8dbe2811c21977d6ff5c524fb9977db6769df"
+        },
+        "date": 1798007754777,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110923592,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43224544,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49277528,
             "unit": "bytes"
           }
         ]
