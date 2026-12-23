@@ -1122,3 +1122,100 @@ async function f() {
         run_node(&code, &format!("if (await f() !== 1) throw new Error('value'); {PRINT_STORE}"));
     assert_approx(data["wt"]["f"][&id]["totalMs"].as_f64().unwrap(), 25.0, "f total");
 }
+
+/// Leaving a `for...of` loop closes its iterator, and leaving the scope of a
+/// `using` declaration disposes the resource. Neither waits for the settlement
+/// of the returned promise.
+#[test]
+fn an_async_return_does_not_delay_the_cleanup_of_iterators_and_resources() {
+    let prelude = "\
+const log = [];
+const later = (value) => new Promise((resolve) => setImmediate(() => { log.push('settled'); resolve(value); }));
+const resource = () => ({
+  [Symbol.dispose]() { log.push('cleanup'); },
+  async [Symbol.asyncDispose]() { log.push('cleanup'); },
+});
+function* items() { try { yield 1; } finally { log.push('cleanup'); } }
+async function* asyncItems() { try { yield 1; } finally { log.push('cleanup'); } }";
+    for body in [
+        "for (const x of items()) return later(x);",
+        "for await (const x of asyncItems()) return later(x);",
+        "using r = resource(); return later(1);",
+        "await using r = resource(); return later(1);",
+        "if (true) { using r = resource(); return later(1); }",
+        "for (using r of [resource()]) return later(1);",
+        "for (using r = resource(); ; ) return later(1);",
+        "try { return later(1); } finally { log.push('cleanup'); }",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("{prelude}\nasync function f() {{ {body} }}"),
+            "const value = await f(); if (log[0] !== 'cleanup') throw new Error(log.join()); \
+             console.log(JSON.stringify([value, log]));",
+        );
+    }
+}
+
+/// A `return` in a `finally` block does not change the value of the `return`
+/// that waits for that block, and a `finally` block can cancel a `return`.
+#[test]
+fn an_async_return_keeps_its_value_when_a_finally_block_overrides_a_return() {
+    for (body, expected) in [
+        ("try { return p(1); } finally { a: try { return p(2); } finally { break a; } }", "1"),
+        ("a: try { return p(1); } finally { break a; }", "null"),
+        ("try { return p(1); } finally { return p(2); }", "2"),
+        ("try { for (const x of closeThrows) return p(1); } catch { return p(3); }", "3"),
+    ] {
+        let source = format!(
+            "const p = async (value) => value;\n\
+             const closeThrows = {{ [Symbol.iterator]: () => ({{ next: () => ({{ value: 1, done: false }}), return() {{ throw new Error('close'); }} }}) }};\n\
+             async function f() {{ {body} }}"
+        );
+        let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+        let value = run_node(&code, "console.log(JSON.stringify(await f() ?? null));");
+        assert_eq!(value.to_string(), expected, "{body}");
+    }
+}
+
+#[test]
+fn a_return_measures_its_cleanup_and_its_settlement() {
+    let source = "\
+function* items() { try { yield 1; } finally { busy(15); } }
+async function* asyncItems() { try { yield 1; } finally { await wait(30); } }
+const thenable = { then(resolve) { setImmediate(() => { busy(35); resolve(1); }); } };
+async function loopPromise() { for (const x of [1]) return wait(25, x); }
+async function loopValue(value) { for (const x of items()) return value; }
+async function loopThenable() { for (const x of [1]) return thenable; }
+async function asyncLoop() { for await (const x of asyncItems()) return Promise.resolve(x); }
+async function tryFinally() { try { return wait(25, 1); } finally { busy(15); } }
+function syncResource() {
+  using r = { [Symbol.dispose]() { busy(15); } };
+  return r;
+}
+function returnBeforeResource() {
+  if (true) return wait(25, 1);
+  using r = null;
+}";
+    let options = wall_time(1.0);
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let data = run_node(
+        &code,
+        &format!(
+            "for (const f of [loopPromise, loopThenable, asyncLoop, tryFinally, returnBeforeResource]) \
+             if (await f() !== 1) throw new Error(f.name); \
+             await loopValue(1); syncResource(); {PRINT_STORE}"
+        ),
+    );
+    for (name, total, own) in [
+        ("loopPromise", 25.0, 0.0),
+        ("loopValue", 15.0, 15.0),
+        ("loopThenable", 35.0, 0.0),
+        ("asyncLoop", 30.0, 0.0),
+        ("tryFinally", 40.0, 15.0),
+        ("syncResource", 15.0, 0.0),
+        ("returnBeforeResource", 25.0, 0.0),
+    ] {
+        let entry = &data["wt"]["f"][&fn_id(source, "wall_time.js", &options, name)];
+        assert_approx(entry["totalMs"].as_f64().unwrap(), total, &format!("{name} total"));
+        assert_approx(entry["selfMs"].as_f64().unwrap(), own, &format!("{name} self"));
+    }
+}

@@ -22,14 +22,18 @@
 //! Wrapped `async` functions use a per-call state object (allocated only on
 //! sampled calls) and pause/resume around every `await` so awaited idle time
 //! leaves the sync stack clean and does not pollute `selfMs` or interfere with
-//! concurrent async calls. Returns of a Promise or thenable outside a user
-//! `try` are awaited when sampled so total wall time covers settlement without
-//! altering resolution values, rejection reasons, or unhandled-rejection
-//! tracking. A non-async function gets a settlement listener on a plain
-//! `Promise`. An `async` function gets one in a user `try` block without
-//! `finally`. The listener does not enter the user's `catch`. Each other value
-//! ends the measurement at the return. A `return` in the `try` or `catch` block
-//! of a statement with a `finally` block has no listener.
+//! concurrent async calls. Returns of a Promise or thenable are awaited when
+//! sampled so total wall time covers settlement without altering resolution
+//! values, rejection reasons, or unhandled-rejection tracking. The `await` runs
+//! after the user code of the body, so each `finally` block, iterator and
+//! `using` resource closes first, and the user's `catch` does not see a
+//! rejection. A `return` in a user `finally` block ends the measurement at the
+//! return.
+//!
+//! A non-async function gets a settlement listener on a plain `Promise`. Each
+//! other value ends the measurement at the return. A `return` in the `try` or
+//! `catch` block of a statement with a `finally` block, or in the scope of a
+//! `using` declaration, has no listener.
 //!
 //! The settlement listener is a `then` call, and the function returns the
 //! promise of that call. A caller of a non-async function thus gets a different
@@ -120,7 +124,7 @@ impl Default for WallTimeOptions {
 /// Binding suffixes appended to `cov_fn_name` by the wall-time helpers.
 const WALL_TIME_BINDING_SUFFIXES: [&str; 23] = [
     "_O", "_wt", "_st", "_now", "_P", "_push", "_pop", "_clz", "_rec", "_ts", "_te", "_tr", "_as",
-    "_ap", "_aw", "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_t", "_r",
+    "_ap", "_aw", "_ar", "_ac", "_ae", "_isp", "_cd", "_t", "_r", "_x",
 ];
 
 /// Wall-time sampling as an extension: it wraps each eligible function body
@@ -254,8 +258,6 @@ struct WallTimeNames<'a> {
     async_catch_resume: &'a str,
     /// `${cov_fn_name}_ae`: async sample exit.
     async_end: &'a str,
-    /// `${cov_fn_name}_atr`: async return inside a user `try`.
-    async_try_settle: &'a str,
     /// `${cov_fn_name}_aw`: async pause before the `await` of a returned value.
     async_return: &'a str,
     /// `${cov_fn_name}_isp`: thenable predicate for async returns. It is false
@@ -263,8 +265,10 @@ struct WallTimeNames<'a> {
     is_thenable: &'a str,
     /// `${cov_fn_name}_t`: per-call timing local.
     local: &'a str,
-    /// `${cov_fn_name}_r`: block-scoped return-value local.
+    /// `${cov_fn_name}_r`: return-value local.
     ret_local: &'a str,
+    /// `${cov_fn_name}_x`: label that a sampled async `return` leaves.
+    exit_label: &'a str,
 }
 
 impl<'a> WallTimeNames<'a> {
@@ -279,11 +283,11 @@ impl<'a> WallTimeNames<'a> {
             async_resume: allocator.alloc_str(&format!("{cov_fn_name}_ar")),
             async_catch_resume: allocator.alloc_str(&format!("{cov_fn_name}_ac")),
             async_end: allocator.alloc_str(&format!("{cov_fn_name}_ae")),
-            async_try_settle: allocator.alloc_str(&format!("{cov_fn_name}_atr")),
             async_return: allocator.alloc_str(&format!("{cov_fn_name}_aw")),
             is_thenable: allocator.alloc_str(&format!("{cov_fn_name}_isp")),
             local: allocator.alloc_str(&format!("{cov_fn_name}_t")),
             ret_local: allocator.alloc_str(&format!("{cov_fn_name}_r")),
+            exit_label: allocator.alloc_str(&format!("{cov_fn_name}_x")),
         }
     }
 }
@@ -313,17 +317,17 @@ fn wrap_body_with_wall_time<'a>(
     let track_self =
         if is_async { !has_implicit_async_suspension(&body.statements[leading..]) } else { true };
 
+    let mut has_exit = false;
     if is_async {
         let mut rewriter =
-            AsyncBodyRewriter { fn_id, track_self, try_depth: 0, finally_depth: 0, names, ctx };
+            AsyncBodyRewriter { track_self, in_finalizer: false, has_exit: false, names, ctx };
         for stmt in body.statements.iter_mut().skip(leading) {
             rewriter.visit_statement(stmt);
         }
+        has_exit = rewriter.has_exit;
     } else {
         let mut rewriter = SyncBodyRewriter { fn_id, finally_depth: 0, names, ctx };
-        for stmt in body.statements.iter_mut().skip(leading) {
-            rewriter.visit_statement(stmt);
-        }
+        rewriter.visit_scope(&mut body.statements[leading..]);
     }
 
     let mut outer = ArenaVec::new_in(ctx);
@@ -334,6 +338,9 @@ fn wrap_body_with_wall_time<'a>(
         } else {
             inner.push(stmt);
         }
+    }
+    if has_exit {
+        inner = build_async_exit(inner, names, ctx);
     }
 
     let start_expr = if is_async {
@@ -545,6 +552,16 @@ impl<'a> Visit<'a> for ImplicitAsyncSuspensionFinder {
     }
 }
 
+/// Whether the head of a loop declares a resource, which each iteration
+/// disposes.
+fn head_declares_resource(left: &ForStatementLeft<'_>) -> bool {
+    matches!(left, ForStatementLeft::VariableDeclaration(decl) if is_resource(decl.kind))
+}
+
+const fn is_resource(kind: VariableDeclarationKind) -> bool {
+    matches!(kind, VariableDeclarationKind::Using | VariableDeclarationKind::AwaitUsing)
+}
+
 /// True when `expr` statically cannot evaluate to a `Promise` (or, when
 /// `is_async` is true, a thenable).
 ///
@@ -715,7 +732,8 @@ fn async_end_expression<'a>(
 
 /// Rewrites each `return expr` in a synchronous function body that can return a
 /// plain `Promise`, so sampled calls measure until settlement. It skips a
-/// `return` in the `try` or `catch` block of a statement with a `finally` block.
+/// `return` in the `try` or `catch` block of a statement with a `finally` block,
+/// and a `return` that follows a `using` declaration in the same scope.
 /// The settle helper returns the promise of its `then` call, so a rejection that
 /// no caller handles stays unhandled.
 struct SyncBodyRewriter<'c, 'a> {
@@ -725,12 +743,48 @@ struct SyncBodyRewriter<'c, 'a> {
     ctx: &'c mut TraverseCtx<'a, CoverageState>,
 }
 
+impl<'a> SyncBodyRewriter<'_, 'a> {
+    /// Visits the statements of one scope. A `using` declaration has an effect
+    /// only on the statements after it.
+    fn visit_scope(&mut self, statements: &mut [Statement<'a>]) {
+        let depth = self.finally_depth;
+        for stmt in statements {
+            if matches!(stmt, Statement::VariableDeclaration(decl) if is_resource(decl.kind)) {
+                self.finally_depth += 1;
+            }
+            self.visit_statement(stmt);
+        }
+        self.finally_depth = depth;
+    }
+}
+
 impl<'a> VisitMut<'a> for SyncBodyRewriter<'_, 'a> {
     fn visit_function(&mut self, _it: &mut Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &mut ArrowFunctionExpression<'a>) {}
 
     fn visit_class(&mut self, _it: &mut Class<'a>) {}
+
+    fn visit_statements(&mut self, it: &mut ArenaVec<'a, Statement<'a>>) {
+        self.visit_scope(it);
+    }
+
+    fn visit_for_statement(&mut self, it: &mut ForStatement<'a>) {
+        let depth = usize::from(matches!(
+            &it.init,
+            Some(ForStatementInit::VariableDeclaration(decl)) if is_resource(decl.kind)
+        ));
+        self.finally_depth += depth;
+        walk_mut::walk_for_statement(self, it);
+        self.finally_depth -= depth;
+    }
+
+    fn visit_for_of_statement(&mut self, it: &mut ForOfStatement<'a>) {
+        let depth = usize::from(head_declares_resource(&it.left));
+        self.finally_depth += depth;
+        walk_mut::walk_for_of_statement(self, it);
+        self.finally_depth -= depth;
+    }
 
     fn visit_try_statement(&mut self, it: &mut TryStatement<'a>) {
         let has_finalizer = it.finalizer.is_some();
@@ -863,10 +917,11 @@ fn build_sync_promise_return_stmt<'a>(
 /// Rewrite `await`, `return`, `catch`, and `finally` inside an `async` body
 /// (without descending into nested function bodies or class member bodies).
 struct AsyncBodyRewriter<'c, 'a> {
-    fn_id: usize,
     track_self: bool,
-    try_depth: usize,
-    finally_depth: usize,
+    /// Whether the visitor is in the `finally` block of a user `try`.
+    in_finalizer: bool,
+    /// Whether a `return` leaves the label of [`build_async_exit`].
+    has_exit: bool,
     names: WallTimeNames<'a>,
     ctx: &'c mut TraverseCtx<'a, CoverageState>,
 }
@@ -919,33 +974,18 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
     }
 
     fn visit_try_statement(&mut self, it: &mut TryStatement<'a>) {
-        let has_finalizer = it.finalizer.is_some();
-        self.try_depth += 1;
-        if has_finalizer {
-            self.finally_depth += 1;
-        }
         self.visit_block_statement(&mut it.block);
-        self.try_depth -= 1;
-
         if let Some(handler) = &mut it.handler {
-            if has_finalizer {
-                self.try_depth += 1;
-            }
             walk_mut::walk_catch_clause(self, handler);
-            if has_finalizer {
-                self.try_depth -= 1;
-            }
             if self.track_self {
                 let resume = build_async_catch_resume_stmt(self.names, self.ctx);
                 handler.body.body.insert(0, resume);
             }
         }
-        if has_finalizer {
-            self.finally_depth -= 1;
-        }
-
         if let Some(finalizer) = &mut it.finalizer {
+            let outer = mem::replace(&mut self.in_finalizer, true);
             self.visit_block_statement(finalizer);
+            self.in_finalizer = outer;
             if self.track_self {
                 let resume = build_async_catch_resume_stmt(self.names, self.ctx);
                 finalizer.body.insert(0, resume);
@@ -987,7 +1027,10 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
 
     fn visit_statement(&mut self, it: &mut Statement<'a>) {
         if let Statement::ReturnStatement(ret) = it {
-            let skip_wrap = self.finally_depth > 0
+            // A `finally` block can run while an earlier `return` waits to leave
+            // the label. A second write to the value local would replace the
+            // value of that `return`, so a `finally` block keeps its own.
+            let skip_wrap = self.in_finalizer
                 || ret.argument.as_ref().is_none_or(|arg| cannot_be_promise(arg, true));
             if let Some(arg) = &mut ret.argument {
                 self.visit_expression(arg);
@@ -996,11 +1039,8 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
                 return;
             }
             if let Some(arg) = ret.argument.take() {
-                *it = if self.try_depth == 0 {
-                    build_async_await_return_block(arg, self.names, self.ctx)
-                } else {
-                    build_async_try_return_block(self.fn_id, arg, self.names, self.ctx)
-                };
+                *it = build_async_return_block(arg, self.names, self.ctx);
+                self.has_exit = true;
             }
             return;
         }
@@ -1032,37 +1072,30 @@ fn build_async_catch_resume_stmt<'a>(
     Statement::new_if_statement(SPAN, cond, resume, None, ctx)
 }
 
-/// Build for `return expr` outside a user `try` in an `async` function:
+/// Build for `return expr` in an `async` function:
 /// ```js
 /// {
-///   let cov_r = arg;
-///   if (cov_t !== null && cov_isp(cov_r)) {
-///     return await cov_aw(cov_t, cov_r);
-///   }
+///   cov_r = arg;
+///   if (cov_t !== null && cov_isp(cov_r)) break cov_x;
 ///   return cov_r;
 /// }
 /// ```
-fn build_async_await_return_block<'a>(
+fn build_async_return_block<'a>(
     arg: Expression<'a>,
     names: WallTimeNames<'a>,
     ctx: &mut TraverseCtx<'a, CoverageState>,
 ) -> Statement<'a> {
-    let decl = VariableDeclarator::new(
+    let assign = Statement::new_expression_statement(
         SPAN,
-        BindingPattern::new_binding_identifier(SPAN, names.ret_local, ctx),
-        None,
-        Some(arg),
-        false,
+        Expression::new_assignment_expression(
+            SPAN,
+            AssignmentOperator::Assign,
+            AssignmentTarget::new_assignment_target_identifier(SPAN, names.ret_local, ctx),
+            arg,
+            ctx,
+        ),
         ctx,
     );
-    let let_stmt = Statement::new_variable_declaration(
-        SPAN,
-        VariableDeclarationKind::Let,
-        vec_of(ctx, [decl]),
-        false,
-        ctx,
-    );
-
     let is_sampled = Expression::new_binary_expression(
         SPAN,
         Expression::new_identifier(SPAN, names.local, ctx),
@@ -1082,6 +1115,71 @@ fn build_async_await_return_block<'a>(
         is_thenable,
         ctx,
     );
+    let exit = Statement::new_break_statement(
+        SPAN,
+        Some(LabelIdentifier::new(SPAN, names.exit_label, ctx)),
+        ctx,
+    );
+    let if_stmt = Statement::new_if_statement(SPAN, cond, exit, None, ctx);
+    let return_stmt = Statement::new_return_statement(
+        SPAN,
+        Some(Expression::new_identifier(SPAN, names.ret_local, ctx)),
+        ctx,
+    );
+
+    let block_scope = ctx.create_child_scope_of_current(ScopeFlags::empty());
+    Statement::new_block_statement_with_scope_id(
+        SPAN,
+        vec_of(ctx, [assign, if_stmt, return_stmt]),
+        block_scope,
+        ctx,
+    )
+}
+
+/// Build the body of an `async` function that has a [`build_async_return_block`]:
+/// ```js
+/// let cov_r;
+/// cov_x: {
+///   ...statements;
+///   return;
+/// }
+/// return await cov_aw(cov_t, cov_r);
+/// ```
+///
+/// The `break` runs the same cleanup in the same order as the `return` of the
+/// user: `finally` blocks, iterators and `using` resources. The `await` comes
+/// after that cleanup and outside each user `catch`. The `return` at the end of
+/// the block keeps a body that reaches its end away from the `await`.
+fn build_async_exit<'a>(
+    mut statements: ArenaVec<'a, Statement<'a>>,
+    names: WallTimeNames<'a>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
+) -> ArenaVec<'a, Statement<'a>> {
+    let declarator = VariableDeclarator::new(
+        SPAN,
+        BindingPattern::new_binding_identifier(SPAN, names.ret_local, ctx),
+        None,
+        None,
+        false,
+        ctx,
+    );
+    let value = Statement::new_variable_declaration(
+        SPAN,
+        VariableDeclarationKind::Let,
+        vec_of(ctx, [declarator]),
+        false,
+        ctx,
+    );
+
+    statements.push(Statement::new_return_statement(SPAN, None, ctx));
+    let block_scope = ctx.create_child_scope_of_current(ScopeFlags::empty());
+    let block = Statement::new_block_statement_with_scope_id(SPAN, statements, block_scope, ctx);
+    let labeled = Statement::new_labeled_statement(
+        SPAN,
+        LabelIdentifier::new(SPAN, names.exit_label, ctx),
+        block,
+        ctx,
+    );
 
     let paused = call(
         names.async_return,
@@ -1099,103 +1197,7 @@ fn build_async_await_return_block<'a>(
         Some(Expression::new_await_expression(SPAN, paused, ctx)),
         ctx,
     );
-    let if_scope = ctx.create_child_scope_of_current(ScopeFlags::empty());
-    let consequent = Statement::new_block_statement_with_scope_id(
-        SPAN,
-        vec_of(ctx, [await_return]),
-        if_scope,
-        ctx,
-    );
-    let if_stmt = Statement::new_if_statement(SPAN, cond, consequent, None, ctx);
-
-    let return_stmt = Statement::new_return_statement(
-        SPAN,
-        Some(Expression::new_identifier(SPAN, names.ret_local, ctx)),
-        ctx,
-    );
-
-    let block_scope = ctx.create_child_scope_of_current(ScopeFlags::empty());
-    Statement::new_block_statement_with_scope_id(
-        SPAN,
-        vec_of(ctx, [let_stmt, if_stmt, return_stmt]),
-        block_scope,
-        ctx,
-    )
-}
-
-/// Build for `return expr` inside a user `try ... catch` (without `finally`)
-/// in an `async` function:
-/// ```js
-/// {
-///   let cov_r = arg;
-///   return cov_t === null ? cov_r : cov_atr(id, cov_t, cov_r, cov_t = null);
-/// }
-/// ```
-fn build_async_try_return_block<'a>(
-    fn_id: usize,
-    arg: Expression<'a>,
-    names: WallTimeNames<'a>,
-    ctx: &mut TraverseCtx<'a, CoverageState>,
-) -> Statement<'a> {
-    let decl = VariableDeclarator::new(
-        SPAN,
-        BindingPattern::new_binding_identifier(SPAN, names.ret_local, ctx),
-        None,
-        Some(arg),
-        false,
-        ctx,
-    );
-    let let_stmt = Statement::new_variable_declaration(
-        SPAN,
-        VariableDeclarationKind::Let,
-        vec_of(ctx, [decl]),
-        false,
-        ctx,
-    );
-
-    let unsampled = Expression::new_binary_expression(
-        SPAN,
-        Expression::new_identifier(SPAN, names.local, ctx),
-        BinaryOperator::StrictEquality,
-        Expression::new_null_literal(SPAN, ctx),
-        ctx,
-    );
-    let clear = Expression::new_assignment_expression(
-        SPAN,
-        AssignmentOperator::Assign,
-        AssignmentTarget::new_assignment_target_identifier(SPAN, names.local, ctx),
-        Expression::new_null_literal(SPAN, ctx),
-        ctx,
-    );
-    let settle_call = call(
-        names.async_try_settle,
-        vec_of(
-            ctx,
-            [
-                index_literal(ctx, fn_id),
-                Expression::new_identifier(SPAN, names.local, ctx),
-                Expression::new_identifier(SPAN, names.ret_local, ctx),
-                clear,
-            ],
-        ),
-        ctx,
-    );
-    let cond = Expression::new_conditional_expression(
-        SPAN,
-        unsampled,
-        Expression::new_identifier(SPAN, names.ret_local, ctx),
-        settle_call,
-        ctx,
-    );
-    let return_stmt = Statement::new_return_statement(SPAN, Some(cond), ctx);
-
-    let block_scope = ctx.create_child_scope_of_current(ScopeFlags::empty());
-    Statement::new_block_statement_with_scope_id(
-        SPAN,
-        vec_of(ctx, [let_stmt, return_stmt]),
-        block_scope,
-        ctx,
-    )
+    vec_of(ctx, [value, labeled, await_return])
 }
 
 fn minus_one<'a>(ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
@@ -1392,10 +1394,6 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     let _ = writeln!(
         buf,
         "function {p}_ae(id, s) {{ var now = {p}_now(); if (s.a) {{ s.f += {p}_pop(s.g, now); s.a = false; }} {p}_rec(id, now - s.s, s.f); }}"
-    );
-    let _ = writeln!(
-        buf,
-        "function {p}_atr(id, s, v) {{ var now = {p}_now(); if (s.a) {{ s.f += {p}_pop(s.g, now); s.a = false; }} if ({p}_P && v !== null && typeof v === 'object') {{ try {{ if ({p}_O.getPrototypeOf(v) === {p}_P.prototype && {p}_O.getOwnPropertyNames(v).length === 0 && {p}_O.getOwnPropertySymbols(v).length === 0) {{ return {p}_P.prototype.then.call(v, function (r) {{ {p}_rec(id, {p}_now() - s.s, s.f); return r; }}, function (e) {{ {p}_rec(id, {p}_now() - s.s, s.f); throw e; }}); }} }} catch {{}} }} {p}_rec(id, now - s.s, s.f); return v; }}"
     );
     let _ = writeln!(
         buf,

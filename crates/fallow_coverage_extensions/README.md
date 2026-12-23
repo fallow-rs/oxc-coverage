@@ -98,12 +98,10 @@ function. The list below gives the functions that the extension skips.
 - An `async` function measures `totalMs` until settlement (fulfilled or
   rejected) and excludes awaited idle time from `selfMs`. It preserves return
   values, rejection reasons, and unhandled-rejection events. A sampled call can
-  settle later, so the order of callbacks can change. A returned value whose
-  `then` is a getter ends `totalMs` at the return. A `return` in a
-  `try` statement has two limits. If the statement has a `finally` block, a
-  `return` in its `try` or `catch` block does not extend `totalMs` past that
-  block. In a `try` block without `finally`, only a plain `Promise` extends
-  `totalMs` until settlement.
+  settle later, so the order of callbacks can change. The measurement includes
+  the cleanup of `finally` blocks, iterators and `using` resources, and does not
+  delay it. A `return` in a `finally` block, and a returned value whose `then` is
+  a getter, do not extend `totalMs` until settlement.
 - A non-async function that returns a plain `Promise` can measure `totalMs` until
   settlement. A sampled call then returns a new promise. See
   [Non-async functions that return a `Promise`](#non-async-functions-that-return-a-promise).
@@ -134,6 +132,8 @@ A sampled call measures until settlement when all these conditions are true:
 - The `return` statement is not in the `try` block or the `catch` block of a
   `try` statement that has a `finally` block. A `return` in the `finally` block
   itself can measure until settlement.
+- The `return` statement does not follow a `using` declaration in the same scope,
+  or in a scope around it. The scope of a `for` loop includes its head.
 
 If one of the checks or the `then` call of the helper throws, the call measures
 only until the return.
@@ -144,15 +144,14 @@ The result of the call selects the end of `totalMs`:
 |:-------------------|:---------------|:----------------|
 | A promise that obeys the conditions, fulfilled or rejected | When the settlement callback runs | When the settlement callback runs |
 | A promise that obeys the conditions and never settles | Not applicable | Never |
-| Each other value, such as a custom thenable | When the function returns, after each `finally` block | At the return |
+| Each other value, such as a custom thenable | When the function returns, after each `finally` block and each `using` resource | At the return |
 | A synchronous throw | When the function throws | At the throw |
 
 - `totalMs` starts at the start of the function body, after the default
   parameters. The creation time of a cached promise has no effect.
 - `totalMs` includes the delay between settlement and the settlement callback.
-- The `return` statement selects the measurement before an iterator or a `using`
-  resource closes. If that cleanup throws, the sample still depends on the
-  promise, not on the throw.
+- The `return` statement selects the measurement before an iterator closes. If
+  that close throws, the sample still depends on the promise, not on the throw.
 - `selfMs` is the synchronous time of the call, without nested sampled calls. The
   wait for settlement is not in the `selfMs` of the function or of its caller.
 - The store does not show if a call fulfilled, rejected or threw.
