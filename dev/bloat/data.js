@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797984712624,
+  "lastUpdate": 1797985048512,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "df3d11baed087caa619cd97a1ef3f63cf2767bca",
-          "message": "chore(deps): bump actions/checkout from 6.0.3 to 7.0.0 (#140)\n\nBumps [actions/checkout](https://github.com/actions/checkout) from 6.0.3 to 7.0.0.\n- [Release notes](https://github.com/actions/checkout/releases)\n- [Changelog](https://github.com/actions/checkout/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/actions/checkout/compare/df4cb1c069e1874edd31b4311f1884172cec0e10...9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0)\n\n---\nupdated-dependencies:\n- dependency-name: actions/checkout\n  dependency-version: 7.0.0\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
-          "timestamp": "2026-07-01T11:29:44+02:00",
-          "tree_id": "971d9ce340fdd73ded14a5fa7f3d869e645b89b1",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/df3d11baed087caa619cd97a1ef3f63cf2767bca"
-        },
-        "date": 1782898353698,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86968056,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2939,6 +2910,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 110225384,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71499392,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 74661064,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7a4b2b53bfb97f39030253f59ca0d5aa1362203b",
+          "message": "fix: keep every file in the report tree and gate on the rendered html summary (#416)\n\n* fix(report): keep each coverage key as its own file in the report tree\n\nThe report tree stores files by leaf name and drops empty path segments.\nThe keys /src/x.js and src/x.js therefore gave one node, and the second\nfile replaced the first. The totals and every report lost a file.\n\nThe common prefix also used only the first path as its limit. A shorter\npath, such as a/b next to /a/b/x.js, lost all its segments and its file.\n\nEach key now gives one leaf. Files with the same normalized path get a\nnumber: x.js and x.js (2). The json-summary report applies the same rule\nto files that record the same path.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(cli): judge --fail-under on the summary that the html report shows\n\nThe html reporter remaps a coverage map with inputSourceMap entries and\nthen summarizes it. The CLI summarized the raw map for --fail-under. The\ngate could report 50% for a page that showed 100%.\n\nhtml::write and Format::write_to_dir now return the report tree that the\npages show. The CLI gate reads that tree and does not summarize again.\nwriteHtmlReport of the npm package returns the total metrics of the same\ntree, because summarizeCoverage does not remap.\n\nThe CLI usage text and README state which formats remap.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(report): keep numbered file names unique and in path order\n\nA numbered file could take the name of a subfolder in the same folder.\nThe keys /x.js, x.js and x.js (2)/y.js gave two children with the name\nx.js (2). The number now also skips the names of subfolders.\n\nThe files of a folder now sort by their final name, so x.js (3) follows\nx.js (2).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(reports): reserve the total key of json-summary for the aggregate\n\nA file with the recorded path total gave a second total key. A JSON\nparser keeps the last one, so the file replaced the aggregate. Such a\nfile now gets the key total (2).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T00:13:28Z",
+          "tree_id": "ed042ac8410cdbd528214b7edba5a26d9ad2fa05",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/7a4b2b53bfb97f39030253f59ca0d5aa1362203b"
+        },
+        "date": 1797985047796,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110563960,
             "unit": "bytes"
           },
           {
