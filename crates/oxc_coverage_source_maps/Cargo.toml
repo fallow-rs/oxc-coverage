@@ -4,7 +4,6 @@ version = "0.9.0"
 authors.workspace = true
 edition.workspace = true
 description = "Istanbul-compatible source-map remap for FileCoverage (port of istanbul-lib-source-maps)"
-homepage.workspace = true
 include = ["/README.md", "/src"]
 keywords.workspace = true
 license.workspace = true

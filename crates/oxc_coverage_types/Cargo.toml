@@ -4,7 +4,6 @@ version = "0.4.2"
 authors.workspace = true
 categories = ["development-tools::testing", "data-structures"]
 edition.workspace = true
-homepage.workspace = true
 include = ["/README.md", "/src"]
 keywords.workspace = true
 license.workspace = true

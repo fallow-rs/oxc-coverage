@@ -4,7 +4,6 @@ version = "0.2.0"
 authors.workspace = true
 edition.workspace = true
 description = "Node.js bindings for oxc-coverage-instrument"
-homepage.workspace = true
 keywords.workspace = true
 license.workspace = true
 repository.workspace = true
