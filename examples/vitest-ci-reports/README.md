@@ -19,8 +19,8 @@ reports that a CI system reads, and fails the run under a coverage threshold.
   repository, which most CI services expect.
 
 In this example the `lcov` and `cobertura` reporters are 2.5x to 2.6x faster
-than `istanbul-reports`. The `html` report is slower, because it highlights the
-source code when it writes the report. See the benchmarks in the root README.
+than `istanbul-reports`. See the benchmarks in the root README. The `html` report
+shows the source code without syntax colors.
 
 ## Run
 

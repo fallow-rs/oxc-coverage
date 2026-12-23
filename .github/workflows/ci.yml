@@ -57,8 +57,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # The workspace build enables `html` and `highlight`, because the CLI and
-      # the binding do.
+      # The workspace build enables `html` and `highlight`, because the CLI does.
       - name: Test reports without html
         if: runner.os == 'Linux'
         run: cargo test -p oxc_coverage_reports --all-targets

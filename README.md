@@ -396,8 +396,9 @@ It does not write `clover`, `json`, `teamcity`, `text-lcov`, or `html-spa`.
 **Why use it.** One script writes all the formats from one
 `coverage-final.json`. The `lcov` and `cobertura` reports are 2.5x to 2.6x
 faster than `istanbul-reports`. The `text` reports take about the same time.
-The `html` report is about 32 times slower, because it highlights the source
-code when it writes the pages (see the [benchmarks](#benchmarks-per-component)).
+The `html` report of the npm package shows the source code without syntax
+colors. The command line adds the syntax colors when it writes the pages (see
+the [benchmarks](#benchmarks-per-component)).
 
 **How.**
 
@@ -536,7 +537,7 @@ faster.
 | `json-summary` report | same | 57 | 64 | 0.9x |
 | `lcov` report | same, as `lcovonly` | 200 | 76 | 2.6x |
 | `cobertura` report | same | 257 | 102 | 2.5x |
-| `html` report | same | 249 | 7939 | 0.03x |
+| `html` report, with syntax colors | same | 249 | 7939 | 0.03x |
 
 How to read the slower rows:
 
@@ -546,8 +547,10 @@ How to read the slower rows:
   4018 branches that the instrumenter records.
 - The summary and the `text`, `text-summary`, and `json-summary` reports spend
   most of their time in parsing the coverage JSON, on both sides.
-- The `html` report highlights each source file in Rust when it writes the
-  report. The Istanbul `html` report highlights in the browser.
+- The binding of this run highlighted each source file in Rust for the `html`
+  report, as the command line does. The Istanbul `html` report highlights in the
+  browser. The npm package writes the report without syntax colors, and this
+  table has no time for that.
 
 The Vitest fork took the same time as the Istanbul packages for the summary and
 the reports, within about 4%, so the table leaves it out for these rows.

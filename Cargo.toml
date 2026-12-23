@@ -30,7 +30,7 @@ version = "0.23.0"
 oxc_coverage_instrument = { version = "0.23.0", path = "crates/oxc_coverage_instrument" }
 # Without features here, so a member that cannot carry the html reporter (the
 # WebAssembly binding) does not get it. Members that want html enable the `html`
-# and `highlight` features themselves.
+# feature themselves, and the `highlight` feature for syntax colors.
 oxc_coverage_reports = { version = "0.23.0", path = "crates/oxc_coverage_reports" }
 oxc_coverage_source_maps = { version = "0.23.0", path = "crates/oxc_coverage_source_maps" }
 oxc_coverage_transform = { version = "0.23.0", path = "crates/oxc_coverage_transform" }

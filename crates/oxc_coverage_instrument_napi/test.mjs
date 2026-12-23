@@ -2710,6 +2710,10 @@ globalThis.__result = {
     // The page tree starts at the common path prefix (here `src/`), as in Istanbul.
     assert(existsSync(join(outDir, 'math.js.html')), 'html report writes one page per file');
     assert(existsSync(join(outDir, 'unused.js.html')), 'html report writes one page per file');
+    // The binding has no syntax highlighter, so a source line is escaped text.
+    const page = readFileSync(join(outDir, 'math.js.html'), 'utf8');
+    assert(page.includes('  if (a &gt; b) { return a - b; }'), 'the detail page has the escaped source line');
+    assert(!page.includes('stok-'), 'the detail page has no token spans');
     assert.throws(
       () => writeHtmlReport(coverageJson, outDir, { greenThreshold: 101 }),
       /threshold/,

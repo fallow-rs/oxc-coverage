@@ -24,7 +24,7 @@ prints the check profiles.
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
 | `scripts/check-self-test.sh` | Regression tests of the `check.sh` dispatcher. |
 | `scripts/version.py` | `set <version>` writes the workspace version for the crates, the npm package and its platform packages. `check` fails when one of them has another version, or when the publish list of the release workflow is not complete. `unpublished` selects the crates that a release publishes. |
-| `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that core coverage, the TypeScript strip pass, and the Fallow extensions do not reach each other, and that the transform kernel uses its Oxc crates only. |
+| `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that core coverage, the TypeScript strip pass, and the Fallow extensions do not reach each other, that the transform kernel uses its Oxc crates only, and that the CLI has the syntax highlighter and the npm binding does not. |
 | `scripts/pack-local-package.mjs` | Packs the npm package with the locally built native binary, so a project can install the code of a branch. |
 | `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |
 | `scripts/npm-pack-surface-check.mjs` | File list and metadata check of the npm package and its platform packages. |

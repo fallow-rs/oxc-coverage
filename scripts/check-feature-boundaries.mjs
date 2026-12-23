@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Proves the boundary between core coverage and its optional parts, the
 // TypeScript strip pass and the Fallow extensions, and the dependency set of
-// the transform kernel.
+// the transform kernel. Also proves that the CLI has the syntax highlighter and
+// that the npm binding does not.
 //
 // Three checks run. The manifest check compares the dependencies of the
 // transform kernel with an exact list. The dependency check reads `cargo tree`
@@ -147,6 +148,19 @@ export const DEPENDENCY_RULES = [
     cargoArgs: ['-p', 'oxc_coverage_reports', '--features', 'highlight'],
     required: ['cap-std', ...HIGHLIGHT_CRATES],
     forbidden: [...FALLOW_CRATES, ...INSTRUMENTER_CRATES],
+  },
+  {
+    name: 'npm binding',
+    cargoArgs: ['-p', 'oxc_coverage_instrument_napi'],
+    required: ['cap-std', ...REPORTER_CRATES],
+    forbidden: HIGHLIGHT_CRATES,
+  },
+  {
+    // The CLI has the wall-time extension and not the identity overlay.
+    name: 'CLI',
+    cargoArgs: ['-p', 'oxc_coverage_instrument_cli'],
+    required: ['cap-std', ...HIGHLIGHT_CRATES],
+    forbidden: FALLOW_CRATES,
   },
 ];
 

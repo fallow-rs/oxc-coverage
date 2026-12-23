@@ -132,9 +132,8 @@ The native `lcovonly` writes `anonymous_0` for `(anonymous_0)`, and `-` for a
 branch in code that never ran. The native `json-summary` has no `branchesTrue`
 entry.
 
-`native-html` writes the HTML report of this package, with highlighted syntax.
-It takes much longer than `html`: about 2.6 s against less than
-0.1 s for a project of 81 files.
+`native-html` writes the HTML report of this package. Its source view has no
+syntax colors.
 
 A native report uses `@vitest/istanbul-lib-report` instead, and logs a line, in
 these cases:
@@ -492,11 +491,28 @@ writeHtmlReport(JSON.stringify(coverageMap), 'coverage/html', { rootDir: process
 `summarizeCoverage().total`. Use them for a threshold when the map carries an
 `inputSourceMap`.
 
+The pages show the source code without syntax colors. The html report of the
+`oxc-coverage-instrument` command line has syntax colors.
+
 The html reporter is only in the native bindings. The WebAssembly binding returns
 an error for `writeHtmlReport` and keeps the other reports.
 
 `createReport` and `summarizeCoverage` do not remap. Call `remapCoverageMap`
 first when the map carries an `inputSourceMap`.
+
+## Migration from `0.22`
+
+| Before | After |
+|:-------|:------|
+| `writeHtmlReport` writes source code with syntax colors (`stok-` classes) | `writeHtmlReport` writes source code without syntax colors. The command line writes the report with syntax colors. |
+
+The npm package does not contain the command line.
+[Install it from Git](https://github.com/fallow-rs/oxc-coverage#rust-and-the-command-line),
+then give it the coverage file. `--root` is the directory of your project:
+
+```bash
+oxc-coverage-instrument report --format html --root /repo coverage-final.json --output-dir coverage/
+```
 
 ## Architecture
 
