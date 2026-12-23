@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798062610147,
+  "lastUpdate": 1798069239286,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "ff7e7d0237af8544c98d03b3589a5240f229d425",
-          "message": "feat(napi): expose coverage summaries and the Istanbul reporters (#296)\n\nThe npm package now exports summarizeCoverage, createReport (text,\ntext-summary, json-summary, lcov, cobertura) and writeHtmlReport. The\nhtml reporter is in the native bindings only, so the WebAssembly binding\nstays under its size ceiling.\n\nThe summary now truncates pct to two decimals like istanbul-lib-coverage,\nso json-summary, text and thresholds match Istanbul at a boundary.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
-          "timestamp": "2026-10-22T09:01:07+02:00",
-          "tree_id": "d9ede18e55efefde9c06e475ab7f0197cb8869af",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/ff7e7d0237af8544c98d03b3589a5240f229d425"
-        },
-        "date": 1792652590861,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 97509088,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3369,6 +3340,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 60833056,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ddcd1ed6f1bac23c226e823313ccaa50ce905072",
+          "message": "refactor!: remove wall-time sampling and the function identity overlay (#493)\n\n* refactor!: remove the extension options from the CLI, the npm binding and the HTML report\n\nWall-time sampling and the function identity overlay are not part of\nIstanbul coverage. `@fallow-cli/instrument` has wall-time sampling.\n\nThe command no longer has `--wall-time`, `--wall-time-sample-rate` and\n`--wall-time-file`. The binding no longer has the options `wallTime` and\n`functionIdentityOverlay` and their types. The HTML reporter no longer has\n`WallTimeStore` and `HtmlOptions::with_wall_time`.\n\nBREAKING CHANGE: the options, flags and types above are removed. The README\nof each package has a migration table.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* refactor!: remove the extensions crate and the function identity overlay\n\n`FileCoverage` no longer has `x_fallow_function_map`, so the remap and the\nmerge no longer keep it aligned with `fnMap`. A reader drops the key, as each\nkey that it does not know.\n\nThe extension API keeps its general methods. `coverage_map` and\n`CoverageMapFacts` are removed, because only the overlay used them. A new\ntest proves that an extension can wrap each function body.\n\nNo crate of the workspace enables `ast-api` now. The workspace profiles and\nthe CI jobs name the feature, so they still test the extension API.\n\nBREAKING CHANGE: `FileCoverage::x_fallow_function_map`, `FunctionIdentity`,\n`InstrumentExtension::coverage_map`, `CoverageMapFacts` and the crate\n`fallow_coverage_extensions` are removed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs: describe one product with an experimental extension API\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* perf(source-maps): build no function index for a chunk without functions\n\nThe new test merges a chunk with functions and a chunk without them, in\nboth file orders. The functions and their hits survive.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test: guard the setup hash, moved source positions and the nyc config rule\n\n- The hash of the setup site equals the hash of the runtime coverage object.\n- A statement that an extension moves keeps its original position.\n- An unknown option of the Babel plugin turns `NYC_CONFIG` off, as in\n  `babel-plugin-istanbul`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs: correct the migration text and the contributor commands\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T23:37:41Z",
+          "tree_id": "44241e50647ce6ce029f70a24acb5c9524f2683b",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/ddcd1ed6f1bac23c226e823313ccaa50ce905072"
+        },
+        "date": 1798069238100,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125217192,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53490432,
             "unit": "bytes"
           }
         ]
