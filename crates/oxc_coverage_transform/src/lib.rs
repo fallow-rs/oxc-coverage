@@ -134,7 +134,10 @@ pub use bindings::{CoverageBindings, SetupBindings, djb31_hex};
 pub use hooks::{Admission, TransformHooks};
 pub use metadata::{BranchKind, BranchRecord, CoverageMetadata, FunctionRecord, UnhandledPragma};
 pub use pragma::{IgnoreType, PragmaMap};
-pub use setup::{CoverageJson, SetupInputs, insert_coverage_setup};
+pub use setup::{
+    CoverageJson, SetupInputs, global_object_expression, insert_coverage_setup,
+    program_declares_global_this,
+};
 
 /// State carried through the traverse for coverage instrumentation.
 pub struct CoverageState {

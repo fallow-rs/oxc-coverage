@@ -41,6 +41,7 @@ use std::mem;
 use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
+use oxc_coverage_instrument::{InstrumentExtension, SetupSite, TransformSite};
 use oxc_coverage_transform::CoverageState;
 use oxc_parser::Parser;
 use oxc_span::{SPAN, SourceType, Span};
@@ -51,7 +52,7 @@ use oxc_syntax::operator::{
 use oxc_syntax::scope::ScopeFlags;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
-use crate::instrument::{InstrumentError, InstrumentOptions};
+use crate::options::ExtensionError;
 
 /// Global variable name used to store per-file wall-time aggregates.
 pub const WALL_TIME_VARIABLE: &str = "__fallow_wall_time__";
@@ -80,23 +81,24 @@ impl WallTimeOptions {
     ///
     /// # Errors
     ///
-    /// Returns [`InstrumentError::InvalidWallTimeSampleRate`] when
-    /// `sample_rate` is not finite, outside `(0.0, 1.0]`, or smaller than
-    /// `1 / i32::MAX`.
+    /// Returns [`ExtensionError::InvalidWallTimeSampleRate`] when
+    /// `sample_rate` is not finite, is outside `(0.0, 1.0]`, or has a stride
+    /// above `i32::MAX`. The stride is `1 / sample_rate`, rounded to the nearest
+    /// integer.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "stride is validated finite and within 1.0..=f64::from(i32::MAX)"
     )]
-    fn validated_sample_every(self) -> Result<u32, InstrumentError> {
+    fn validated_sample_every(self) -> Result<u32, ExtensionError> {
         let rate = self.sample_rate;
         if !rate.is_finite() || rate <= 0.0 || rate > 1.0 {
-            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
+            return Err(ExtensionError::InvalidWallTimeSampleRate(rate));
         }
         let max_stride = f64::from(i32::MAX);
         let stride = (1.0 / rate).round();
         if !stride.is_finite() || stride < 1.0 || stride > max_stride {
-            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
+            return Err(ExtensionError::InvalidWallTimeSampleRate(rate));
         }
         Ok(stride as u32)
     }
@@ -114,14 +116,14 @@ const WALL_TIME_BINDING_SUFFIXES: [&str; 22] = [
     "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_i", "_t", "_r",
 ];
 
-/// The wall-time part of the transform hooks: it wraps each eligible function
-/// body once the kernel has placed the function counter.
-///
-/// `wall_time_disabled.rs` defines the same type with empty methods for a
-/// build without the `wall-time` feature.
+/// Wall-time sampling as an extension: it wraps each eligible function body
+/// once the host has placed the function counter, and it inserts the helpers
+/// that the wrappers call.
 pub struct WallTimePass<'a> {
-    /// The helper names. `None` when the caller did not ask for wall-time
-    /// wrappers.
+    /// Integer sampling stride (`1` samples every call, `100` samples 1 in 100).
+    sample_every: u32,
+    /// The helper names. `None` until the host gives the coverage function
+    /// name.
     names: Option<WallTimeNames<'a>>,
     /// The function id of each function body the traverse is in. `None` for a
     /// function with no counter.
@@ -131,22 +133,35 @@ pub struct WallTimePass<'a> {
     pending_arrows: Vec<Option<usize>>,
 }
 
-impl<'a> WallTimePass<'a> {
-    pub fn new(allocator: &'a Allocator, cov_fn_name: &str, enabled: bool) -> Self {
-        Self {
-            names: enabled.then(|| WallTimeNames::new(allocator, cov_fn_name)),
+impl WallTimePass<'_> {
+    /// # Errors
+    ///
+    /// Returns [`ExtensionError::InvalidWallTimeSampleRate`] when the sample
+    /// rate of `options` is invalid.
+    pub fn new(options: WallTimeOptions) -> Result<Self, ExtensionError> {
+        Ok(Self {
+            sample_every: options.validated_sample_every()?,
+            names: None,
             frames: Vec::new(),
             pending_arrows: Vec::new(),
-        }
+        })
+    }
+}
+
+impl<'a> InstrumentExtension<'a> for WallTimePass<'a> {
+    fn reserved_binding_suffixes(&self) -> &'static [&'static str] {
+        &WALL_TIME_BINDING_SUFFIXES
     }
 
-    pub fn enter_function_body(&mut self, function_id: Option<usize>) {
-        if self.names.is_some() {
-            self.frames.push(function_id);
-        }
+    fn begin(&mut self, allocator: &'a Allocator, site: &TransformSite<'_>) {
+        self.names = Some(WallTimeNames::new(allocator, site.coverage_function));
     }
 
-    pub fn exit_function_body(
+    fn enter_function_body(&mut self, function_id: Option<usize>) {
+        self.frames.push(function_id);
+    }
+
+    fn exit_function_body(
         &mut self,
         body: &mut FunctionBody<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
@@ -170,7 +185,7 @@ impl<'a> WallTimePass<'a> {
         }
     }
 
-    pub fn exit_arrow_function_expression(
+    fn exit_arrow_function_expression(
         &mut self,
         arrow: &mut ArrowFunctionExpression<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
@@ -184,71 +199,18 @@ impl<'a> WallTimePass<'a> {
             wrap_body_with_wall_time(body, timed, names, ctx);
         }
     }
-}
 
-/// The values of the coverage setup that the wall-time helpers name.
-#[derive(Clone, Copy)]
-pub struct HelperSite<'s> {
-    /// The file path, matching `globalThis.__coverage__[path].path`.
-    pub path: &'s str,
-    /// The coverage map hash, matching `globalThis.__coverage__[path].hash`.
-    pub coverage_hash: &'s str,
-    /// Per-file coverage function name; wall-time helper names derive from it.
-    pub cov_fn_name: &'s str,
-    /// Number of `fnMap` entries (size of the countdown array).
-    pub function_count: usize,
-}
-
-/// The wall-time entry points of `instrument.rs`. `wall_time_disabled.rs` has
-/// a no-op counterpart of each.
-pub mod hooks {
-    use oxc_allocator::Allocator;
-    use oxc_ast::ast::Program;
-
-    use super::{
-        HelperSite, InstrumentError, InstrumentOptions, WALL_TIME_BINDING_SUFFIXES,
-        WallTimeHelperInputs, insert_wall_time_helpers,
-    };
-
-    /// Reject an invalid [`InstrumentOptions::wall_time`] sample rate.
-    pub fn validate_options(options: &InstrumentOptions) -> Result<(), InstrumentError> {
-        if let Some(wall_time) = options.wall_time {
-            let _ = wall_time.validated_sample_every()?;
-        }
-        Ok(())
-    }
-
-    /// Whether the transform wraps function bodies.
-    pub const fn is_enabled(options: &InstrumentOptions) -> bool {
-        options.wall_time.is_some()
-    }
-
-    /// Helper suffixes that the coverage function name must not collide with.
-    pub const fn reserved_binding_suffixes(options: &InstrumentOptions) -> &'static [&'static str] {
-        if options.wall_time.is_some() { &WALL_TIME_BINDING_SUFFIXES } else { &[] }
-    }
-
-    /// Insert the wall-time helpers into `program.body` at `index` when
-    /// [`InstrumentOptions::wall_time`] is set.
-    ///
-    /// Returns `true` when the option is set. The caller then has a program
-    /// whose semantic data does not describe the wrappers and the helpers.
-    pub fn insert_helpers<'a>(
+    /// Inserts the helpers. The wrappers and the helpers have no semantic
+    /// data, so the result is `true`.
+    fn after_setup(
+        &mut self,
         allocator: &'a Allocator,
         program: &mut Program<'a>,
-        index: usize,
-        options: &InstrumentOptions,
-        site: &HelperSite<'_>,
-    ) -> Result<bool, InstrumentError> {
-        let Some(wall_time) = options.wall_time else { return Ok(false) };
-        let sample_every = wall_time.validated_sample_every()?;
-        insert_wall_time_helpers(
-            allocator,
-            program,
-            index,
-            &WallTimeHelperInputs { site: *site, sample_every },
-        );
-        Ok(true)
+        site: &SetupSite<'_>,
+    ) -> bool {
+        let inputs = WallTimeHelperInputs { site: *site, sample_every: self.sample_every };
+        insert_wall_time_helpers(allocator, program, &inputs);
+        true
     }
 }
 
@@ -1241,35 +1203,32 @@ fn vec_of<'a, T, const N: usize>(
 #[derive(Clone, Copy)]
 struct WallTimeHelperInputs<'a> {
     /// The values of the coverage setup that the helpers name.
-    site: HelperSite<'a>,
+    site: SetupSite<'a>,
     /// Integer sampling stride (`1` samples every call, `100` samples 1 in 100).
     sample_every: u32,
 }
 
-/// Insert the wall-time helpers into `program.body` at `index`, which is the
-/// position after the coverage setup.
+/// Insert the wall-time helpers into `program.body` after the coverage setup.
 ///
 /// The helpers are fixed text apart from the interpolated names and values,
 /// so the function parses that text into the arena of the program. It then
 /// clears every span, because a helper node has no position in the source of
 /// the program and must get no source-map segment.
 ///
-/// The helpers find the global object with a copy of the expression that the
-/// setup uses. That expression reads no name that the program makes unusable.
+/// The helpers get the global object from [`SetupSite::global_object`]. The
+/// text reads it only in an ordinary function that it calls without a receiver.
 ///
-/// The function registers no scope, symbol or reference for the helpers. A
-/// caller that returns semantic data rebuilds it after this call.
+/// The function registers no scope, symbol or reference for the helpers.
 fn insert_wall_time_helpers<'a>(
     allocator: &'a Allocator,
     program: &mut Program<'a>,
-    index: usize,
     inputs: &WallTimeHelperInputs<'_>,
 ) {
     if inputs.site.function_count == 0 {
         return;
     }
-    let global = setup_global_object(program, inputs.site.cov_fn_name).clone_in(allocator);
-    let clock = if program_declares_global_this(&global) {
+    let global = inputs.site.global_object(allocator);
+    let clock = if inputs.site.program_declares_global_this() {
         ClockSource::GlobalObject
     } else {
         ClockSource::GlobalThis
@@ -1279,7 +1238,7 @@ fn insert_wall_time_helpers<'a>(
     debug_assert!(!parsed.diagnostics.has_errors(), "the wall-time helper text parses");
     SpanEraser.visit_program(&mut parsed.program);
     GlobalObjectWriter { allocator, global: &global }.visit_program(&mut parsed.program);
-    let index = index.min(program.body.len());
+    let index = inputs.site.index.min(program.body.len());
     let mut rest = program.body.split_off(index);
     program.body.extend(parsed.program.body);
     program.body.append(&mut rest);
@@ -1314,51 +1273,6 @@ impl<'a> VisitMut<'a> for GlobalObjectWriter<'a, '_> {
     }
 }
 
-/// The initializer of `var coverage` in the coverage function: the expression
-/// that gives the global object.
-///
-/// # Panics
-///
-/// Panics when `program` has no coverage setup.
-fn setup_global_object<'p, 'a>(program: &'p Program<'a>, cov_fn_name: &str) -> &'p Expression<'a> {
-    program
-        .body
-        .iter()
-        .find_map(|statement| match statement {
-            Statement::FunctionDeclaration(function)
-                if function.id.as_ref().is_some_and(|id| id.name == cov_fn_name) =>
-            {
-                function.body.as_ref()
-            }
-            _ => None,
-        })
-        .and_then(|body| {
-            body.statements.iter().find_map(|statement| match statement {
-                Statement::VariableDeclaration(declaration) => declaration
-                    .declarations
-                    .iter()
-                    .find(|declarator| {
-                        declarator.id.get_identifier_name().is_some_and(|name| name == "coverage")
-                    })
-                    .and_then(|declarator| declarator.init.as_ref()),
-                _ => None,
-            })
-        })
-        .expect("the coverage setup declares `var coverage`")
-}
-
-/// True when the program declares `globalThis` at run time. Only then does the
-/// setup read `this` before `global` and `self`, with a `||`.
-fn program_declares_global_this(global: &Expression<'_>) -> bool {
-    match global {
-        Expression::LogicalExpression(_) => true,
-        Expression::ConditionalExpression(chain) => {
-            matches!(chain.alternate, Expression::LogicalExpression(_))
-        }
-        _ => false,
-    }
-}
-
 /// Where the clock helper finds `performance`.
 #[derive(Clone, Copy)]
 enum ClockSource {
@@ -1378,7 +1292,7 @@ enum ClockSource {
 /// phase-locking callers and callees or always sampling the cold first call.
 fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>, clock: ClockSource) -> String {
     let WallTimeHelperInputs {
-        site: HelperSite { path, coverage_hash, cov_fn_name, function_count },
+        site: SetupSite { path, coverage_hash, coverage_function, function_count, .. },
         sample_every,
     } = *inputs;
     let mut text = String::with_capacity(6144);
@@ -1392,7 +1306,7 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>, clock: ClockSource
     let rate_json =
         serde_json::to_string(&effective_rate).expect("serializing a finite f64 is infallible");
     let var = WALL_TIME_VARIABLE;
-    let p = cov_fn_name;
+    let p = coverage_function;
 
     let _ = writeln!(
         buf,

@@ -8,12 +8,15 @@ behavior.
 
 The transform is in `crates/oxc_coverage_transform`. This crate is the adapter:
 the parse, the TypeScript strip, the Istanbul coverage map, the source maps, the
-printer, and the Fallow extensions.
+printer, and the extension API.
 
 - Change the kernel for counter placement, ids, function names, ignore hints, or
   the coverage setup. The kernel returns byte spans and has no Istanbul type.
 - Change `src/adapter.rs` for the conversion of the kernel records and for the
   `TransformHooks` implementation.
+- Change `src/extension.rs` for what an extension can do. Add a method or a fact
+  only when an extension needs it, and describe it without the name of that
+  extension. The crate has no extension of its own.
 
 A kernel change needs the tests of both crates. The conformance suite and the
 snapshots of this crate cover the output of the kernel.
@@ -58,21 +61,24 @@ The default build of this crate is core coverage and the TypeScript strip pass
 `--no-default-features`. Gate a test that uses `InstrumentOptions::typescript`
 or `oxc_transformer` with `#[cfg(feature = "typescript")]`.
 
-The Fallow extensions are behind the `function-identity` and `wall-time`
-features. A workspace command such as `cargo test --workspace` enables both,
-because the CLI and the binding do. Only the feature matrix compiles the core
-build, the default build, each extension alone, `ast-api` without the default
-feature, and `fallow` with `ast-api`. It also proves that the core build does not
-reach an extension dependency and that its binary has no extension text:
+The Fallow extensions are in `crates/fallow_coverage_extensions`, which uses the
+extension API. A change to `src/extension.rs`, or to the order of the calls,
+needs the tests of both crates:
+
+```sh
+cargo test -p oxc_coverage_instrument --features ast-api --test instrument extension
+cargo test -p fallow_coverage_extensions
+```
+
+A workspace command such as `cargo test --workspace` enables `typescript` and
+`ast-api`, because the extensions crate does. Only the feature matrix compiles
+the core build, the default build, and each of them with `ast-api`. It also
+proves that no build of this crate reaches the extensions. For the core build
+and the default build, it proves that the example executable has no wall-time
+helper and no identity prefix:
 
 ```sh
 ./scripts/check.sh feature-matrix
-```
-
-To run the tests of one extension, enable its feature:
-
-```sh
-cargo test -p oxc_coverage_instrument --features wall-time --test instrument wall_time
 ```
 
 After a change that can affect production bundles, prepare the pinned corpus

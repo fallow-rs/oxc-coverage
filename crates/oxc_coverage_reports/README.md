@@ -61,7 +61,8 @@ cargo add oxc_coverage_reports --features highlight
 
 ### Wall-time sections
 
-The HTML report can show the samples that `InstrumentOptions::wall_time` records.
+The HTML report can show the samples of the wall-time extension in
+[`fallow_coverage_extensions`](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md).
 Pass the JSON form of `globalThis.__fallow_wall_time__` with the coverage map of
 the same run:
 

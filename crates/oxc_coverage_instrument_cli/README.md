@@ -57,8 +57,9 @@ the coverage map:
 - An `enum`, or a `namespace` with runtime code, becomes JavaScript code that has
   its own entries.
 
-`--wall-time` and `--wall-time-sample-rate <r>` are the Fallow extension. They add
-per-function wall-time sampling to the output.
+`--wall-time` and `--wall-time-sample-rate <r>` add per-function wall-time
+sampling to the output. This is a Fallow extension from
+[`fallow_coverage_extensions`](../fallow_coverage_extensions/README.md).
 
 Reporting, through the `report` subcommand:
 

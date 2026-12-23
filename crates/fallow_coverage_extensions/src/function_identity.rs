@@ -1,15 +1,24 @@
 //! The `x_fallow_functionMap` overlay: a stable identity for each `fnMap`
 //! entry.
 //!
-//! This module is a Fallow extension. It compiles only with the
-//! `function-identity` feature, which is also the only user of the `sha2`
-//! dependency.
+//! This module is the only user of the `sha2` dependency.
 
 use std::{collections::BTreeMap, fmt::Write};
 
 use sha2::{Digest, Sha256};
 
-use oxc_coverage_types::{FnEntry, FunctionIdentity};
+use oxc_coverage_instrument::CoverageMapFacts;
+use oxc_coverage_types::{FileCoverage, FnEntry, FunctionIdentity};
+
+/// Add the `x_fallow_functionMap` overlay to `coverage_map`.
+///
+/// A composed input source map can fold two functions with different
+/// identities onto one declaration. The merge of a deferred remap drops the
+/// whole overlay for that conflict, and so does this function.
+pub fn add_overlay(coverage_map: &mut FileCoverage, facts: CoverageMapFacts) {
+    coverage_map.x_fallow_function_map = (!facts.conflicting_function_fold)
+        .then(|| build_function_identity_map(&coverage_map.path, &coverage_map.fn_map));
+}
 
 /// Compute the optional `x_fallow_functionMap` overlay from a populated
 /// `fn_map`. Each entry's id is `fallow:fn:<8 hex>` derived from
@@ -32,7 +41,7 @@ use oxc_coverage_types::{FnEntry, FunctionIdentity};
 /// to `instrument()`; consumers that need stable ids across tools must
 /// normalise paths first (`./app.js`, `app.js`, and `/abs/repo/app.js`
 /// all hash differently).
-pub fn build_function_identity_map(
+fn build_function_identity_map(
     path: &str,
     fn_map: &BTreeMap<String, FnEntry>,
 ) -> BTreeMap<String, FunctionIdentity> {

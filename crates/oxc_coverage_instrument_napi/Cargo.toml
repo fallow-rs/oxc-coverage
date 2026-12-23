@@ -27,7 +27,8 @@ doctest = false
 # The npm package is the full distribution: it carries the TypeScript strip pass
 # (`stripTypescript`) and the Fallow extensions (`functionIdentityOverlay`,
 # `wallTime`) next to core coverage.
-oxc_coverage_instrument = { workspace = true, features = ["fallow", "typescript"] }
+fallow_coverage_extensions = { workspace = true }
+oxc_coverage_instrument = { workspace = true, features = ["typescript"] }
 oxc_coverage_reports = { workspace = true }
 oxc_coverage_source_maps = { workspace = true }
 oxc_coverage_types = { workspace = true }

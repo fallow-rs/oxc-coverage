@@ -11,9 +11,9 @@ mod compat_profile;
 mod concise_arrow;
 mod conformance;
 mod conformance_suite;
+#[cfg(feature = "ast-api")]
+mod extension;
 mod fixture_validation;
-#[cfg(feature = "function-identity")]
-mod function_identity_overlay;
 mod function_names;
 mod global_shadow;
 mod if_consequent_location;
@@ -26,5 +26,3 @@ mod typescript_direct;
 #[cfg(feature = "typescript")]
 mod typescript_equivalence;
 mod v8_to_istanbul;
-#[cfg(feature = "wall-time")]
-mod wall_time;

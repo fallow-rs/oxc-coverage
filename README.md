@@ -481,9 +481,11 @@ println!("{}", result.code);
 ```
 
 The default build of `oxc_coverage_instrument` is core coverage and the
-TypeScript strip pass. The Fallow extensions (the function identity overlay and
-wall-time sampling) are Cargo features. See
-[Cargo features](crates/oxc_coverage_instrument/README.md#cargo-features).
+TypeScript strip pass. See
+[Cargo features](crates/oxc_coverage_instrument/README.md#cargo-features). The
+Fallow extensions (the function identity overlay and wall-time sampling) are in
+[`fallow_coverage_extensions`](crates/fallow_coverage_extensions/README.md),
+which is not on crates.io.
 
 The `oxc-coverage-instrument` command instruments files and writes reports. It
 is not on crates.io, so install it from Git. It keeps TypeScript types in its
@@ -646,6 +648,8 @@ node scripts/replacement-benchmarks.mjs --runs=15
 - [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) replaces
   `istanbul-lib-report` and provides a selected set of
   `istanbul-reports`-compatible formats.
+- [`fallow_coverage_extensions`](crates/fallow_coverage_extensions/README.md)
+  adds the Fallow extensions to the instrumenter.
 - `examples/` carries runnable projects for Vitest with TypeScript, Node with
   WebAssembly, and Cloudflare Workers.
 

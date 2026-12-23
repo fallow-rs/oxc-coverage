@@ -65,12 +65,13 @@ need no adjustment.
 | Scopes, symbols, references of generated code | yes | no |
 | Source maps: output map, input-map composition | no | yes |
 | Eager input-map gate (`InputMapCoverage::Compose`) | hook calls only | hook implementation |
-| `x_fallow_functionMap` overlay, wall-time instrumentation | no | yes |
+| Extension API (`InstrumentExtension`) | hook calls only | yes |
 | V8-to-Istanbul conversion | records only | yes |
 
 The kernel is generic over a `TransformHooks` type. With `()`, the compiler
 removes each hook call. The adapter passes one hooks type that holds the eager
-input-map gate and the wall-time wrapper, each only when its option is set.
+input-map gate and the extension of the run. The adapter is generic over the
+extension, and `()` is the run without one.
 
 The kernel is a published crate, so a bundler or a test runner can be its host
 in place of the adapter. Its manifest lists seven Oxc crates and no other
@@ -102,14 +103,16 @@ reporter; the reporting crate implements the formats named below.
 transform kernel below the first row. It replaces no Istanbul package. A host
 that owns the parser and the printer uses it without the other crates.
 
-Two more crates are workspace-local rather than published to crates.io:
+Three more crates are workspace-local rather than published to crates.io:
 [`oxc_coverage_instrument_cli`](crates/oxc_coverage_instrument_cli/README.md)
 ships the `oxc-coverage-instrument` binary, and
 [`oxc_coverage_instrument_napi`](crates/oxc_coverage_instrument_napi/README.md)
 ships the `oxc-coverage-instrument` npm package. The npm package exposes the
 instrumenter, remapping, V8 conversion, summaries, and reporters; the html
 reporter is in the native bindings only, to keep the WebAssembly binding under
-its size ceiling.
+its size ceiling. The third crate,
+[`fallow_coverage_extensions`](crates/fallow_coverage_extensions/README.md),
+holds the Fallow extensions, and the other two use it.
 
 At runtime the crates compose into one pipeline, from source on disk to a
 rendered report.
@@ -167,8 +170,10 @@ consumer that only needs the default path can depend on that one crate.
 
 ## Core Coverage and Extensions
 
-The workspace has two goals. The core build of the instrumenter does not reach
-the dependencies of the extensions, and its binary has no extension text.
+The workspace has two goals. The instrumenter does not reach the extensions or
+their dependencies, and its binary has no code of an extension. The binary does
+have the key `x_fallow_functionMap`, because its serializer writes that field of
+the data model.
 
 - **Core coverage** is the Istanbul and V8 pipeline: instrumentation, the data
   model, source-map remapping, V8 conversion, coverage merging, and the
@@ -176,47 +181,47 @@ the dependencies of the extensions, and its binary has no extension text.
 - **Extensions** add data for the Fallow ecosystem: the `x_fallow_functionMap`
   identity overlay and per-function wall-time sampling.
 
-Cargo features of `oxc_coverage_instrument` set the boundary. The core build is
-the build with `--no-default-features`. The default build adds one optional
-part, the TypeScript strip pass, and no extension.
+The crates set the boundary. `oxc_coverage_instrument` has the extension API
+and no extension. `fallow_coverage_extensions` has the extensions, and it
+depends on the instrumenter. The core build of the instrumenter is the build
+with `--no-default-features`. The default build adds the TypeScript strip pass.
 
-| Feature | Adds | Cost that a core build does not pay |
-|:--------|:-----|:------------------------------------|
-| `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, `DecoratorMode` | The `oxc_transformer` dependency tree. |
-| `function-identity` | `InstrumentOptions::function_identity_overlay` | The `sha2` dependency tree and one hash for each function. |
-| `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, `WALL_TIME_VARIABLE` | The wall-time transform and its helper text. |
-| `fallow` | Both extensions | |
+| Part | Where | Cost that a core build does not pay |
+|:-----|:------|:------------------------------------|
+| TypeScript strip pass | `typescript` feature (default) of `oxc_coverage_instrument` | The `oxc_transformer` dependency tree. |
+| Extension API | `ast-api` feature of `oxc_coverage_instrument` | None. The feature makes items public. |
+| Function identity overlay | `ExtensionOptions::function_identity_overlay` | The `sha2` dependency tree and one hash for each function. |
+| Wall-time sampling | `ExtensionOptions::wall_time` | The wall-time transform and its helper text. |
 
-Each distribution selects its features:
+Each distribution selects its parts:
 
-| Distribution | Instrumenter features | `html` reporter |
-|:-------------|:----------------------|:----------------|
-| `oxc_coverage_instrument` on crates.io | `typescript` by default | Not a dependency |
-| `oxc-coverage-instrument` binary | `typescript`, and `wall-time` for the `--wall-time` flag | With `highlight` |
-| npm package, native bindings | `typescript`, `fallow` | Without `highlight` |
-| npm package, WebAssembly binding | `typescript`, `fallow` | No |
+| Distribution | TypeScript pass | Extensions | `html` reporter |
+|:-------------|:----------------|:-----------|:----------------|
+| `oxc_coverage_instrument` on crates.io | By default | No | Not a dependency |
+| `oxc-coverage-instrument` binary | Yes | Yes, but only wall-time sampling has a flag (`--wall-time`) | With `highlight` |
+| npm package, native bindings | Yes | Yes | Without `highlight` |
+| npm package, WebAssembly binding | Yes | Yes | No |
 
 Four rules keep the boundary.
 
-1. **One gated module for each optional part.** The work of an extension or of
-   the strip pass is in one module, and one `cfg` attribute gates that module:
-   `src/function_identity.rs`, `src/wall_time.rs`, and `src/typescript.rs`. The
-   host files `src/instrument.rs` and `src/adapter.rs` have more `cfg(feature)`
-   call sites. They gate the option fields, the builder methods, and the code
-   that connects a module to the pipeline.
+1. **An extension uses the public API only.** An extension implements
+   `InstrumentExtension`. The host, `src/instrument.rs` and `src/adapter.rs`,
+   calls the methods of the trait. The trait has no method that selects
+   counters, and no name or fact of a specific extension. The host is generic
+   over the extension type, so a run without an extension has no call and no
+   branch for one. The TypeScript strip pass is not an extension: it runs
+   before the instrumentation, in `src/typescript.rs`, which one `cfg` attribute
+   gates. It builds the semantic data, gives it to the transformer, and returns
+   the scoping of the stripped program.
 2. **No extension code in the transform kernel.** `oxc_coverage_transform` has
    no Cargo feature for an extension and no extension text. The kernel calls a
-   `TransformHooks` value, and `src/adapter.rs` passes the calls to the
-   wall-time module through `WallTimePass`. `src/instrument.rs` uses
-   `wall_time_hooks`. A core build compiles `src/wall_time_disabled.rs` in place
-   of `src/wall_time.rs`. That file has the same items with empty bodies. The
-   calls to the wall-time module thus have no `cfg` attribute, and a core build
-   has no wall-time option, branch, or helper text.
+   `TransformHooks` value. `src/adapter.rs` implements it and passes the calls
+   for function bodies to the extension.
 3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
-   not depend on `oxc_coverage_reports`, so a Fallow consumer of the
-   instrumenter does not build a reporter. `oxc_coverage_reports` has no default
-   feature. Its `html` feature adds the HTML reporter and the use of
-   `oxc_coverage_source_maps`. Its `highlight` feature adds the syntax
+   not depend on `oxc_coverage_reports`, and neither does
+   `fallow_coverage_extensions`, so a user of the extensions does not build a
+   reporter. `oxc_coverage_reports` has no default feature. Its `html` feature
+   adds the HTML reporter and the use of `oxc_coverage_source_maps`. Its `highlight` feature adds the syntax
    highlighter to that reporter. The wall-time view of the HTML reporter has no
    gate of its own: each build with the `html` feature contains it.
 4. **The data model has no gate.** `FileCoverage::x_fallow_function_map` and
@@ -229,35 +234,39 @@ Four rules keep the boundary.
    `Option` check for each function and no allocation.
 
 `./scripts/check.sh feature-matrix` checks the dependencies and the binary text.
-It does not check where the code is. It tests and lints the core build, the
-default build, the core build with `ast-api`, and the default build with
-`fallow` and `ast-api`. It lints the core build with each extension alone. The
-`codspeed` feature is not in the matrix: its benchmark target runs only under
-`cargo codspeed`. It then runs `scripts/check-feature-boundaries.mjs`, which
-does three checks:
+It tests and lints the instrumenter in four builds: the core build, the default
+build, and each of them with `ast-api`. It lints the extensions without the
+TypeScript strip pass. The `codspeed` feature is not in the matrix: its
+benchmark target runs only under `cargo codspeed`. It then runs
+`scripts/check-feature-boundaries.mjs`, which does three checks:
 
 - It compares the dependencies in the manifest of the transform kernel with an
   exact list of seven Oxc crates.
 - It reads the normal and build dependencies from `cargo tree` for each
-  feature set. A core build must not reach `sha2` or `oxc_transformer`, and the
-  default build must reach `oxc_transformer`. An extension must not add
-  `oxc_transformer`. No instrumenter build may reach the reporter crate or an
-  `html` dependency. No reporter build may reach the instrumenter. A reporter
-  build without `html` must not reach `oxc_coverage_source_maps`. A reporter
-  build without `highlight` must not reach `syntect` or `two-face`. The npm
-  binding must not reach them, and the CLI must. The transform kernel must not
-  reach a parser, a printer, a source-map library, or another crate of the
-  workspace.
-- It builds the `instrument` example without the default features: with no
-  feature, with `typescript` alone, with each extension alone, and with the
-  `fallow` feature. It searches each executable for text that only one optional
-  part writes. A build with an optional part must contain the text of that
-  part, which proves that the search can find it. No build may contain the text
-  of a part that it did not enable.
+  feature set. No build of the instrumenter may reach
+  `fallow_coverage_extensions` or `sha2`. A core build must not reach
+  `oxc_transformer`, and the default build must reach it. Without default
+  features, the extensions must not reach `oxc_transformer`. Their default
+  `typescript` feature adds it. No instrumenter build may reach the reporter crate
+  or an `html` dependency. No reporter build may reach the instrumenter. A
+  reporter build without `html` must not reach `oxc_coverage_source_maps`. A
+  reporter build without `highlight` must not reach `syntect` or `two-face`. The
+  npm binding must not reach them, and the CLI must. The CLI must also reach
+  `fallow_coverage_extensions`, and it must not reach the npm binding. The
+  transform kernel must not reach a parser, a printer, a source-map library, or
+  another crate of the workspace.
+- It builds the `instrument` example of the instrumenter with no feature and
+  with `typescript` alone, and the `extensions` example of the extensions. It
+  searches each executable for text that only one part writes: the name of the
+  wall-time store (`__fallow_wall_time__`), the prefix of an identity
+  (`fallow:fn:`), and the module of the decorator helpers. A build with a part
+  must contain the text of that part, which proves that the search can find it.
+  No build may contain the text of a part that it does not have. The
+  instrumenter builds with `ast-api` have the dependency check only.
 
-The Binary Size workflow tracks the size of the CLI, of the core example, and
-of the core example with the extensions. Neither example has the TypeScript
-strip pass.
+The Binary Size workflow tracks the size of the CLI, of the core example, and of
+the example of the extensions. Neither example has the TypeScript strip pass, so
+the difference between them is the cost of the extensions.
 
 ## Cross-Cutting Concerns
 

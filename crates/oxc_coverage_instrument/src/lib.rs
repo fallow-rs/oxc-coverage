@@ -41,17 +41,14 @@
 //!
 //! ## Cargo features
 //!
-//! The default build is core coverage and the TypeScript strip pass. It has no
-//! Fallow extension and no `sha2` dependency. Set `default-features = false`
-//! for core coverage alone, without the `oxc_transformer` dependency.
+//! The default build is core coverage and the TypeScript strip pass. Set
+//! `default-features = false` for core coverage alone, without the
+//! `oxc_transformer` dependency.
 //!
 //! | Feature | Adds |
 //! |:--------|:-----|
 //! | `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
-//! | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
-//! | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
-//! | `fallow` | Both extensions. |
-//! | `ast-api` | The experimental host-owned AST entry point. |
+//! | `ast-api` | The experimental host-owned AST entry point and the extension API. |
 //!
 //! A feature adds fields to [`InstrumentOptions`]. Features are additive: the
 //! struct is `#[non_exhaustive]`, so callers build it from
@@ -136,7 +133,7 @@
 //! take precedence; only the `(anonymous_N)` fallback is replaced. Because the
 //! name comes from the callee it is stable across rebuilds, where the
 //! `(anonymous_N)` counter renumbers as unrelated functions are added, which
-//! matters for downstream tools that key function identity on the name.
+//! matters for downstream tools that use the name to find a function again.
 //!
 //! Only the callee is used, never a sibling string argument such as a route
 //! path or a test description: the traversal ancestor for an argument position
@@ -162,34 +159,6 @@
 //! no counter and no other entry of the coverage map. The strict Istanbul
 //! profile ignores it.
 //!
-//! ### Wall-time instrumentation
-//!
-//! With the `wall-time` crate feature, `InstrumentOptions::wall_time` turns on
-//! per-function wall-time sampling. When unset, the instrumenter emits
-//! identical code and coverage maps.
-//!
-//! Each wrapped function checks an inline `Int32Array` countdown. Unsampled
-//! calls do not read a clock or allocate an object. Sampled calls update
-//! `globalThis.__fallow_wall_time__[path]` with monotonic totals keyed by the
-//! `fnMap` ids from `globalThis.__coverage__`:
-//! `{ path, hash, sampleRate, sampleEvery, f: { [id]: { samples, totalMs, selfMs, maxTotalMs, histogram } } }`.
-//!
-//! - **Total time (`totalMs`)**: measures elapsed wall time from entry to
-//!   return or throw. For `async` functions and non-async functions that
-//!   return a native `Promise`, measurement continues until settlement.
-//! - **Self time (`selfMs`)**: measures active synchronous time. It excludes
-//!   nested sampled calls (including cross-file calls) and awaited idle time.
-//!   An `async` function with `for await` or `await using` records `totalMs`
-//!   and `0` `selfMs` to keep the sync stack balanced.
-//! - **Histogram (`histogram`)**: counts sampled calls by total time in 16
-//!   log2 buckets. Bucket `0` counts calls below 0.25 ms, bucket `k` counts
-//!   calls in `[2^(k-3), 2^(k-2))` ms, and bucket `15` counts calls of
-//!   4096 ms or more.
-//! - **Skipped functions**: the instrumenter skips generators (`function*`,
-//!   `async function*`) and pragma-ignored functions. It also skips bodies
-//!   whose top-level function declarations collide with a parameter, a `var`,
-//!   another function declaration, or a direct `eval` call.
-//!
 //! ## References
 //!
 //! - <https://github.com/istanbuljs/istanbuljs/tree/istanbul-lib-instrument-v6.0.3/packages/istanbul-lib-instrument>
@@ -197,8 +166,7 @@
 mod adapter;
 mod coverage_builder;
 mod coverage_json;
-#[cfg(feature = "function-identity")]
-mod function_identity;
+mod extension;
 mod input_source_map;
 mod instrument;
 mod source_text;
@@ -206,23 +174,18 @@ mod source_text;
 mod typescript;
 mod v8_to_istanbul;
 mod vite_code;
-// The wall-time transform is a Fallow extension. A core build compiles the
-// no-op stand-in, so the callers have no `cfg` attribute.
-#[cfg(feature = "wall-time")]
-mod wall_time;
-#[cfg(not(feature = "wall-time"))]
-#[path = "wall_time_disabled.rs"]
-mod wall_time;
 
+#[cfg(feature = "ast-api")]
+pub use extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
 pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
     CompatProfile, InstrumentError, InstrumentOptions, InstrumentResult, InstrumentSourceType,
     instrument,
 };
 #[cfg(feature = "ast-api")]
-pub use instrument::{InstrumentProgramResult, instrument_program};
-#[cfg(feature = "wall-time")]
-pub use instrument::{WALL_TIME_VARIABLE, WallTimeOptions};
+pub use instrument::{
+    InstrumentProgramResult, instrument_program, instrument_program_with, instrument_with,
+};
 pub use oxc_coverage_source_maps::{
     PositionRemapper, RangeEnds, RemapOptions, SourceMapStore, SourceMaps, remap_coverage,
     remap_coverage_map, remap_coverage_to_map,

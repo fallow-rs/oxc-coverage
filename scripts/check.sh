@@ -26,7 +26,7 @@ rust-test               primitive    Full workspace targets
 doc-test                primitive    Workspace documentation tests
 rust-doc                primitive    Documentation warnings
 ast-api                 aggregate    Experimental AST API tests, lint, and docs
-feature-matrix          aggregate    Core, default and extension feature sets, and their boundaries
+feature-matrix          aggregate    Feature sets of the instrumenter, and the core and extension boundaries
 typos                   primitive    Repository spelling
 version-sync            primitive    One version for the crates and npm packages, and release topology
 napi-test               primitive    Native Node binding tests
@@ -217,10 +217,11 @@ check_instrumenter_features() {
 }
 
 # The workspace profiles build the instrumenter with the features that the CLI
-# and the binding enable, so they never compile the core feature set. This
-# profile builds the instrumenter alone: core, the default build, each
-# extension, and all features. It then proves that no feature set reaches a
-# crate or code of the other side.
+# and the extensions enable, so they never compile the core feature set. This
+# profile builds the instrumenter alone: core, the default build, and each of
+# them with `ast-api`. It also builds the extensions without the TypeScript
+# pass. It then proves that no feature set of the instrumenter reaches a crate
+# or code of the extensions.
 run_feature_matrix() {
   require_tool cargo "Install Rust using rustup, including the clippy component."
   require_tool node "Install Node.js 26."
@@ -231,18 +232,15 @@ run_feature_matrix() {
   check_instrumenter_features --no-default-features
   check_instrumenter_features
 
-  local feature
-  for feature in function-identity wall-time; do
-    echo "[check:feature-matrix] cargo clippy -p oxc_coverage_instrument --no-default-features --features $feature --all-targets -- -D warnings"
-    cargo clippy -p oxc_coverage_instrument --no-default-features --features "$feature" --all-targets -- -D warnings
-  done
-
   # `ast-api` without the default feature, so without `oxc_transformer`.
   check_instrumenter_features --no-default-features --features ast-api
 
   # `--all-features` also enables `codspeed`. That feature builds the benchmark
   # target, which runs only under `cargo codspeed`.
-  check_instrumenter_features --features fallow,ast-api
+  check_instrumenter_features --features ast-api
+
+  echo "[check:feature-matrix] cargo clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings"
+  cargo clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings
 
   echo "[check:feature-matrix] node scripts/check-feature-boundaries.mjs"
   node scripts/check-feature-boundaries.mjs

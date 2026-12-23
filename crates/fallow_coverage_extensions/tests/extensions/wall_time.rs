@@ -5,18 +5,19 @@
 
 use std::process::Command;
 
-use oxc_coverage_instrument::{
-    InstrumentError, InstrumentOptions, WALL_TIME_VARIABLE, WallTimeOptions, instrument,
+use fallow_coverage_extensions::{
+    ExtensionError, ExtensionOptions, WALL_TIME_VARIABLE, WallTimeOptions,
 };
+use oxc_coverage_instrument::InstrumentOptions;
 use serde_json::Value;
 
-use crate::common::{assert_reparses, eval_in_node_worker};
+use crate::common::{assert_reparses, eval_in_node_worker, instrument};
 
-fn wall_time(sample_rate: f64) -> InstrumentOptions {
-    InstrumentOptions::default().with_wall_time(Some(WallTimeOptions::new(sample_rate)))
+fn wall_time(sample_rate: f64) -> ExtensionOptions {
+    ExtensionOptions::default().with_wall_time(Some(WallTimeOptions::new(sample_rate)))
 }
 
-fn instrumented(source: &str, filename: &str, options: &InstrumentOptions) -> String {
+fn instrumented(source: &str, filename: &str, options: &ExtensionOptions) -> String {
     let result = instrument(source, filename, options).expect("instrument");
     assert_reparses(&result.code, filename);
     result.code
@@ -48,7 +49,7 @@ fn run_node_isolated_process(code: &str, driver: &str) -> Value {
 }
 
 /// The `fnMap` id string of the function named `name`.
-fn fn_id(source: &str, filename: &str, options: &InstrumentOptions, name: &str) -> String {
+fn fn_id(source: &str, filename: &str, options: &ExtensionOptions, name: &str) -> String {
     let result = instrument(source, filename, options).expect("instrument");
     result
         .coverage_map
@@ -74,12 +75,12 @@ fn assert_approx(actual: f64, expected: f64, label: &str) {
 #[test]
 fn off_by_default_emits_no_wall_time_code() {
     let source = "function f(x) { return x + 1; }\nasync function g(x) { return await x; }";
-    let default_result = instrument(source, "wall_time.js", &InstrumentOptions::default()).unwrap();
-    let none_result =
-        instrument(source, "wall_time.js", &InstrumentOptions::default().with_wall_time(None))
+    let default_result = instrument(source, "wall_time.js", &ExtensionOptions::default()).unwrap();
+    let core_result =
+        oxc_coverage_instrument::instrument(source, "wall_time.js", &InstrumentOptions::default())
             .unwrap();
-    assert_eq!(default_result.code, none_result.code);
-    assert_eq!(default_result.coverage_map_json(), none_result.coverage_map_json());
+    assert_eq!(default_result.code, core_result.code);
+    assert_eq!(default_result.coverage_map_json(), core_result.coverage_map_json());
     assert!(!default_result.code.contains("finally"), "{}", default_result.code);
     assert!(!default_result.code.contains(WALL_TIME_VARIABLE), "{}", default_result.code);
 }
@@ -90,7 +91,7 @@ fn rejects_invalid_sample_rates() {
         let err = instrument("function f() { return 1; }", "wall_time.js", &wall_time(bad))
             .expect_err(&format!("rate {bad} must be rejected"));
         assert!(
-            matches!(err, InstrumentError::InvalidWallTimeSampleRate(_)),
+            matches!(err, ExtensionError::InvalidWallTimeSampleRate(_)),
             "unexpected error for {bad}: {err}"
         );
     }
@@ -643,8 +644,10 @@ async function beta(y) {
   return v + 3;
 }
 ";
-    let options = wall_time(1.0).with_source_map(true);
-    let result = instrument(source, "lines.js", &options).expect("instrument");
+    let options = InstrumentOptions::default().with_source_map(true);
+    let result =
+        fallow_coverage_extensions::instrument(source, "lines.js", &options, &wall_time(1.0))
+            .expect("instrument");
     assert_reparses(&result.code, "lines.js");
     let sm_json = result.source_map.expect("source map");
     let sm = oxc_sourcemap::SourceMap::from_json_string(&sm_json).expect("valid source map");
@@ -750,7 +753,7 @@ console.log(JSON.stringify({{ s1, s2, s3 }}));"
 
 fn same_result_with_and_without_wall_time(source: &str, driver: &str) {
     let plain =
-        run_node(&instrumented(source, "wall_time.js", &InstrumentOptions::default()), driver);
+        run_node(&instrumented(source, "wall_time.js", &ExtensionOptions::default()), driver);
     let timed = run_node(&instrumented(source, "wall_time.js", &wall_time(1.0)), driver);
     assert_eq!(plain, timed, "wall-time changed the result of {source}");
 }
