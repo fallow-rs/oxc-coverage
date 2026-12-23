@@ -31,7 +31,6 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 BENCH_DIR="${ROOT_DIR}/.bench-tmp"
 OXC="${ROOT_DIR}/target/release/oxc-coverage-instrument"
 NAPI_DIR="${ROOT_DIR}/crates/oxc_coverage_instrument_napi"
-LIB_DIR="${ROOT_DIR}/crates/oxc_coverage_instrument"
 RUNS=5
 QUICK=false
 SELF_TEST=false
@@ -81,22 +80,8 @@ build_oxc() {
 }
 
 build_napi() {
-  local node_bin=""
-  local candidate
-  for candidate in "${NAPI_DIR}"/coverage-instrument.*.node; do
-    if [[ -f "$candidate" ]]; then
-      node_bin="$candidate"
-      break
-    fi
-  done
-  local newest_src
-  newest_src=$(find "$LIB_DIR/src" "$NAPI_DIR/src" "$NAPI_DIR/Cargo.toml" "$ROOT_DIR/Cargo.toml" \
-    -type f -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -1)
-  if [[ -z "$node_bin" ]] || [[ -n "$newest_src" && "$newest_src" -nt "$node_bin" ]]; then
-    echo "  building napi bindings (release)..." >&2
-    (cd "$NAPI_DIR" && cargo clean -p oxc_coverage_instrument_napi >/dev/null 2>&1; \
-                      npm run build 2>&1 | tail -1)
-  fi
+  echo "  building napi bindings (release)..." >&2
+  (cd "$NAPI_DIR" && npm run build 2>&1 | tail -1)
 }
 
 # Precise timing via Python (sub-ms accuracy, includes process startup for CLI).
@@ -198,6 +183,13 @@ benchmark_self_test() {
   grep -Fq -- \
     "build --release -p oxc_coverage_instrument_cli --manifest-path $ROOT_DIR/Cargo.toml" \
     "$temp/build.log"
+  # An existing binding can be a debug build, so it must not stop the build.
+  cp "$temp/bin/cargo" "$temp/bin/npm"
+  mkdir "$temp/napi"
+  touch "$temp/napi/coverage-instrument.test.node"
+  BENCH_SELF_BUILD_LOG="$temp/napi.log" NAPI_DIR="$temp/napi" PATH="$temp/bin:$PATH" \
+    build_napi >/dev/null 2>&1
+  [[ "$(cat "$temp/napi.log")" == "run build" ]]
   benchmark_heading >"$temp/heading.log"
   grep -Fq -- "($RUNS runs each, median)" "$temp/heading.log"
   environment_metadata >"$temp/metadata.log"
