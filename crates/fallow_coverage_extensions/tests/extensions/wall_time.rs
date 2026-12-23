@@ -1046,6 +1046,16 @@ fn a_returned_object_keeps_its_identity_and_runs_no_trap() {
     );
 }
 
+/// A `return` in an `async` function calls the own `then` of a promise. An
+/// `await` of the same promise does not.
+#[test]
+fn an_async_return_uses_the_own_then_of_a_promise() {
+    same_result_with_and_without_wall_time(
+        "async function f() { return Object.assign(Promise.resolve('internal'), { then(resolve) { resolve('own'); } }); }",
+        "console.log(JSON.stringify(await f()));",
+    );
+}
+
 #[test]
 fn a_program_can_replace_performance_after_the_setup() {
     for replacement in [
