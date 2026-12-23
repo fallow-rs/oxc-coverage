@@ -4,25 +4,37 @@
 //! trailing directive comment. This module reads that comment and decodes the
 //! inline `data:application/json` form.
 
-fn is_line_terminator(ch: char) -> bool {
-    matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+/// The byte offset at which the last line of `text` starts.
+fn last_line_start(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|&(index, byte)| match byte {
+            b'\n' | b'\r' => true,
+            // U+2028 and U+2029 are `E2 80 A8` and `E2 80 A9` in UTF-8.
+            0xA8 | 0xA9 => bytes[..index].ends_with(&[0xE2, 0x80]),
+            _ => false,
+        })
+        .map_or(0, |(index, _)| index + 1)
 }
 
 /// The URL in the text after `//` of a source map directive. V8 also reads the
 /// older `//@` form and any white space after the marker.
 fn source_mapping_url(comment: &str) -> Option<&str> {
-    let directive = comment.strip_prefix(['#', '@'])?.trim_start();
-    Some(directive.strip_prefix("sourceMappingURL=")?.trim_start())
+    let directive = comment.strip_prefix('#').or_else(|| comment.strip_prefix('@'))?;
+    Some(directive.trim_start().strip_prefix("sourceMappingURL=")?.trim_start())
 }
 
 /// Whether `text` has a character that can end a string, a template literal, or a
 /// block comment.
 fn can_end_enclosing_text(text: &str) -> bool {
-    let mut previous = 0;
-    text.bytes().any(|byte| {
-        let ends = matches!(byte, b'\'' | b'"' | b'`') || (previous == b'*' && byte == b'/');
-        previous = byte;
-        ends
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(index, byte)| match byte {
+        b'\'' | b'"' | b'`' => true,
+        b'/' => bytes[..index].ends_with(b"*"),
+        _ => false,
     })
 }
 
@@ -37,12 +49,7 @@ fn source_mapping_url_trailer(source: &str) -> Option<&str> {
     let mut rest = source;
     loop {
         rest = rest.trim_end();
-        let line_start = rest
-            .char_indices()
-            .rev()
-            .find_map(|(index, ch)| is_line_terminator(ch).then_some(index + ch.len_utf8()))
-            .unwrap_or(0);
-        let (before, line) = rest.split_at(line_start);
+        let (before, line) = rest.split_at(last_line_start(rest));
         let comment = line.trim_start().strip_prefix("//")?;
         if let Some(url) = source_mapping_url(comment) {
             return (!url.is_empty() && !can_end_enclosing_text(url)).then_some(url);
