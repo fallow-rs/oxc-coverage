@@ -969,3 +969,253 @@ fn a_program_can_declare_global_this() {
         }
     }
 }
+
+/// Every global of the host that the helpers read, except the names of the
+/// global object, which [`a_program_can_declare_global_this`] covers.
+const HELPER_GLOBALS: [&str; 8] =
+    ["Object", "Promise", "Symbol", "Math", "Date", "Float64Array", "Int32Array", "performance"];
+
+/// The helpers run before the program body, so a declaration of the program
+/// is in its temporal dead zone, is `undefined`, or is a function.
+#[test]
+fn a_program_can_declare_the_globals_of_the_helpers() {
+    for name in HELPER_GLOBALS {
+        for declaration in [
+            format!("const {name} = 42;"),
+            format!("class {name} {{}}"),
+            format!("var {name} = 42;"),
+            format!("function {name}() {{}}"),
+        ] {
+            let source = format!("{declaration}\nasync function f() {{ return await 'ok'; }}");
+            let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+            let driver = "const value = await f(); \
+                 const file = globalThis.__fallow_wall_time__['wall_time.js']; \
+                 console.log(JSON.stringify([value, Object.values(file.f)[0].samples]));";
+            // A module or a CommonJS file has a scope of its own. The wrapper
+            // gives the same scope, and a `var` in it starts as `undefined`.
+            let wrapped = format!("const f = (function () {{ {code}\nreturn f; }})();");
+            assert_eq!(run_node(&wrapped, driver), serde_json::json!(["ok", 1]), "{declaration}");
+
+            // In a script, a `var` or a function replaces the global.
+            let driver = "const value = await f(); let samples = 0; \
+                 const { f: counts } = globalThis.__fallow_wall_time__['wall_time.js']; \
+                 for (const id in counts) samples += counts[id].samples; \
+                 console.log(`[\"${value}\", ${samples}]`);";
+            assert_eq!(run_node(&code, driver), serde_json::json!(["ok", 1]), "{declaration}");
+        }
+    }
+}
+
+/// The helpers grow the shared stack after the program gave its `var` a value.
+#[test]
+fn a_program_var_does_not_break_the_growth_of_the_stack() {
+    same_result_with_and_without_wall_time(
+        "var Float64Array = 42; function f(n) { return n === 0 ? 'ok' : f(n - 1); }",
+        "console.log(JSON.stringify(f(600)));",
+    );
+}
+
+#[test]
+fn a_returned_object_keeps_its_identity_and_runs_no_trap() {
+    let throwing = "{ get(t, k) { throw new Error('get ' + String(k)); } }";
+    let forward =
+        "{ get(t, k) { const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; } }";
+    for value in [
+        &format!("new Proxy({{}}, {throwing})"),
+        &format!("new Proxy(Promise.resolve(1), {forward})"),
+        "(() => { const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); return proxy; })()",
+        "Object.create(Promise.prototype)",
+        "{ get constructor() { throw new Error('getter'); } }",
+        "Object.assign(Promise.resolve(1), { cancel() {} })",
+        "Object.assign(Promise.resolve(1), { [Symbol('tag')]: 1 })",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("const value = {value}; function f() {{ return value; }}"),
+            "console.log(JSON.stringify(f() === value));",
+        );
+    }
+    // The language reads `then` of a value that an `async` function returns
+    // once, and it runs no `has` trap.
+    same_result_with_and_without_wall_time(
+        "async function f() { return new Proxy({}, { has() { throw new Error('has'); } }); }",
+        "console.log(JSON.stringify(typeof await f()));",
+    );
+    same_result_with_and_without_wall_time(
+        "let reads = 0; async function f() { return new Proxy({}, { get(t, k) { if (k === 'then' && ++reads > 1) throw new Error('second read'); return undefined; } }); }",
+        "console.log(JSON.stringify([typeof await f(), reads]));",
+    );
+}
+
+/// A `return` in an `async` function calls the `then` that a promise has. An
+/// `await` of the same promise can ignore it.
+#[test]
+fn an_async_return_uses_the_then_of_the_value() {
+    for value in [
+        "Object.assign(Promise.resolve('internal'), { then(resolve) { resolve('own'); } })",
+        "Object.setPrototypeOf(Promise.resolve('internal'), { constructor: Promise, then(resolve) { resolve('inherited'); } })",
+        "new Proxy({ then(resolve) { resolve(traps); } }, { getPrototypeOf() { traps++; return null; } })",
+        "{ get then() { if (++reads > 1) throw new Error('second read'); } }",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("let traps = 0, reads = 0; async function f() {{ return {value}; }}"),
+            "const value = await f().then((v) => typeof v === 'object' ? 'object' : v, (e) => e.message); \
+             console.log(JSON.stringify([value, traps, reads]));",
+        );
+    }
+}
+
+#[test]
+fn a_program_can_replace_performance_after_the_setup() {
+    for replacement in [
+        "undefined",
+        "{}",
+        "{ now: null }",
+        "{ now() { return 10; } }",
+        "{ get now() { throw new Error('now'); } }",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("function f() {{ return 1; }} globalThis.performance = {replacement};"),
+            "console.log(JSON.stringify(f()));",
+        );
+    }
+}
+
+/// The function of an `if` with no block assigns the function-scoped name. The
+/// hint keeps the counters from adding the block.
+#[test]
+fn keeps_a_function_declaration_of_an_if_arm_intact() {
+    for arms in
+        ["if (true) function x() { return 2; }", "if (false); else function x() { return 2; }"]
+    {
+        same_result_with_and_without_wall_time(
+            &format!(
+                "function f() {{ function x() {{ return 1; }} /* istanbul ignore next */ {arms} return x(); }}"
+            ),
+            "console.log(JSON.stringify(f()));",
+        );
+    }
+}
+
+/// An initializer gives the name of its variable to an anonymous function. The
+/// type syntax hides the function until a later step removes it.
+#[test]
+fn a_returned_function_with_type_syntax_does_not_move_to_a_variable() {
+    for value in ["(() => 1) as F", "(function () {}) satisfies F", "(class {})!", "<F>(() => 1)"] {
+        for keyword in ["function", "async function"] {
+            let source = format!("{keyword} f() {{ return {value}; }}");
+            let code = instrumented(&source, "wall_time.ts", &wall_time(1.0));
+            assert!(!code.contains("_r = "), "{source}\n{code}");
+        }
+    }
+}
+
+#[test]
+fn a_returned_class_with_a_static_then_method_measures_until_settlement() {
+    let source = "\
+async function f() {
+  return class C { static then(resolve) { setImmediate(() => { busy(25); resolve(1); }); } };
+}";
+    let options = wall_time(1.0);
+    let id = fn_id(source, "wall_time.js", &options, "f");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let data =
+        run_node(&code, &format!("if (await f() !== 1) throw new Error('value'); {PRINT_STORE}"));
+    assert_approx(data["wt"]["f"][&id]["totalMs"].as_f64().unwrap(), 25.0, "f total");
+}
+
+/// Leaving a `for...of` loop closes its iterator, and leaving the scope of a
+/// `using` declaration disposes the resource. Neither waits for the settlement
+/// of the returned promise.
+#[test]
+fn an_async_return_does_not_delay_the_cleanup_of_iterators_and_resources() {
+    let prelude = "\
+const log = [];
+const later = (value) => new Promise((resolve) => setImmediate(() => { log.push('settled'); resolve(value); }));
+const resource = () => ({
+  [Symbol.dispose]() { log.push('cleanup'); },
+  async [Symbol.asyncDispose]() { log.push('cleanup'); },
+});
+function* items() { try { yield 1; } finally { log.push('cleanup'); } }
+async function* asyncItems() { try { yield 1; } finally { log.push('cleanup'); } }";
+    for body in [
+        "for (const x of items()) return later(x);",
+        "for await (const x of asyncItems()) return later(x);",
+        "using r = resource(); return later(1);",
+        "await using r = resource(); return later(1);",
+        "if (true) { using r = resource(); return later(1); }",
+        "for (using r of [resource()]) return later(1);",
+        "for (using r = resource(); ; ) return later(1);",
+        "try { return later(1); } finally { log.push('cleanup'); }",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("{prelude}\nasync function f() {{ {body} }}"),
+            "const value = await f(); if (log[0] !== 'cleanup') throw new Error(log.join()); \
+             console.log(JSON.stringify([value, log]));",
+        );
+    }
+}
+
+/// A `return` in a `finally` block does not change the value of the `return`
+/// that waits for that block, and a `finally` block can cancel a `return`.
+#[test]
+fn an_async_return_keeps_its_value_when_a_finally_block_overrides_a_return() {
+    for (body, expected) in [
+        ("try { return p(1); } finally { a: try { return p(2); } finally { break a; } }", "1"),
+        ("a: try { return p(1); } finally { break a; }", "null"),
+        ("try { return p(1); } finally { return p(2); }", "2"),
+        ("try { for (const x of closeThrows) return p(1); } catch { return p(3); }", "3"),
+    ] {
+        let source = format!(
+            "const p = async (value) => value;\n\
+             const closeThrows = {{ [Symbol.iterator]: () => ({{ next: () => ({{ value: 1, done: false }}), return() {{ throw new Error('close'); }} }}) }};\n\
+             async function f() {{ {body} }}"
+        );
+        let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+        let value = run_node(&code, "console.log(JSON.stringify(await f() ?? null));");
+        assert_eq!(value.to_string(), expected, "{body}");
+    }
+}
+
+#[test]
+fn a_return_measures_its_cleanup_and_its_settlement() {
+    let source = "\
+function* items() { try { yield 1; } finally { busy(15); } }
+async function* asyncItems() { try { yield 1; } finally { await wait(30); } }
+const thenable = { then(resolve) { setImmediate(() => { busy(35); resolve(1); }); } };
+async function loopPromise() { for (const x of [1]) return wait(25, x); }
+async function loopValue(value) { for (const x of items()) return value; }
+async function loopThenable() { for (const x of [1]) return thenable; }
+async function asyncLoop() { for await (const x of asyncItems()) return Promise.resolve(x); }
+async function tryFinally() { try { return wait(25, 1); } finally { busy(15); } }
+function syncResource() {
+  using r = { [Symbol.dispose]() { busy(15); } };
+  return r;
+}
+function returnBeforeResource() {
+  if (true) return wait(25, 1);
+  using r = null;
+}";
+    let options = wall_time(1.0);
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let data = run_node(
+        &code,
+        &format!(
+            "for (const f of [loopPromise, loopThenable, asyncLoop, tryFinally, returnBeforeResource]) \
+             if (await f() !== 1) throw new Error(f.name); \
+             await loopValue(1); syncResource(); {PRINT_STORE}"
+        ),
+    );
+    for (name, total, own) in [
+        ("loopPromise", 25.0, 0.0),
+        ("loopValue", 15.0, 15.0),
+        ("loopThenable", 35.0, 0.0),
+        ("asyncLoop", 30.0, 0.0),
+        ("tryFinally", 40.0, 15.0),
+        ("syncResource", 15.0, 0.0),
+        ("returnBeforeResource", 25.0, 0.0),
+    ] {
+        let entry = &data["wt"]["f"][&fn_id(source, "wall_time.js", &options, name)];
+        assert_approx(entry["totalMs"].as_f64().unwrap(), total, &format!("{name} total"));
+        assert_approx(entry["selfMs"].as_f64().unwrap(), own, &format!("{name} self"));
+    }
+}

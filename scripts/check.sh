@@ -17,11 +17,11 @@ USAGE
 }
 
 list_profiles() {
+  # The dispatcher calls run_<profile>, with each hyphen as an underscore.
   cat <<'PROFILES'
 fmt                     primitive    Rust formatting
 clippy                  primitive    Strict workspace linting
 rust-check              primitive    Workspace compilation
-rust-test-fast          primitive    Workspace default tests
 rust-test               primitive    Full workspace targets
 doc-test                primitive    Workspace documentation tests
 rust-doc                primitive    Documentation warnings
@@ -52,11 +52,21 @@ vitest-verify           primitive    Vitest TypeScript coverage assertions
 actionlint              primitive    GitHub Actions syntax
 zizmor                  primitive    GitHub Actions security
 commitlint              primitive    Conventional branch commits
-self-test               primitive    Verification runner regression tests
+script-tests            aggregate    Tests of the helper scripts
 rust                    aggregate    Rust format, lint, tests, and docs
 pre-push                aggregate    Fast hook checks with optional typos and tests
 all-local               aggregate    Every host-reproducible verification profile
 PROFILES
+}
+
+is_profile() {
+  local name
+  while read -r name _; do
+    if [ "$name" = "$1" ]; then
+      return 0
+    fi
+  done < <(list_profiles)
+  return 1
 }
 
 die() {
@@ -164,12 +174,6 @@ run_rust_check() {
   require_tool cargo "Install Rust using rustup."
   echo "[check:rust-check] cargo check --workspace"
   cargo check --workspace
-}
-
-run_rust_test_fast() {
-  require_tool cargo "Install Rust using rustup."
-  echo "[check:rust-test-fast] cargo test --workspace"
-  cargo test --workspace
 }
 
 run_rust_test() {
@@ -312,9 +316,17 @@ run_istanbul_diff_profile() {
   node scripts/istanbul-diff.mjs "--profile=$profile"
 }
 
-run_istanbul_diff() {
+run_istanbul_diff_strict() {
   run_istanbul_diff_profile strict
+}
+
+run_istanbul_diff_default() {
   run_istanbul_diff_profile default
+}
+
+run_istanbul_diff() {
+  run_istanbul_diff_strict
+  run_istanbul_diff_default
 }
 
 run_prepare_package_surface() {
@@ -477,9 +489,18 @@ run_commitlint() {
   npm run commitlint -- --from origin/main --to HEAD
 }
 
-run_self_test() {
-  echo "[check:self-test] ./scripts/check-self-test.sh"
-  ./scripts/check-self-test.sh
+run_script_tests() {
+  require_tool node "Install Node.js 26."
+  echo "[check:script-tests] ./scripts/tests/stale-napi-artifact.test.sh"
+  ./scripts/tests/stale-napi-artifact.test.sh
+  echo "[check:script-tests] ./scripts/tests/prepare-package-surface.test.sh"
+  ./scripts/tests/prepare-package-surface.test.sh
+  echo "[check:script-tests] ./scripts/benchmark-comparison.sh --self-test"
+  ./scripts/benchmark-comparison.sh --self-test
+  echo "[check:script-tests] node --test scripts/tests/real-world-corpus.test.mjs"
+  node --test scripts/tests/real-world-corpus.test.mjs
+  echo "[check:script-tests] node scripts/npm-pack-surface-check.test.mjs"
+  node scripts/npm-pack-surface-check.test.mjs
 }
 
 run_rust() {
@@ -506,17 +527,16 @@ print_ci_only() {
 [check:all-local] Not run locally by this profile:
   CI-only: OS and target matrices, MSRV, clean-worktree validation, WASM builds and tests, native-vs-WASM parity, example platform smokes, coverage generation and upload, release publication
   Action-owned: crate-ci typos and cargo-deny-action
-  Workflow-owned: artifact uploads, caches, permissions, job aggregation, commit messages, and issue-link policy
+  Workflow-owned: artifact uploads, caches, permissions, job aggregation, and commit messages
 CI_ONLY
 }
 
 run_all_local() {
-  run_self_test
+  run_script_tests
   run_rust
   run_ast_api
   run_feature_matrix
   run_rust_check
-  run_rust_test_fast
   run_typos
   run_version_sync
   run_napi_test
@@ -544,46 +564,14 @@ cd "$ROOT"
 
 profile="${1:-}"
 case "$profile" in
-  -h|--help) usage ;;
-  --list) list_profiles ;;
-  fmt) run_fmt ;;
-  clippy) run_clippy ;;
-  rust-check) run_rust_check ;;
-  rust-test-fast) run_rust_test_fast ;;
-  rust-test) run_rust_test ;;
-  doc-test) run_doc_test ;;
-  rust-doc) run_rust_doc ;;
-  ast-api) run_ast_api ;;
-  feature-matrix) run_feature_matrix ;;
-  typos) run_typos ;;
-  version-sync) run_version_sync ;;
-  napi-test) run_napi_test ;;
-  wasi-shim-test) run_wasi_shim_test ;;
-  browser-loader-test) run_browser_loader_test ;;
-  istanbul-diff-strict) run_istanbul_diff_profile strict ;;
-  istanbul-diff-default) run_istanbul_diff_profile default ;;
-  istanbul-diff) run_istanbul_diff ;;
-  prepare-package-surface) run_prepare_package_surface ;;
-  package-surface) run_package_surface ;;
-  audit) run_audit ;;
-  shear) run_shear ;;
-  inspector-smoke) run_inspector_smoke ;;
-  v8-branch-parity) run_v8_branch_parity ;;
-  real-world-output) run_real_world_output ;;
-  real-world-parity) run_real_world_parity ;;
-  compose-real-map-parity) run_compose_real_map_parity ;;
-  real-world-gates) run_real_world_gates ;;
-  istanbul-upstream) run_istanbul_upstream ;;
-  vitest-typecheck) run_vitest_typecheck ;;
-  vitest-coverage) run_vitest_coverage ;;
-  vitest-verify) run_vitest_verify ;;
-  actionlint) run_actionlint ;;
-  zizmor) run_zizmor ;;
-  commitlint) run_commitlint ;;
-  self-test) run_self_test ;;
-  rust) run_rust ;;
-  pre-push) run_pre_push ;;
-  all-local) run_all_local ;;
+  -h|--help) usage; exit ;;
+  --list) list_profiles; exit ;;
   "") usage >&2; exit 2 ;;
-  *) echo "Unknown profile: $profile" >&2; usage >&2; exit 2 ;;
 esac
+
+if ! is_profile "$profile"; then
+  echo "Unknown profile: $profile" >&2
+  usage >&2
+  exit 2
+fi
+"run_${profile//-/_}"

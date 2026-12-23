@@ -11,12 +11,11 @@ use oxc_syntax::scope::ScopeId;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
 use super::counters::{
-    CounterKind, CounterType, PendingInsertion, build_counter_stmt, build_counter_stmt_in,
+    CounterKind, PendingInsertion, WrapTime, build_counter_stmt, build_counter_stmt_in,
     prepend_counter, wrap_in_block_with_counters,
 };
 use super::coverage_map::is_synthetic_span;
 use super::hooks::TransformHooks;
-use super::ignore::consume_value_pragma;
 use super::{CoverageState, CoverageTransform};
 
 impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
@@ -33,7 +32,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Istanbul builds a new `return` for a concise arrow body, and that
         // statement has no comments. A pragma at the start of the body
         // belongs to the expression, so the wrapper statement never reads it.
-        let has_pragma = !self.is_concise_arrow_body_statement(ctx)
+        let is_unvisited = self.options.istanbul_compat && is_unvisited_statement(stmt);
+        let has_pragma = !is_unvisited
+            && !self.is_concise_arrow_body_statement(ctx)
             && ctx.state.pragmas.ignores_statement(span.start);
         let has_ignore_next = !is_injected && (has_pragma || self.is_in_ignored_if_arm(span));
         self.ignored_stmt_stack.push(has_ignore_next);
@@ -51,12 +52,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             self.skip_next = false;
             return;
         }
-        if let Some(stmt_id) = self.add_statement(span) {
-            self.pending_insertions.push(PendingInsertion {
-                target_start: span.start,
-                counter_id: stmt_id,
-                counter_type: CounterType::Statement,
-            });
+        if let Some(stmt_id) = self.add_statement(span, &ctx.state.pragmas) {
+            self.pending_insertions
+                .push(PendingInsertion { target_start: span.start, statement_id: stmt_id });
         }
     }
 
@@ -120,8 +118,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             let span = stmt.span();
             if let Some(insertions) = insertions_by_target.remove(&span.start) {
                 for pending in insertions {
-                    rebuilt
-                        .push(build_counter_stmt(CounterKind::from_pending(cov_fn, &pending), ctx));
+                    let kind = CounterKind::stmt(cov_fn, pending.statement_id);
+                    rebuilt.push(build_counter_stmt(kind, ctx));
                 }
             }
             rebuilt.push(stmt);
@@ -136,22 +134,13 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         decl: &mut VariableDeclarator<'arena>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
-        // If the enclosing declaration is ignored, skip both the statement
-        // counter wrap and any inner function counter. Set `skip_next` so the
-        // inner arrow/function hook consumes it.
-        if self.skip_current_var_decl {
-            if matches!(
-                decl.init.as_ref().map(Expression::without_parentheses),
-                Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
-            ) {
-                self.skip_next = true;
-            }
+        if self.in_ignored_subtree() {
             return;
         }
-
         if let Some(init) = &decl.init {
             let name = decl.id.get_binding_identifier().map(|id| id.name.to_string());
-            self.infer_name_for_value(init, name);
+            let value = lowered_namespace_export_rhs(init).unwrap_or(init);
+            self.infer_name_for_value(value, name);
         }
 
         // istanbul-lib-instrument's `coverVariableDeclarator` calls
@@ -159,7 +148,20 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // the init as `(++cov.s[N], init)` and a declarator without an init
         // (`let x;`) gets no statement counter.
         let Some(init) = decl.init.as_mut() else { return };
-        if self.in_ignored_subtree() {
+        // The strip pass lowers `export const a = b` in a namespace to
+        // `const a = _N.a = b`. The counter goes to `b`, which is in the
+        // source. JavaScript gives no name to a function in a member
+        // assignment, so the wrap cannot remove a name.
+        if let Some(rhs) = lowered_namespace_export_rhs_mut(init) {
+            let wrapper = self.pre_expanded_arrows.type_wrapper(rhs.without_parentheses().span());
+            ctx.state.pragmas.consume_value(rhs, wrapper);
+            let value_span = self.pre_expanded_arrows.source_span(rhs);
+            if !is_synthetic_span(value_span)
+                && let Some(stmt_id) = self.add_statement(value_span, &ctx.state.pragmas)
+            {
+                let kind = CounterKind::stmt(self.cov_fn, stmt_id);
+                prepend_counter(rhs, kind, ctx);
+            }
             return;
         }
         // The sequence-expression wrap `(++s, fn)` defeats NamedEvaluation, so
@@ -179,27 +181,28 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Istanbul wraps the init with `replaceWith`, which moves its comments
         // to the wrapper. Only the hoisted counter leaves the init in place.
         if hoist_target_start.is_none() {
-            consume_value_pragma(init, &mut ctx.state.pragmas);
+            let wrapper = self.pre_expanded_arrows.type_wrapper(init.without_parentheses().span());
+            ctx.state.pragmas.consume_value(init, wrapper);
         }
         // Babel drops parentheses from the AST, so istanbul records `x = (a, b)`
         // as `a, b`. Oxc keeps them as a node; every location strips them.
-        let init_span = init.without_parentheses().span();
+        // A TypeScript wrapper such as `x as T` is part of the location.
+        let init_span = self.pre_expanded_arrows.source_span(init);
         if is_synthetic_span(init_span) {
             return;
         }
 
         if let Some(hoist_target_start) = hoist_target_start {
-            if let Some(stmt_id) = self.add_statement(init_span) {
+            if let Some(stmt_id) = self.add_statement(init_span, &ctx.state.pragmas) {
                 self.pending_insertions.push(PendingInsertion {
                     target_start: hoist_target_start,
-                    counter_id: stmt_id,
-                    counter_type: CounterType::Statement,
+                    statement_id: stmt_id,
                 });
             }
             return;
         }
 
-        if let Some(stmt_id) = self.add_statement(init_span) {
+        if let Some(stmt_id) = self.add_statement(init_span, &ctx.state.pragmas) {
             prepend_counter(init, CounterKind::stmt(self.cov_fn, stmt_id), ctx);
         }
     }
@@ -212,13 +215,18 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
     }
 
-    /// Wrap a loop or `with` body that is not a block in a block that holds
-    /// its pending counters. `parent` is the scope of the loop or `with`
-    /// statement when it has one. `None` is the current scope of the
+    /// Wrap a loop body, a `with` body or an `if` arm that is not a block in a
+    /// block that holds its pending counters. `parent` is the scope of the loop
+    /// or `with` statement when it has one. `None` is the current scope of the
     /// traversal.
+    ///
+    /// `owner_start` is the start of the statement that holds `body`. A host
+    /// can give both the same start. The pending counter at that start can
+    /// then be the one of the owner, so it stays before the owner.
     pub(super) fn inject_pending_counters_into_statement_child(
         &mut self,
         body: &mut Statement<'arena>,
+        owner_start: u32,
         parent: Option<ScopeId>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
@@ -227,7 +235,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
 
         let span = body.span();
-        if is_synthetic_span(span) {
+        if is_synthetic_span(span) || span.start == owner_start {
             return;
         }
 
@@ -238,12 +246,19 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
 
         let cov_fn = self.cov_fn;
-        wrap_in_block_with_counters(body, parent, ctx, |scope, stmts, ctx| {
-            for insertion in pending {
-                let kind = CounterKind::from_pending(cov_fn, &insertion);
-                stmts.push(build_counter_stmt_in(kind, scope, ctx));
-            }
-        });
+        let parent = parent.unwrap_or_else(|| ctx.current_scope_id());
+        wrap_in_block_with_counters(
+            body,
+            parent,
+            WrapTime::AfterTraversal,
+            ctx,
+            |scope, stmts, ctx| {
+                for insertion in pending {
+                    let kind = CounterKind::stmt(cov_fn, insertion.statement_id);
+                    stmts.push(build_counter_stmt_in(kind, scope, ctx));
+                }
+            },
+        );
     }
 }
 
@@ -283,9 +298,61 @@ pub fn is_container_statement(stmt: &Statement<'_>) -> bool {
             // Both stay containers, as the single node was.
             | Statement::TSExternalModuleDeclaration(_)
             | Statement::TSNamespaceDeclaration(_)
+            | Statement::TSGlobalDeclaration(_)
             | Statement::TSImportEqualsDeclaration(_)
             | Statement::TSExportAssignment(_)
             | Statement::TSNamespaceExportDeclaration(_)
+    )
+}
+
+/// Return the right-hand side of a synthetic member assignment generated when
+/// the TypeScript strip pass lowers `export const a = b` inside a namespace to
+/// `const a = _N.a = b`.
+fn lowered_namespace_export_rhs<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    match expr {
+        Expression::AssignmentExpression(assignment)
+            if is_synthetic_span(assignment.span)
+                && assignment.operator == AssignmentOperator::Assign
+                && matches!(
+                    &assignment.left,
+                    AssignmentTarget::StaticMemberExpression(member)
+                        if is_synthetic_span(member.span)
+                ) =>
+        {
+            Some(&assignment.right)
+        }
+        _ => None,
+    }
+}
+
+/// Mutable variant of [`lowered_namespace_export_rhs`].
+fn lowered_namespace_export_rhs_mut<'a, 'b>(
+    expr: &'b mut Expression<'a>,
+) -> Option<&'b mut Expression<'a>> {
+    match expr {
+        Expression::AssignmentExpression(assignment)
+            if is_synthetic_span(assignment.span)
+                && assignment.operator == AssignmentOperator::Assign
+                && matches!(
+                    &assignment.left,
+                    AssignmentTarget::StaticMemberExpression(member)
+                        if is_synthetic_span(member.span)
+                ) =>
+        {
+            Some(&mut assignment.right)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the statement can hold counted code, but is a type that istanbul
+/// does not visit. A pragma before it has no effect in istanbul.
+const fn is_unvisited_statement(stmt: &Statement<'_>) -> bool {
+    matches!(
+        stmt,
+        Statement::TSEnumDeclaration(_)
+            | Statement::TSNamespaceDeclaration(_)
+            | Statement::TSExportAssignment(_)
     )
 }
 

@@ -137,7 +137,7 @@ pub fn insert_coverage_setup<'a>(
     let mut builder = SetupBuilder::new(&nodes, scoping);
     builder.coverage_function(bindings.coverage_function, inputs, &mut body);
     if let Some(truthy) = bindings.truthy {
-        builder.truthy_helper(truthy.helper, truthy.temp, bindings.coverage_function, &mut body);
+        body.push(builder.truthy_helper(truthy, bindings.coverage_function));
     }
     if let Some(helper) = bindings.optional_chain {
         body.push(builder.optional_chain_helper(helper, bindings.coverage_function));
@@ -556,49 +556,104 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     /// The truthy-value helper. It counts a value that is truthy and, as in
     /// Istanbul, not trivial: not an empty array and not an empty plain
     /// object. An object that is not plain, such as a class instance, always
-    /// counts.
+    /// counts. Uses `Object.keys` so getters do not run, keeps `val` local so
+    /// re-entrant proxy traps keep the outer value, and catches traps that
+    /// throw.
     fn truthy_helper(
         &mut self,
         helper: Binding<'a>,
-        temp: Binding<'a>,
         coverage_function: Binding<'a>,
-        out: &mut ArenaVec<'a, Statement<'a>>,
-    ) {
+    ) -> Statement<'a> {
         let n = self.nodes;
-        out.push(n.var(temp, None));
-
         let scope = self.scope(self.root, ScopeFlags::Function);
         let val = self.local("val", scope);
         let id = self.local("id", scope);
         let idx = self.local("idx", scope);
+        let count = self.local("count", scope);
 
-        let mut body = ArenaVec::with_capacity_in(3, &n.ast);
-        let temp_target = self.write_target(temp, scope);
-        body.push(n.assign(temp_target, self.read(val, scope)));
+        let outer_scope = self.scope(scope, ScopeFlags::empty());
+        let mut outer_body = ArenaVec::with_capacity_in(3, &n.ast);
+        outer_body.push(n.var(count, Some(Expression::new_boolean_literal(SPAN, true, &n.ast))));
 
-        let is_array = n.member(self.array_constructor(scope), "isArray");
-        let not_array = n.not(n.call(is_array, [self.read(temp, scope)]));
-        let length = n.member(self.read(temp, scope), "length");
-        let filled_array = n.logical(not_array, LogicalOperator::Or, length);
+        let typeof_val = Expression::new_unary_expression(
+            SPAN,
+            UnaryOperator::Typeof,
+            self.read(val, outer_scope),
+            &n.ast,
+        );
+        let is_object = n.binary(typeof_val, BinaryOperator::StrictEquality, n.string("object"));
+        outer_body.push(self.if_then(is_object, outer_scope, |this, obj_scope| {
+            this.truthy_object_check(val, count, obj_scope)
+        }));
 
-        let get_prototype = n.member(self.object_constructor(scope), "getPrototypeOf");
-        let prototype = n.call(get_prototype, [self.read(temp, scope)]);
-        let object_prototype = n.member(self.object_constructor(scope), "prototype");
-        let not_plain = n.binary(prototype, BinaryOperator::StrictInequality, object_prototype);
-        let values = n.member(self.object_constructor(scope), "values");
-        let values = n.call(values, [self.read(temp, scope)]);
-        let value_count = n.member(values, "length");
-        let filled_object = n.logical(not_plain, LogicalOperator::Or, value_count);
-
-        let truthy = n.logical(self.read(temp, scope), LogicalOperator::And, filled_array);
-        let test = n.logical(truthy, LogicalOperator::And, filled_object);
-        body.push(self.if_then(test, scope, |this, block| {
+        let should_count = self.read(count, outer_scope);
+        outer_body.push(self.if_then(should_count, outer_scope, |this, block| {
             let slot = this.read(idx, block);
             this.helper_counter(coverage_function, "bT", id, slot, block)
         }));
-        body.push(n.return_value(self.read(temp, scope)));
 
-        out.push(n.function_declaration(helper, scope, &[val, id, idx], body));
+        let outer_block =
+            Statement::new_block_statement_with_scope_id(SPAN, outer_body, outer_scope, &n.ast);
+        let outer_if =
+            Statement::new_if_statement(SPAN, self.read(val, scope), outer_block, None, &n.ast);
+
+        let mut body = ArenaVec::with_capacity_in(2, &n.ast);
+        body.push(outer_if);
+        body.push(n.return_value(self.read(val, scope)));
+
+        n.function_declaration(helper, scope, &[val, id, idx], body)
+    }
+
+    /// `try { if (Array.isArray(val)) { count = val.length > 0; } else if
+    /// (Object.getPrototypeOf(val) === Object.prototype) { count =
+    /// Object.keys(val).length > 0; } } catch {}`
+    fn truthy_object_check(
+        &mut self,
+        val: Binding<'a>,
+        count: Binding<'a>,
+        obj_scope: ScopeId,
+    ) -> Statement<'a> {
+        let n = self.nodes;
+        let try_scope = self.scope(obj_scope, ScopeFlags::empty());
+        let is_array = n.member(self.array_constructor(try_scope), "isArray");
+        let is_array_call = n.call(is_array, [self.read(val, try_scope)]);
+
+        let array_scope = self.scope(try_scope, ScopeFlags::empty());
+        let array_len = n.member(self.read(val, array_scope), "length");
+        let mut array_body = ArenaVec::with_capacity_in(1, &n.ast);
+        array_body.push(n.assign(self.write_target(count, array_scope), array_len));
+        let array_block =
+            Statement::new_block_statement_with_scope_id(SPAN, array_body, array_scope, &n.ast);
+
+        let get_proto = n.member(self.object_constructor(try_scope), "getPrototypeOf");
+        let proto = n.call(get_proto, [self.read(val, try_scope)]);
+        let obj_proto = n.member(self.object_constructor(try_scope), "prototype");
+        let is_plain = n.binary(proto, BinaryOperator::StrictEquality, obj_proto);
+        let plain_if = self.if_then(is_plain, try_scope, |this, plain_scope| {
+            let keys = n.member(this.object_constructor(plain_scope), "keys");
+            let keys_call = n.call(keys, [this.read(val, plain_scope)]);
+            let keys_len =
+                n.binary(n.member(keys_call, "length"), BinaryOperator::GreaterThan, n.number(0.0));
+            n.assign(this.write_target(count, plain_scope), keys_len)
+        });
+
+        let if_branch =
+            Statement::new_if_statement(SPAN, is_array_call, array_block, Some(plain_if), &n.ast);
+        let mut try_body = ArenaVec::with_capacity_in(1, &n.ast);
+        try_body.push(if_branch);
+        let try_block = BlockStatement::boxed_with_scope_id(SPAN, try_body, try_scope, &n.ast);
+
+        let catch_scope = self.scope(obj_scope, ScopeFlags::CatchClause);
+        let catch_body_scope = self.scope(catch_scope, ScopeFlags::empty());
+        let catch_block = BlockStatement::boxed_with_scope_id(
+            SPAN,
+            ArenaVec::new_in(&n.ast),
+            catch_body_scope,
+            &n.ast,
+        );
+        let handler =
+            CatchClause::boxed_with_scope_id(SPAN, None, catch_block, catch_scope, &n.ast);
+        Statement::new_try_statement(SPAN, try_block, Some(handler), None, &n.ast)
     }
 
     /// The optional-chain helper. It counts arm 0 when the value is `null` or

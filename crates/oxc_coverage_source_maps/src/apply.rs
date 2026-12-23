@@ -13,7 +13,7 @@ use crate::{
     context::{MappedLocation, RemapCaches, RemapContext},
     get_mapping::{direct_remap_location, get_mapped_location_cached, get_mapping_location_cached},
     merge::{empty_file_coverage, merge_file_coverage, numeric_id_order},
-    options::RemapOptions,
+    options::{RangeEnds, RemapOptions},
     sources::{resolve_source_path, sole_resolved_source_path},
 };
 
@@ -38,7 +38,7 @@ pub fn apply_source_map_single_result_with_caches(
     options: RemapOptions,
     caches: &mut RemapCaches,
 ) -> Option<FileCoverage> {
-    if let Some(path) = sole_resolved_source_path(sm) {
+    if let Some(path) = sole_resolved_source_path(sm, &coverage.path) {
         return Some(apply_source_map_single_with_caches(coverage, sm, options, path, caches));
     }
     let mut remapped = apply_source_map_to_map_with_caches(coverage, sm, options, false, caches)?;
@@ -216,7 +216,7 @@ pub fn apply_source_map_to_map_with_caches(
         .enumerate()
         .filter_map(|(index, _)| {
             let index = u32::try_from(index).ok()?;
-            resolve_source_path(sm, index).map(|path| (index, path))
+            resolve_source_path(sm, index, &coverage.path).map(|path| (index, path))
         })
         .collect();
     if resolved_sources.is_empty() {
@@ -315,6 +315,9 @@ fn fan_out_branches(
 ) {
     for (key, branch) in numeric_id_order(&coverage.branch_map) {
         let mapped_loc = mapped_or_direct_location(&branch.loc, ctx, fallback_source);
+        if mapped_loc.is_none() && ctx.caches.range_ends == RangeEnds::ExactInRange {
+            continue;
+        }
         let mut kept_indices = Vec::new();
         let mut locations = Vec::new();
         let mut branch_source = None;
@@ -378,7 +381,7 @@ fn output_for_source<'a>(
     sm: &SourceMap,
     source: u32,
 ) -> Option<&'a mut FileCoverage> {
-    let path = resolve_source_path(sm, source)?;
+    let path = resolve_source_path(sm, source, &template.path)?;
     Some(outputs.entry(path.clone()).or_insert_with(|| empty_file_coverage(template, path)))
 }
 

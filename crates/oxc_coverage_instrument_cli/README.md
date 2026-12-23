@@ -37,6 +37,9 @@ oxc-coverage-instrument --coverage-map src/app.js
 oxc-coverage-instrument --coverage-map -- -app.js
 ```
 
+`--source-map` writes `<output>.map`. Without `-o`, it prints the source map to
+stderr. A file with an ignore-file comment gets no source map.
+
 `--coverage-map` writes JSON to stdout and cannot be combined with `-o` or
 `--source-map`.
 
@@ -59,7 +62,9 @@ the coverage map:
 
 `--wall-time` and `--wall-time-sample-rate <r>` add per-function wall-time
 sampling to the output. This is a Fallow extension from
-[`fallow_coverage_extensions`](../fallow_coverage_extensions/README.md).
+[`fallow_coverage_extensions`](../fallow_coverage_extensions/README.md). A
+sampled call of a non-async function that returns a plain `Promise`
+[can return a new promise](../fallow_coverage_extensions/README.md#non-async-functions-that-return-a-promise).
 
 Reporting, through the `report` subcommand:
 
@@ -82,7 +87,7 @@ Exit codes are part of the CLI contract:
 | 0 | Success |
 | 1 | Usage, parsing, I/O, or rendering failure |
 | 2 | Aggregate line coverage is below `--fail-under` |
-| 3 | The coverage map is valid but contains no files |
+| 3 | The coverage map is valid but contains no files, or `--fail-under` applies to an HTML report without files |
 
 `lcov` and `cobertura` use `--root` to relativize source paths, defaulting to the
 working directory. Repo-relative paths are required by self-hosted Codecov, the
@@ -119,11 +124,11 @@ Run `oxc-coverage-instrument --help` for the full flag list.
 ## Architecture
 
 The binary owns argument parsing, file IO, and the process exit code, and nothing
-else. Instrumentation is delegated to `oxc_coverage_instrument`, and
-summarization and rendering to `oxc_coverage_reports`. Its `Format` enum renders
-each format that writes one stream, so a stream format added to the reporters
-crate reaches the CLI as a new `--format` value rather than as new rendering code
-here. `html` writes a directory tree through `html::write`.
+else. It instruments through `fallow_coverage_extensions`, which adds wall-time
+sampling to `oxc_coverage_instrument`. `oxc_coverage_reports` summarizes and
+renders. Its `Format` enum renders each format that writes one stream. When the
+reporters crate gets a new stream format, the CLI gets a new `--format` value and
+no new rendering code. `html` writes a directory tree through `html::write`.
 
 This crate is workspace-local and not published to crates.io; install it from git
 or build it from a checkout.

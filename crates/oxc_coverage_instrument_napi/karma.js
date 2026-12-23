@@ -30,6 +30,9 @@ const { createOxcInstrumenter } = require('./vitest.js');
 // also sends `autoWrap`, `codeGenerationOptions`, and the other
 // istanbul-lib-instrument options. Those control Babel code generation, which
 // this instrumenter does not use, so the adapter does not forward them.
+// `embedInputSourceMap` is not in the list, because karma-coverage replaces the
+// source map of the file with `lastSourceMap()`. That map must always include
+// the input source map.
 const FORWARDED_OPTIONS = [
   'compat',
   'coverageVariable',

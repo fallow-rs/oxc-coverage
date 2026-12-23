@@ -34,9 +34,9 @@ enum EndResult {
     Mapped { source: u32, line: u32, column: u32 },
     /// No segment follows on the same original line: the span extends to the
     /// end of the line (istanbul's `Infinity`). Clamped to the line's UTF-16
-    /// length at use via [`RemapCaches::original_line_end_column`].
+    /// length at use via [`RemapCaches::end_of_line_column`].
     ///
-    /// [`RemapCaches::original_line_end_column`]: crate::context::RemapCaches::original_line_end_column
+    /// [`RemapCaches::end_of_line_column`]: crate::context::RemapCaches::end_of_line_column
     EndOfLine { source: u32, line: u32 },
 }
 
@@ -98,9 +98,10 @@ fn matched_original_column(
 /// `originalEndPositionFor`: resolve the exclusive end of a generated range to
 /// the start of the next original segment, or the end of the original line.
 ///
-/// `gen_end_line` and `gen_end_col` are 0-based (srcmap space).
+/// `gen_start_line`, `gen_end_line` and `gen_end_col` are 0-based (srcmap space).
 fn original_end_position_for(
     ctx: &mut RemapContext<'_>,
+    gen_start_line: u32,
     gen_end_line: u32,
     gen_end_col: u32,
 ) -> Option<EndResult> {
@@ -111,10 +112,23 @@ fn original_end_position_for(
     // keeps the generated position in no-drop mode.
     let before_col = gen_end_col.checked_sub(1)?;
     let before = original_position_try_both(ctx.sm, gen_end_line, before_col).or_else(|| {
-        if ctx.caches.range_ends == RangeEnds::NextToken {
+        let first_line = match ctx.caches.range_ends {
+            RangeEnds::NextToken => return None,
+            RangeEnds::Exact => 0,
+            RangeEnds::ExactInRange => gen_start_line,
+        };
+        // The coverage can name any line, so the scan starts inside the map. A
+        // line after the last line of the map has no mapping, unless the last
+        // mapping is a range mapping. The lookup above then failed because the
+        // original line does not fit in a `u32`.
+        let line_count = u32::try_from(ctx.sm.line_count()).unwrap_or(u32::MAX);
+        if gen_end_line >= line_count && original_position_try_both(ctx.sm, line_count, 0).is_some()
+        {
             return None;
         }
-        (0..=gen_end_line).rev().find_map(|line| original_position_try_both(ctx.sm, line, u32::MAX))
+        (first_line..line_count.min(gen_end_line.saturating_add(1)))
+            .rev()
+            .find_map(|line| original_position_try_both(ctx.sm, line, u32::MAX))
     })?;
     let source = ctx.sm.source(before.source);
 
@@ -141,7 +155,7 @@ fn original_end_position_for(
 }
 
 /// The exact original end of a range that ends inside a mapped segment, for
-/// [`RangeEnds::Exact`].
+/// [`RangeEnds::Exact`] and [`RangeEnds::ExactInRange`].
 ///
 /// The segment has the same length in the generated and the original text when
 /// the next segment is equally far away in both. Every column in it then has a
@@ -190,8 +204,9 @@ fn end_within_segment(
 /// `getMapping` has no notion of it and `line - 1` would underflow.
 fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<MappedLocation> {
     let start = original_position_try_both(ctx.sm, loc.start.line - 1, loc.start.column)?;
-    let mut end = original_end_position_for(ctx, loc.end.line - 1, loc.end.column)?;
-    if ctx.caches.range_ends == RangeEnds::Exact
+    let mut end =
+        original_end_position_for(ctx, loc.start.line - 1, loc.end.line - 1, loc.end.column)?;
+    if ctx.caches.range_ends != RangeEnds::NextToken
         && let Some(exact) =
             end_within_segment(ctx.sm, loc.end.line - 1, loc.end.column, &start, &end)
     {
@@ -201,7 +216,7 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
     let (end_source, mut end_line, mut end_col, end_is_eol) = match end {
         EndResult::Mapped { source, line, column } => (source, line, column, false),
         EndResult::EndOfLine { source, line } => {
-            (source, line, ctx.caches.original_line_end_column(ctx.sm, source, line), true)
+            (source, line, ctx.caches.end_of_line_column(ctx.sm, source, line), true)
         }
     };
 
@@ -214,21 +229,43 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
     // line+column corrupts `keyFromLoc` merge dedup. Recompute the end via LUB
     // of the generated end, then step one column left. Skipped for the
     // end-of-line case: istanbul's `Infinity` can never equal `start.column`,
-    // so the guard never fires there.
-    if !end_is_eol && start.line == end_line && start.column == end_col {
+    // so the guard never fires there. `ast-v8-to-istanbul` has no such guard and
+    // keeps the empty span.
+    if ctx.caches.range_ends != RangeEnds::ExactInRange
+        && !end_is_eol
+        && start.line == end_line
+        && start.column == end_col
+    {
         let lub = ctx.sm.original_position_for_with_bias(
             loc.end.line - 1,
             loc.end.column,
             Bias::LeastUpperBound,
-        )?;
-        end_line = lub.line;
+        );
         // get-mapping.js does `end.column -= 1` unconditionally; when LUB lands on
         // column 0 it yields a JS `-1`, which cannot round-trip through a `u32`
         // and is an invalid Istanbul position anyway, so it saturates to 0. The
         // sub-case needs the degenerate guard to fire and the recomputed LUB to
         // sit at column 0 on the same generated line; istanbul itself marks the
         // branch "edge case too hard to test for".
-        end_col = lub.column.saturating_sub(1);
+        //
+        // With no segment after the end, get-mapping.js keeps the entry with an
+        // end of `{ line: null, column: -1 }`. An empty span at the start is the
+        // valid form of that. The end of the line is not usable here: another
+        // entry with the same start can end there, and the remap would add the
+        // counts of the two entries.
+        (end_line, end_col) = if let Some(lub) = lub {
+            (lub.line, lub.column.saturating_sub(1))
+        } else if ctx.caches.unresolved_ends {
+            return Some(MappedLocation {
+                source: start.source,
+                location: Location {
+                    start: Position { line: start.line + 1, column: start.column },
+                    end: Position { line: 0, column: 0 },
+                },
+            });
+        } else {
+            (start.line, start.column)
+        };
     }
 
     Some(MappedLocation {
@@ -238,6 +275,14 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
             end: Position { line: end_line + 1, column: end_col },
         },
     })
+}
+
+/// The original source and one-based line of the start of `loc`, when the start
+/// and the end have a mapping. The two sources do not need to agree.
+pub fn get_mapped_start(ctx: &mut RemapContext<'_>, loc: &Location) -> Option<(u32, u32)> {
+    let start = original_position_try_both(ctx.sm, loc.start.line - 1, loc.start.column)?;
+    original_end_position_for(ctx, loc.start.line - 1, loc.end.line - 1, loc.end.column)?;
+    Some((start.source, start.line + 1))
 }
 
 /// Direct per-position remap. Used for the `line: 0` "unknown" sentinel, which

@@ -1,7 +1,8 @@
 # oxc_coverage_reports
 
-Istanbul-compatible coverage summaries and reporters for the oxc-coverage suite,
-a Rust port of `istanbul-lib-report` and `istanbul-reports`.
+Istanbul-compatible coverage summaries and reporters for the oxc-coverage suite.
+It is a partial Rust port of `istanbul-lib-report` and `istanbul-reports`: it has
+only the reporters below.
 
 ## Overview
 
@@ -13,13 +14,13 @@ selects a reporter that writes one stream, typically from a CLI flag.
 
 ## Reporters
 
-- `text`: ANSI-friendly console table with per-folder and per-file rows.
-- `text_summary`: four-line metric rollup, useful for piping to a pull-request
-  comment or a CI summary.
-- `json_summary`: the `coverage-summary.json` shape consumed by Codecov, Vitest,
-  and dashboard tools.
-- `lcov`: an LCOV tracefile consumed by Codecov, Coveralls, the GitLab
-  merge-request widget, and the `lcov` and `genhtml` toolchain.
+- `text`: console table with per-folder and per-file rows, without ANSI colors.
+- `text_summary`: one line for each of the four metrics, useful for piping to a
+  pull-request comment or a CI summary.
+- `json_summary`: the `coverage-summary.json` shape of Istanbul, for scripts,
+  badges, and dashboard tools.
+- `lcov`: an LCOV tracefile consumed by Codecov, Coveralls, and the `lcov` and
+  `genhtml` toolchain.
   `lcov::write_dialect` with `LcovDialect::Istanbul` writes what
   `istanbul-reports` `lcovonly` writes.
 - `cobertura`: Cobertura XML consumed by the GitLab merge-request widget,
@@ -121,8 +122,8 @@ files by common path prefix. A folder has the merged summary of its children.
 repeat the percentage arithmetic.
 
 Every key of the coverage map becomes one file node and counts in the totals. The
-tree uses the non-empty `/`-separated segments of a key, so `/src/x.js` and
-`src/x.js` have the same normalized path. The first key in map order then keeps
+tree uses the segments of a key between `/` or `\` separators, without the empty and
+the `.` segments, so `/src/x.js` and `src/x.js` have the same normalized path. The first key in map order then keeps
 the plain name, and the others get a number: `x.js` and `x.js (2)`. The number
 skips a name that another file or subfolder of the folder owns. The `path` of
 each `FileCoverage` stays as recorded.

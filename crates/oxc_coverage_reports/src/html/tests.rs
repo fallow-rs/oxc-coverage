@@ -59,7 +59,15 @@ mod output_safety {
     #[test]
     fn rejects_windows_parent_traversal_before_writing_assets() {
         let json = r#"{"safe/a.js":{"path":"safe/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"..\\escape\\pwn.js":{"path":"..\\escape\\pwn.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        assert_rejects_unsafe_report_path(json, r"..\escape\pwn.js");
+        assert_rejects_unsafe_report_path(json, "../escape/pwn.js");
+    }
+
+    #[test]
+    fn writes_pages_for_windows_paths_and_dot_segments() {
+        let json = r#"{"C:\\p\\src\\a.js":{"path":"C:\\p\\src\\a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"C:\\p\\.\\b.js":{"path":"C:\\p\\.\\b.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+        let dir = write_to_temp(json);
+        assert!(dir.path().join("src/a.js.html").is_file());
+        assert!(dir.path().join("b.js.html").is_file());
     }
 
     #[test]
@@ -339,12 +347,12 @@ mod markup {
             "threshold summary should expose a stable id",
         );
         assert!(
-            root_index.contains("data-threshold-pct=\"80.00\""),
+            root_index.contains("data-threshold-pct=\"80\""),
             "threshold summary should expose its threshold for JS updates",
         );
         assert!(
-            root_index.contains("data-lines-pct=\"100.00\""),
-            "summary rows should expose line pct for filter-reactive threshold counts",
+            root_index.contains("data-files=\"1\" data-files-below=\"0\""),
+            "summary rows should expose file counts for filter-reactive threshold counts",
         );
         assert!(root_index.contains("id=\"cov-filter\""), "filter input missing");
         assert!(
@@ -423,6 +431,45 @@ mod markup {
         );
     }
 
+    #[test]
+    fn a_missed_branch_on_a_line_without_a_statement_is_uncovered() {
+        // One statement starts on line 1. The ternaries start on lines 2 to 4.
+        let dir = tempfile::TempDir::new().unwrap();
+        fs::write(dir.path().join("a.js"), "f(\n a ? 1 : 2,\n b ? 1 : 2,\n c ? 1 : 2);\n").unwrap();
+        let ternary = |id: u32, line: u32| {
+            let span = |column: u32| {
+                format!(
+                    r#"{{"start":{{"line":{line},"column":{column}}},"end":{{"line":{line},"column":{}}}}}"#,
+                    column + 1
+                )
+            };
+            format!(
+                r#""{id}":{{"loc":{},"line":{line},"type":"cond-expr","locations":[{},{}]}}"#,
+                span(1),
+                span(5),
+                span(9)
+            )
+        };
+        let json = format!(
+            r#"{{"a.js":{{"path":"a.js","statementMap":{{"0":{{"start":{{"line":1,"column":0}},"end":{{"line":4,"column":12}}}}}},"fnMap":{{}},"branchMap":{{{},{},{}}},"s":{{"0":1}},"f":{{}},"b":{{"0":[1,0],"1":[0,0],"2":[1,1]}}}}}}"#,
+            ternary(0, 2),
+            ternary(1, 3),
+            ternary(2, 4),
+        );
+        let map = parse_coverage_map(&json).unwrap();
+        let out_dir = dir.path().join("html");
+        write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
+        let detail = fs::read_to_string(out_dir.join("a.js.html")).unwrap();
+        for row in [
+            "<tr class=\"line hit\" id=\"L1\" aria-label=\"Line 1, covered\"",
+            "<tr class=\"line partial\" id=\"L2\" aria-label=\"Line 2, partially covered: ",
+            "<tr class=\"line miss\" id=\"L3\" aria-label=\"Line 3, not covered: ",
+            "<tr class=\"line no-stmt\" id=\"L4\" aria-label=\"Line 4, no statement: ",
+        ] {
+            assert!(detail.contains(row), "missing {row}:\n{detail}");
+        }
+    }
+
     /// The escaped source text and the line count of a page without token spans.
     #[cfg(not(feature = "highlight"))]
     #[test]
@@ -464,6 +511,34 @@ mod markup {
     }
 
     #[test]
+    fn missing_source_detail_keeps_the_branch_and_function_data() {
+        // `f` on line 1 never ran. Line 3 has a statement and a branch with a
+        // missed arm, and line 5 has only such a branch.
+        let branch = |id: u32, line: u32| {
+            let span = format!(
+                r#"{{"start":{{"line":{line},"column":0}},"end":{{"line":{line},"column":9}}}}"#
+            );
+            format!(
+                r#""{id}":{{"loc":{span},"line":{line},"type":"if","locations":[{span},{span}]}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"missing.js":{{"path":"missing.js","statementMap":{{"0":{{"start":{{"line":3,"column":0}},"end":{{"line":3,"column":9}}}}}},"fnMap":{{"0":{{"name":"f","line":1,"decl":{{"start":{{"line":1,"column":0}},"end":{{"line":1,"column":10}}}},"loc":{{"start":{{"line":1,"column":13}},"end":{{"line":1,"column":15}}}}}}}},"branchMap":{{{},{}}},"s":{{"0":1}},"f":{{"0":0}},"b":{{"0":[1,0],"1":[7,0]}}}}}}"#,
+            branch(0, 3),
+            branch(1, 5),
+        );
+        let dir = tempfile::TempDir::new().unwrap();
+        let map = parse_coverage_map(&json).unwrap();
+        let out_dir = dir.path().join("html");
+        write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
+        let detail = fs::read_to_string(out_dir.join("missing.js.html")).unwrap();
+        assert!(detail.contains("Source file unavailable at"), "got:\n{detail}");
+        assert!(detail.contains("Line 1, no statement: function not called"), "got:\n{detail}");
+        assert!(detail.contains("<tr class=\"line partial\" id=\"L3\""), "got:\n{detail}");
+        assert!(detail.contains("id=\"L5\"") && detail.contains("true=7"), "got:\n{detail}");
+    }
+
+    #[test]
     fn missing_source_detail_shows_path_and_search_root_notice() {
         let dir = tempfile::TempDir::new().unwrap();
         let json = r#"{"missing.js":{"path":"missing.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":12}}},"fnMap":{},"branchMap":{},"s":{"0":0},"f":{},"b":{}}}"#;
@@ -480,6 +555,52 @@ mod markup {
             detail.contains(&html_text(&dir.path().display().to_string())),
             "search root missing from notice:\n{detail}",
         );
+    }
+
+    #[test]
+    fn source_with_an_invalid_utf8_byte_is_shown() {
+        let dir = tempfile::TempDir::new().unwrap();
+        // `\xe9` is a Latin-1 character and invalid UTF-8.
+        fs::write(dir.path().join("a.js"), b"// \xe9 comment\nlet a;\n").unwrap();
+        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+        let map = parse_coverage_map(json).unwrap();
+        let out_dir = dir.path().join("html");
+        write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
+        let detail = fs::read_to_string(out_dir.join("a.js.html")).unwrap();
+        assert!(detail.contains("\u{FFFD} comment"), "got:\n{detail}");
+        assert!(!detail.contains("Source file unavailable"), "got:\n{detail}");
+    }
+
+    #[test]
+    fn a_map_without_files_has_no_known_percentage() {
+        let tmp = write_to_temp("{}");
+        let index = std::fs::read_to_string(tmp.path().join("index.html")).unwrap();
+        assert_eq!(index.matches(">Unknown%<").count(), 4, "got: {index}");
+        assert!(!index.contains("kpi-cell--"), "got: {index}");
+    }
+
+    #[test]
+    fn threshold_summary_counts_the_files_of_a_folder() {
+        let file = |path: &str, hits: u32| {
+            format!(
+                r#""{path}":{{"path":"{path}","statementMap":{{"0":{{"start":{{"line":1,"column":0}},"end":{{"line":1,"column":1}}}}}},"fnMap":{{}},"branchMap":{{}},"s":{{"0":{hits}}},"f":{{}},"b":{{}}}}"#
+            )
+        };
+        let entries =
+            [file("src/a.js", 1), file("src/b.js", 1), file("src/c/d.js", 0), file("lib/e.js", 1)];
+        let map = parse_coverage_map(&format!("{{{}}}", entries.join(","))).unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        // The folder `src` is at 66.66%, above the threshold. One file below it is not.
+        let options = HtmlOptions::new(62.5).unwrap();
+        write(&map, Path::new(""), dir.path(), &options).unwrap();
+        let root = fs::read_to_string(dir.path().join("index.html")).unwrap();
+        assert!(
+            root.contains("<strong>1</strong> of 4 files fall below the 62.5% coverage threshold"),
+            "got: {root}"
+        );
+        assert!(root.contains("data-total-files=\"4\" data-below-files=\"1\""), "got: {root}");
+        assert!(root.contains("data-files=\"3\" data-files-below=\"1\""), "got: {root}");
+        assert!(!root.contains("style="), "the page policy blocks style attributes: {root}");
     }
 
     #[test]

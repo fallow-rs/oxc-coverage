@@ -84,8 +84,14 @@ fn render_detail_source(
         Err(missing) => {
             out.push_str(&render_source_unavailable_notice(&missing));
             out.push_str("      <table class=\"source\">\n");
-            let lines = line_hits.keys().copied().chain(timed_lines).collect();
-            out.push_str(&render_source_unavailable(&lines, line_hits));
+            let lines = line_hits
+                .keys()
+                .chain(branched_lines.keys())
+                .chain(fn_lines.keys())
+                .copied()
+                .chain(timed_lines)
+                .collect();
+            out.push_str(&render_source_unavailable(&lines, line_hits, branched_lines, fn_lines));
             out.push_str("      </table>\n");
         }
     }
@@ -205,20 +211,19 @@ fn row_aria_label(
     out
 }
 
+/// Coverage class of one source row.
+///
+/// A branch can start on a line without a statement, for example a ternary in
+/// a JSX child. Its missed arms decide the class of that line, so the row has a
+/// color and the "Next uncovered" button stops on it.
 fn source_row_class(stmt_hits: Option<u32>, branch: Option<&BranchSummary>) -> &'static str {
-    if let Some(hits) = stmt_hits {
-        if hits == 0 {
-            return "miss";
-        }
-        if let Some(b) = branch
-            && b.total > 0
-            && b.covered < b.total
-        {
-            return "partial";
-        }
-        "hit"
-    } else {
-        "no-stmt"
+    let missed_arms = branch.filter(|b| b.covered < b.total);
+    match (stmt_hits, missed_arms) {
+        (Some(0), _) => "miss",
+        (None, Some(b)) if b.covered == 0 => "miss",
+        (_, Some(_)) => "partial",
+        (Some(_), None) => "hit",
+        (None, None) => "no-stmt",
     }
 }
 
@@ -230,14 +235,25 @@ fn render_source_unavailable_notice(missing: &MissingSource) -> String {
     )
 }
 
-/// One row per line in `lines`, so links to those lines keep a target.
-fn render_source_unavailable(lines: &BTreeSet<u32>, line_hits: &BTreeMap<u32, u32>) -> String {
+/// One row per line in `lines`, with the same coverage data as a row of the
+/// source view. Links to those lines keep a target.
+fn render_source_unavailable(
+    lines: &BTreeSet<u32>,
+    line_hits: &BTreeMap<u32, u32>,
+    branched: &BTreeMap<u32, BranchSummary>,
+    fns: &BTreeMap<u32, u32>,
+) -> String {
     let mut out = String::from(
         "        <thead><tr><th class=\"line-num\">Line</th><th class=\"hits\">Hits</th><th class=\"src\">Source</th></tr></thead>\n        <tbody>\n",
     );
     for line in lines {
-        let hits = line_hits.get(line).copied();
-        out.push_str(&render_source_row(*line, "(source unavailable)", hits, None, None));
+        out.push_str(&render_source_row(
+            *line,
+            "(source unavailable)",
+            line_hits.get(line).copied(),
+            branched.get(line),
+            fns.get(line).copied(),
+        ));
     }
     out.push_str("        </tbody>\n");
     out
@@ -258,8 +274,13 @@ fn read_source(file: &FileCoverage, root_dir: &Path) -> Result<String, MissingSo
     let path = Path::new(&file.path);
     let absolute: PathBuf =
         if path.is_absolute() { path.to_path_buf() } else { root_dir.join(path) };
-    fs::read_to_string(&absolute).map_err(|_| MissingSource {
-        display_path: absolute.display().to_string(),
-        search_root: root_dir.display().to_string(),
-    })
+    // Node.js and istanbul-reports read an invalid UTF-8 byte as U+FFFD, so a
+    // Latin-1 character in a comment must not hide the source.
+    match fs::read(&absolute) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(_) => Err(MissingSource {
+            display_path: absolute.display().to_string(),
+            search_root: root_dir.display().to_string(),
+        }),
+    }
 }

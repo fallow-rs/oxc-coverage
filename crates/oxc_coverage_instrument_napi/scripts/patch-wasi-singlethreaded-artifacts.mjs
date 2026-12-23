@@ -11,7 +11,7 @@
 
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(__dirname, '..');
@@ -171,7 +171,7 @@ export function patchSingleThreadedShim(source) {
   const out = source
     .replace(threadedPackagePattern, singlePackage)
     .replace(
-      /\n\n\/\/ oxc-coverage-instrument: SharedArrayBuffer guard \(issue #89\)\nif \(typeof SharedArrayBuffer === 'undefined'\) \{\n  throw new Error\(\n    'oxc-coverage-instrument: the browser WASM binding requires SharedArrayBuffer\. ' \+\n      'Enable Cross-Origin-Opener-Policy: same-origin and ' \+\n      'Cross-Origin-Embedder-Policy: require-corp on your host page so the ' \+\n      'browser is cross-origin isolated\. See ' \+\n      'https:\/\/github\.com\/fallow-rs\/oxc-coverage-instrument#runtime-matrix',\n  \);\n\}\n/,
+      /\n\n\/\/ oxc-coverage-instrument: SharedArrayBuffer guard \(issue #89\)\nif \(typeof SharedArrayBuffer === 'undefined'\) \{\n  throw new Error\(\n    'oxc-coverage-instrument: the browser WASM binding requires SharedArrayBuffer\. ' \+\n      'Enable Cross-Origin-Opener-Policy: same-origin and ' \+\n      'Cross-Origin-Embedder-Policy: require-corp on your host page so the ' \+\n      'browser is cross-origin isolated\. See ' \+\n      'https:\/\/github\.com\/fallow-rs\/oxc-coverage#runtime-matrix',\n  \);\n\}\n/,
       '\n',
     )
     .replaceAll(
@@ -253,7 +253,7 @@ function patchFile(path, patcher) {
   writeFileSync(path, next);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const moved = normalizeWasip1Outputs(targetDir);
   if (moved > 0) {
     console.log(`[patch-wasi-singlethreaded-artifacts] renamed ${moved} wasip1 output file(s).`);

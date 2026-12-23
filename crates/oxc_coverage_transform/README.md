@@ -129,7 +129,7 @@ let code = Codegen::new().with_scoping(Some(scoping)).build(&program).code;
 assert!(code.contains(&format!("++{}().f[0]", bindings.coverage_function())));
 ```
 
-### Global object
+### Global object in host code
 
 A host can add code of its own that needs the global object. The program can
 declare `globalThis`, `global` or `self`, so that code must not read these names

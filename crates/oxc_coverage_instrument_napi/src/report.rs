@@ -11,6 +11,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use napi::Env;
+#[cfg(target_family = "wasm")]
+use napi::{
+    JsValue, ValueType,
+    bindgen_prelude::{Function, JsObjectValue, Unknown},
+};
 use napi_derive::napi;
 #[cfg(not(target_family = "wasm"))]
 use oxc_coverage_reports::html::{self, HtmlOptions};
@@ -51,7 +57,7 @@ pub struct CoverageMetric {
     pub covered: u32,
     /// Number of entries excluded by an ignore pragma.
     pub skipped: u32,
-    /// `covered / total` as a percentage, rounded to two decimals, or `100`
+    /// `covered / total` as a percentage, truncated to two decimals, or `100`
     /// when `total` is `0`.
     pub pct: f64,
 }
@@ -128,11 +134,13 @@ pub fn summarize_coverage(coverage_json: String) -> napi::Result<CoverageSummary
 /// # Errors
 ///
 /// Returns an error if `format` is not a single-stream format, or if
-/// `coverage_json` is not an Istanbul `CoverageMap`.
+/// `coverage_json` is not an Istanbul `CoverageMap`. With a relative `rootDir`,
+/// the WebAssembly binding also returns the error of `process.cwd()`.
 #[napi(
     ts_args_type = "coverageJson: string, format: 'text' | 'text-summary' | 'json-summary' | 'lcov' | 'cobertura', options?: ReportOptions | undefined | null"
 )]
 pub fn create_report(
+    env: Env,
     coverage_json: String,
     format: String,
     options: Option<ReportOptions>,
@@ -140,9 +148,58 @@ pub fn create_report(
     let format = stream_format(&format)?;
     let map = parse_map(&coverage_json)?;
     let root_dir = PathBuf::from(options.and_then(|o| o.root_dir).unwrap_or_default());
+    #[cfg(target_family = "wasm")]
+    let _working_directory = match format {
+        Format::Lcov | Format::Cobertura => HostWorkingDirectory::enter(env, &root_dir)?,
+        _ => None,
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let _ = env;
     let mut out = Vec::new();
     format.write(&summarize(&map), &root_dir, &mut out).map_err(generic_failure)?;
     String::from_utf8(out).map_err(generic_failure)
+}
+
+/// Makes the working directory of the host the one of the module, until the drop.
+///
+/// A relative `rootDir` starts at the working directory, which is `/` in a
+/// WebAssembly module.
+#[cfg(target_family = "wasm")]
+struct HostWorkingDirectory;
+
+#[cfg(target_family = "wasm")]
+impl HostWorkingDirectory {
+    /// The module keeps `/` when `root_dir` is not relative, and in a host
+    /// without `process.cwd()` or without that directory, such as a browser.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `process.cwd()`.
+    fn enter(env: Env, root_dir: &Path) -> napi::Result<Option<Self>> {
+        if root_dir.is_absolute() || root_dir.as_os_str().is_empty() {
+            return Ok(None);
+        }
+        let global = env.get_global()?;
+        let process: Unknown = global.get_named_property_unchecked("process")?;
+        if process.get_type()? != ValueType::Object {
+            return Ok(None);
+        }
+        let process = process.coerce_to_object()?;
+        let cwd: Unknown = process.get_named_property_unchecked("cwd")?;
+        if cwd.get_type()? != ValueType::Function {
+            return Ok(None);
+        }
+        let cwd: Function<(), String> = process.get_named_property_unchecked("cwd")?;
+        let directory = cwd.apply(process, ())?;
+        Ok(std::env::set_current_dir(directory).is_ok().then_some(Self))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Drop for HostWorkingDirectory {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir("/");
+    }
 }
 
 /// Whether this binding includes the html reporter. The WebAssembly binding does

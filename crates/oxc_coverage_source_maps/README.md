@@ -43,6 +43,12 @@ no entry for that file.
 sets `FileCoverage.path` to that key, and removes orphan counters and function
 identities without a function.
 
+The path of an original file comes from `sources`, joined to `sourceRoot`. A path
+that starts with `./` or `../` resolves against the directory of the generated
+file, so `../src/index.ts` of two packages gives two files. With an absolute
+`sourceRoot`, it resolves against that root. Any other path stays as the source
+map gives it.
+
 Mode A, remap at report time: use `SourceMaps::Embedded`. When the map sits next
 to the instrumented file on disk rather than embedded, use `SourceMaps::Loader`.
 It matches the `sourceStore` semantics `istanbul-lib-source-maps` exposes to nyc:
@@ -132,6 +138,24 @@ let options = RemapOptions::new().with_drop_unmapped(true);
 let files = remapper.remap_coverage_to_map(&coverage, options);
 ```
 
+With `RangeEnds::Exact`, an end without a usable mapping on its generated line
+resolves to the last mapping of an earlier line, also when that line is before
+the range. `RangeEnds::ExactInRange` is the rule of `ast-v8-to-istanbul` 1: it
+uses only the generated lines of the range, and a range without a mapped end has
+no original position. It also drops a branch whose own range has no original
+position.
+
+### Unresolved range ends
+
+Istanbul has no position for some range ends. A range without a next token on its
+line ends at the column `Infinity`. An empty range without a next token has an end
+line of `null`. By default, a remap gives these ends the nearest valid position.
+
+A merge of two remapped files compares the ends to find the range around an
+entry, so it needs the difference. Set `with_unresolved_ends(true)` on the
+`PositionRemapper`. Merge the files with `merge_file_coverage` of
+`oxc_coverage_types`, then call `FileCoverage::resolve_ends`.
+
 ## Migration from `0.9`
 
 In this table, `*` is `coverage`, `coverage_to_map` or `coverage_map`. The new
@@ -159,7 +183,7 @@ the deferred path would make. Istanbul's `Position` is a
 `original_position_for` is 0-based on both axes, so conversion happens at the
 lookup boundary rather than in the shared types. The remap functions are thin
 layers over that: they walk each `Location` in a `FileCoverage`, resolve start and
-end independently, and rebuild the entry maps and hit-count vectors under the
+end independently, and rebuild the entry maps and hit-count maps under the
 resolved source path.
 
 `oxc_coverage_instrument` re-exports this crate's surface, so depend on it

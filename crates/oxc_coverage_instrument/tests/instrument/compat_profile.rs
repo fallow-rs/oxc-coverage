@@ -545,13 +545,14 @@ fn instrumentation_keeps_private_methods_out_of_fn_map_in_both_profiles() {
     }
 }
 
-/// Babel attaches a comment after `export const` to the declarator and a
-/// comment after `export default` to the class declaration, and istanbul
-/// ignores each subtree. Both profiles follow it.
+/// Babel attaches a comment after `export const` to the declarator, a comment
+/// after `export` to the declaration and a comment after `export default` to
+/// the class declaration, and istanbul ignores each subtree. Both profiles follow it.
 #[test]
 fn ignore_next_after_export_targets_the_declarator_or_the_class() {
     let sources = [
         "export const /* istanbul ignore next */ f = () => 1;",
+        "export /* istanbul ignore next */ const a = b || c, f = () => 1;",
         "export default /* istanbul ignore next */ class { m() { return 1; } }",
     ];
     for source in sources {
@@ -629,4 +630,120 @@ fn c8_pragma_before_a_block_body_applies_only_in_the_default_profile() {
     let source = "function f() /* c8 ignore next */ { a(); }";
     assert_eq!(profile_shape(source, "a.js", Some(CompatProfile::Istanbul)), (1, 1, vec![]));
     assert_eq!(profile_shape(source, "a.js", None), (0, 1, vec![]));
+}
+
+/// Checked against istanbul output for the same source. Babel starts an
+/// exported class at a decorator that comes before `export`.
+#[test]
+fn ignore_next_before_a_decorated_export_ignores_the_class() {
+    let strict = Some(CompatProfile::Istanbul);
+    for export in ["export class A", "export default class"] {
+        let before_decorator =
+            format!("/* istanbul ignore next */ @dec(() => 1) {export} {{ m() {{ a(); }} }}");
+        assert_eq!(profile_shape(&before_decorator, "a.js", strict), (0, 0, vec![]), "{export}");
+        assert_eq!(profile_shape(&before_decorator, "a.js", None), (0, 0, vec![]), "{export}");
+
+        let after_decorator =
+            format!("@dec(() => 1) /* istanbul ignore next */ {export} {{ m() {{ a(); }} }}");
+        assert_eq!(profile_shape(&after_decorator, "a.js", strict), (2, 2, vec![]), "{export}");
+        assert_eq!(profile_shape(&after_decorator, "a.js", None), (0, 0, vec![]), "{export}");
+    }
+}
+
+/// The decorator pass moves the decorators out of an ignored class or member.
+#[cfg(feature = "typescript")]
+#[test]
+fn ignore_next_reaches_lowered_decorators() {
+    use oxc_coverage_instrument::{DecoratorMode, TypeScriptOptions};
+
+    let options = InstrumentOptions::default().with_typescript(Some(
+        TypeScriptOptions::new().with_decorators(DecoratorMode::Experimental),
+    ));
+    for source in [
+        "/* istanbul ignore next */ @dec(() => 1) class A { m() { a(); } }",
+        "/* istanbul ignore next */ @dec(() => 1) export class A { m() { a(); } }",
+        "/* istanbul ignore next */ @dec(() => 1) export default class A { m() { a(); } }",
+        "/* istanbul ignore next */ class A { @dec(() => 1) m(@dec(() => 1) x) { a(); } }",
+        "class A { /* istanbul ignore next */ @dec(() => 1) m(@dec(() => 1) x) { a(); } }",
+        "class A { /* istanbul ignore next */ @dec(() => 1) x = a || b; }",
+    ] {
+        let result = instrument(source, "a.ts", &options).expect("instrument");
+        assert_eq!(shape(&result), (0, vec![], 0), "{source}");
+    }
+}
+
+/// Placements where Babel attaches the pragma to a node that istanbul does not
+/// visit, or where istanbul moves it away with `replaceWith`. The default
+/// profile ignores the code after the pragma.
+#[test]
+fn pragma_without_effect_in_istanbul_applies_only_in_the_default_profile() {
+    let strict = Some(CompatProfile::Istanbul);
+    let cases = [
+        ("x = <a /* istanbul ignore next */ b={() => 1} />;", (2, 1, vec![]), (1, 0, vec![])),
+        ("x = <a /* istanbul ignore next */ {...b || c} />;", (1, 0, vec![2]), (1, 0, vec![])),
+        ("x = <a>{/* istanbul ignore next */ b.map(() => 1)}</a>;", (2, 1, vec![]), (1, 0, vec![])),
+        (
+            "switch (a) { case 1: const f = /* istanbul ignore next */ () => 1; }",
+            (3, 1, vec![1]),
+            (2, 0, vec![1]),
+        ),
+        (
+            "class A { static { const f = /* istanbul ignore next */ () => 1; } }",
+            (2, 1, vec![]),
+            (1, 0, vec![]),
+        ),
+        ("class A extends /* istanbul ignore next */ (b || c) {}", (0, 0, vec![2]), (0, 0, vec![])),
+        ("x = /* istanbul ignore next */ <T,>(y: T) => y;", (2, 1, vec![]), (1, 0, vec![])),
+        ("/* istanbul ignore next */ namespace N { a(); }", (1, 0, vec![]), (0, 0, vec![])),
+    ];
+    for (source, istanbul_shape, default_shape) in cases {
+        assert_eq!(profile_shape(source, "a.tsx", strict), istanbul_shape, "strict: {source}");
+        assert_eq!(profile_shape(source, "a.tsx", None), default_shape, "default: {source}");
+    }
+}
+
+/// Checked against istanbul output for the same source. Babel starts an arrow
+/// with type parameters at `(`, so only the arrow has a pragma before `(`.
+#[test]
+fn ignore_next_owns_the_arrow_after_its_type_parameters() {
+    let cases = [
+        ("<T,>/* istanbul ignore next */ (y: T) => y;", (1, 0, vec![])),
+        ("const f = /* istanbul ignore next */ (<T,>(y: T) => y);", (1, 0, vec![])),
+        ("x = a ? <T,>/* istanbul ignore next */ (y: T) => y : b;", (1, 0, vec![1])),
+        ("x = a || (<T,>/* istanbul ignore next */ (y: T) => y);", (1, 0, vec![1])),
+        ("class A { x = <T,>/* istanbul ignore next */ (y: T) => y; }", (2, 1, vec![])),
+    ];
+    for (source, expected) in cases {
+        for compat in [Some(CompatProfile::Istanbul), None] {
+            assert_eq!(profile_shape(source, "a.tsx", compat), expected, "{compat:?}: {source}");
+        }
+    }
+}
+
+#[test]
+fn global_augmentation_is_not_a_statement() {
+    let source = "declare global { interface Window { a: 1 } }";
+    for compat in [Some(CompatProfile::Istanbul), None] {
+        assert_eq!(profile_shape(source, "a.ts", compat), (0, 0, vec![]));
+    }
+}
+
+/// Istanbul compares the `name` of the key node, which only an identifier has.
+#[test]
+fn istanbul_profile_matches_ignored_class_methods_by_identifier_key() {
+    let functions = |source: &str, compat| {
+        let options = InstrumentOptions::default()
+            .with_compat(compat)
+            .with_ignore_class_methods(vec!["skip".to_string()]);
+        instrument(source, "a.js", &options).expect("instrument").coverage_map.fn_map.len()
+    };
+    for (source, istanbul_count, default_count) in [
+        ("class A { skip() {} }", 0, 0),
+        ("class A { [skip]() {} }", 0, 1),
+        ("class A { [(skip)]() {} }", 0, 1),
+        ("class A { 'skip'() {} }", 1, 0),
+    ] {
+        assert_eq!(functions(source, Some(CompatProfile::Istanbul)), istanbul_count, "{source}");
+        assert_eq!(functions(source, None), default_count, "{source}");
+    }
 }

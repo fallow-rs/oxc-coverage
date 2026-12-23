@@ -20,7 +20,8 @@ use oxc_coverage_instrument::{
 };
 use oxc_coverage_source_maps::insert_or_merge_coverage;
 use oxc_coverage_types::{
-    CoverageMap, Location, MergeableCoverageMap, UnknownColumns, merge_coverage_map,
+    CoverageMap, Location, Position, UnknownColumns, merge_file_coverage,
+    rename_conflicting_functions,
 };
 use oxc_coverage_v8::merge_script_functions;
 use rustc_hash::FxHashMap;
@@ -32,8 +33,11 @@ use crate::ignored_lines::{IgnoredLines, LineHints};
 /// Entries without a mapping are left out, as `istanbul-lib-source-maps` does.
 const REMAP_OPTIONS: RemapOptions = RemapOptions::new().with_drop_unmapped(true);
 
-/// The rule that Vitest's own providers use.
-const RANGE_ENDS: RangeEnds = RangeEnds::Exact;
+/// The rule that the Istanbul provider of Vitest uses.
+const ISTANBUL_RANGE_ENDS: RangeEnds = RangeEnds::Exact;
+
+/// The rule that the V8 provider of Vitest uses.
+const V8_RANGE_ENDS: RangeEnds = RangeEnds::ExactInRange;
 
 /// Coverage that the collector cannot read.
 #[derive(Debug)]
@@ -70,6 +74,14 @@ struct Counters {
 }
 
 impl Counters {
+    /// Whether both have the same number of counters in each position.
+    fn has_size_of(&self, other: &Self) -> bool {
+        self.s.len() == other.s.len()
+            && self.f.len() == other.f.len()
+            && self.b.len() == other.b.len()
+            && self.b.iter().zip(&other.b).all(|(arms, other_arms)| arms.len() == other_arms.len())
+    }
+
     fn add(&mut self, other: &Self) {
         add_counts(&mut self.s, &other.s);
         add_counts(&mut self.f, &other.f);
@@ -94,6 +106,20 @@ struct WorkerFile<'a> {
     counters: Counters,
 }
 
+/// The counters of one shape in the current group.
+struct GroupCounters {
+    counters: Counters,
+    /// More than one worker wrote counters. `istanbul-lib-coverage` gives the
+    /// functions of a merged file unique names.
+    merged: bool,
+}
+
+impl From<Counters> for GroupCounters {
+    fn from(counters: Counters) -> Self {
+        Self { counters, merged: false }
+    }
+}
+
 /// The location maps of one instrumented file.
 #[derive(Debug, Serialize, Deserialize)]
 struct Shape {
@@ -115,12 +141,6 @@ impl Shape {
                 .map(|id| vec![0; self.coverage.b[id].len()])
                 .collect(),
         }
-    }
-
-    fn fits(&self, counters: &Counters) -> bool {
-        counters.s.len() == self.coverage.s.len()
-            && counters.f.len() == self.coverage.f.len()
-            && counters.b.len() == self.coverage.b.len()
     }
 
     fn with_counters(&self, counters: Counters) -> FileCoverage {
@@ -220,7 +240,7 @@ pub struct Collector {
     shapes: Vec<Shape>,
     shapes_by_path: FxHashMap<String, Vec<usize>>,
     /// Counters of the current group, by shape.
-    counters: BTreeMap<usize, Counters>,
+    counters: BTreeMap<usize, GroupCounters>,
     /// Converted V8 coverage of the current group.
     converted: CoverageMap,
     scripts: Vec<V8Script>,
@@ -249,7 +269,10 @@ impl Collector {
         options: &mut InstrumentOptions,
     ) -> Result<(InstrumentResult, usize), oxc_coverage_instrument::InstrumentError> {
         if let Some(input) = &mut options.input_source_map {
-            input.coverage = InputMapCoverage::Compose { range_ends: RANGE_ENDS };
+            input.coverage = InputMapCoverage::Compose { range_ends: ISTANBUL_RANGE_ENDS };
+            // `take_total` resolves the range ends, because the merge of two
+            // versions of a file compares the unresolved ends.
+            input.unresolved_ends = true;
         }
         let mut result = instrument(source, filename, options)?;
         if result.coverage_map.path != filename
@@ -267,7 +290,8 @@ impl Collector {
                 .map_or_else(IgnoredLines::default, |input| {
                     IgnoredLines::in_source_map(&input.json, LineHints::Istanbul)
                 }),
-            coverage: result.coverage_map.clone(),
+            // The caller uses only the code.
+            coverage: std::mem::replace(&mut result.coverage_map, empty_file(String::new())),
         });
         Ok((result, shape))
     }
@@ -323,13 +347,22 @@ impl Collector {
                 unknown.push(path.into_owned());
                 continue;
             };
-            if !self.shapes[shape].fits(&file.counters) {
+            // The counters of an earlier worker have the size of the shape, and
+            // the comparison with them needs no sort of the branch ids.
+            let fits = self.counters.get(&shape).map_or_else(
+                || file.counters.has_size_of(&self.shapes[shape].zero_counters()),
+                |known| file.counters.has_size_of(&known.counters),
+            );
+            if !fits {
                 return Err(CollectorError::CounterMismatch(path.into_owned()));
             }
             self.counters
                 .entry(shape)
-                .and_modify(|counters| counters.add(&file.counters))
-                .or_insert(file.counters);
+                .and_modify(|known| {
+                    known.counters.add(&file.counters);
+                    known.merged = true;
+                })
+                .or_insert_with(|| file.counters.into());
         }
         Ok(unknown)
     }
@@ -337,7 +370,7 @@ impl Collector {
     /// Add a file that no test loaded, with every counter at zero.
     pub fn add_untested(&mut self, shape: usize) {
         if let Some(known) = self.shapes.get(shape) {
-            self.counters.entry(shape).or_insert_with(|| known.zero_counters());
+            self.counters.entry(shape).or_insert_with(|| known.zero_counters().into());
         }
     }
 
@@ -410,7 +443,10 @@ impl Collector {
         let Some(script) = self.scripts.get(script) else {
             return Ok(());
         };
-        let options = options.clone().with_wrapper_length_utf16(script.start_offset);
+        let options = options
+            .clone()
+            .with_wrapper_length_utf16(script.start_offset)
+            .with_if_body_location(true);
         let coverage =
             v8_to_istanbul_with_options(source, &script.path, &script.functions, &options)?;
         self.add_converted(coverage, source, source_map);
@@ -429,7 +465,8 @@ impl Collector {
         source_map: Option<&str>,
         options: &V8ToIstanbulOptions,
     ) -> Result<(), V8ToIstanbulError> {
-        let coverage = v8_to_istanbul_with_options(source, path, &[], options)?;
+        let options = options.clone().with_if_body_location(true);
+        let coverage = v8_to_istanbul_with_options(source, path, &[], &options)?;
         self.add_converted(coverage, source, source_map);
         Ok(())
     }
@@ -446,7 +483,19 @@ impl Collector {
             || IgnoredLines::in_file(&path, source, LineHints::V8),
             |map| IgnoredLines::in_source_map(map, LineHints::V8),
         );
-        let mut files = remap(coverage, source_map);
+        let remapper = source_map.and_then(|map| remapper(map, V8_RANGE_ENDS));
+        keep_paths_with_a_location(&mut coverage, |location| match &remapper {
+            None => !ignored.contains(&path, location.start.line),
+            Some(remapper) => remapper
+                .mapped_start(location, &path)
+                .is_some_and(|(path, line)| !ignored.contains(&path, line)),
+        });
+        if source_map.is_none() {
+            // `ast-v8-to-istanbul` has a source map for each file. For a file
+            // without one, it makes a map with one segment for each token.
+            coverage.mark_line_ends(source);
+        }
+        let mut files = remap(coverage, remapper.as_ref());
         if files.is_empty() {
             // The file ran, but nothing in it counts, such as a file with only
             // re-exports. The entry keeps it out of the untested files.
@@ -454,31 +503,47 @@ impl Collector {
         }
         for mut file in files {
             ignored.remove_from(&mut file);
-            insert_or_merge_coverage(&mut self.converted, file);
+            // `ast-v8-to-istanbul` gives the functions of a script unique names.
+            rename_conflicting_functions(&mut file.fn_map);
+            if let Some(known) = self.converted.get_mut(&file.path) {
+                merge_file_coverage(known, &file, UnknownColumns::Infinity);
+            } else {
+                self.converted.insert(file.path.clone(), file);
+            }
         }
     }
 
     /// Resolve the current group to original sources and add it to the total.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when merged coverage cannot be written as JSON.
-    pub fn finish_group(&mut self) -> Result<(), CollectorError> {
+    pub fn finish_group(&mut self) {
         self.scripts.clear();
         self.script_index.clear();
         let mut files = std::mem::take(&mut self.converted);
         let mut shape_of: FxHashMap<String, usize> = FxHashMap::default();
-        for (id, counters) in std::mem::take(&mut self.counters) {
+        for (id, GroupCounters { counters, merged }) in std::mem::take(&mut self.counters) {
             let shape = &self.shapes[id];
             let mut coverage = shape.with_counters(counters);
-            if coverage.input_source_map.is_some() {
-                for mut file in remap(coverage, None) {
+            let embedded = coverage.input_source_map.is_some();
+            if !embedded {
+                if shape.mapped && is_empty(&coverage) {
+                    continue;
+                }
+                // Before the rename: an ignored function takes no name.
+                shape.ignored.remove_from(&mut coverage);
+            }
+            if merged {
+                rename_conflicting_functions(&mut coverage.fn_map);
+            }
+            if embedded {
+                let remapper = coverage
+                    .input_source_map
+                    .take()
+                    .and_then(|map| remapper(&map.to_string(), ISTANBUL_RANGE_ENDS));
+                for mut file in remap(coverage, remapper.as_ref()) {
                     shape.ignored.remove_from(&mut file);
                     shape_of.remove(&file.path);
                     insert_or_merge_coverage(&mut files, file);
                 }
-            } else if !(shape.mapped && is_empty(&coverage)) {
-                shape.ignored.remove_from(&mut coverage);
+            } else {
                 if files.contains_key(&coverage.path) {
                     shape_of.remove(&coverage.path);
                 } else {
@@ -489,28 +554,22 @@ impl Collector {
         }
         for (path, coverage) in files {
             let shape = shape_of.get(&path).copied();
-            self.add_to_total(path, coverage, shape)?;
+            self.add_to_total(path, coverage, shape);
         }
-        Ok(())
     }
 
-    fn add_to_total(
-        &mut self,
-        path: String,
-        coverage: FileCoverage,
-        shape: Option<usize>,
-    ) -> Result<(), CollectorError> {
+    fn add_to_total(&mut self, path: String, coverage: FileCoverage, shape: Option<usize>) {
         let Some(merged) = self.total.get_mut(&path) else {
             self.total.insert(path, Merged { coverage, shape });
-            return Ok(());
+            return;
         };
         if shape.is_some() && merged.shape == shape {
             add_same_ids(&mut merged.coverage, &coverage);
+            rename_conflicting_functions(&mut merged.coverage.fn_map);
         } else {
-            merged.coverage = merge_files(&merged.coverage, &coverage)?;
+            merge_file_coverage(&mut merged.coverage, &coverage, UnknownColumns::Infinity);
             merged.shape = None;
         }
-        Ok(())
     }
 
     /// The original files in the total.
@@ -526,7 +585,10 @@ impl Collector {
         files
             .iter()
             .filter_map(|path| total.remove_entry(path))
-            .map(|(path, merged)| (path, merged.coverage))
+            .map(|(path, Merged { mut coverage, .. })| {
+                coverage.resolve_ends();
+                (path, coverage)
+            })
             .collect()
     }
 
@@ -540,31 +602,75 @@ impl Collector {
     }
 }
 
-/// Remove an `if` with an `ignore if` comment and no `else`, as
-/// `@vitest/coverage-v8` does. Only the implicit `else` is left of it, which is
-/// an empty range.
+/// Remove an `if` with an `ignore if` comment, as `@vitest/coverage-v8` does,
+/// also when it has an `else`. The comment removes the first path, which has
+/// the location of the `if`, so the path that is left has another location.
 fn remove_ignored_ifs(coverage: &mut FileCoverage) {
     coverage.branch_map.retain(|_, branch| {
-        let is_empty =
-            |arm: &Location| (arm.start.line, arm.start.column) == (arm.end.line, arm.end.column);
-        !(branch.branch_type == "if" && matches!(&branch.locations[..], [arm] if is_empty(arm)))
+        !(branch.branch_type == "if"
+            && matches!(&branch.locations[..], [arm] if start_of(arm) != start_of(&branch.loc)))
     });
     coverage.prune_orphan_counters();
 }
 
-/// Map `coverage` to its original files with `source_map`, or with its embedded
-/// map. Without a usable map the file stays as it is.
-fn remap(mut coverage: FileCoverage, source_map: Option<&str>) -> Vec<FileCoverage> {
-    let embedded = coverage.input_source_map.take().map(|map| map.to_string());
-    let remapped = source_map
-        .or(embedded.as_deref())
-        .and_then(PositionRemapper::from_json)
-        .map(|remapper| remapper.with_range_ends(RANGE_ENDS))
-        .and_then(|remapper| remapper.remap_coverage_to_map(&coverage, REMAP_OPTIONS));
-    if let Some(files) = remapped {
-        return files.into_values().collect();
-    }
-    vec![coverage]
+const fn start_of(location: &Location) -> (u32, u32) {
+    (location.start.line, location.start.column)
+}
+
+/// Give each `if` the paths that `ast-v8-to-istanbul` gives it. The body of the
+/// `if` is the location of the first path.
+///
+/// A path without a location is lost, but the implicit `else` always stays. The
+/// first path that is left has the location of the `if`, and the first count is
+/// always that of the body.
+///
+/// The implicit `else` gets no location. With one, a merge does not join two
+/// versions of an `if`, because the location maps to different positions.
+fn keep_paths_with_a_location(
+    coverage: &mut FileCoverage,
+    has_location: impl Fn(&Location) -> bool,
+) {
+    let hits = &mut coverage.b;
+    coverage.branch_map.retain(|id, branch| {
+        if branch.branch_type != "if" {
+            return true;
+        }
+        let [body, other] = &mut branch.locations[..] else {
+            return true;
+        };
+        let mut paths = usize::from(has_location(body));
+        body.clone_from(&branch.loc);
+        if is_empty_range(other) {
+            let unknown = || Position { line: 0, column: 0 };
+            *other = Location { start: unknown(), end: unknown() };
+            paths += 1;
+        } else if has_location(other) {
+            paths += 1;
+        }
+        branch.locations.truncate(paths);
+        if let Some(counts) = hits.get_mut(id) {
+            counts.truncate(paths);
+        }
+        paths > 0
+    });
+    coverage.prune_orphan_counters();
+}
+
+fn is_empty_range(location: &Location) -> bool {
+    (location.start.line, location.start.column) == (location.end.line, location.end.column)
+}
+
+fn remapper(source_map: &str, range_ends: RangeEnds) -> Option<PositionRemapper> {
+    let remapper = PositionRemapper::from_json(source_map)?;
+    Some(remapper.with_range_ends(range_ends).with_unresolved_ends(true))
+}
+
+/// Map `coverage` to its original files. Without a usable map the file stays as
+/// it is.
+fn remap(coverage: FileCoverage, remapper: Option<&PositionRemapper>) -> Vec<FileCoverage> {
+    remapper
+        .and_then(|remapper| remapper.remap_coverage_to_map(&coverage, REMAP_OPTIONS))
+        .map_or_else(|| vec![coverage], |files| files.into_values().collect())
 }
 
 fn add_same_ids(target: &mut FileCoverage, other: &FileCoverage) {
@@ -574,20 +680,6 @@ fn add_same_ids(target: &mut FileCoverage, other: &FileCoverage) {
     for (arms, other_arms) in target.b.values_mut().zip(other.b.values()) {
         arms.iter_mut().zip(other_arms).for_each(|(a, b)| add(a, b));
     }
-}
-
-/// Merge two versions of one file with `istanbul-lib-coverage` semantics.
-fn merge_files(
-    target: &FileCoverage,
-    incoming: &FileCoverage,
-) -> Result<FileCoverage, CollectorError> {
-    let mergeable = |file: &FileCoverage| -> Result<MergeableCoverageMap, serde_json::Error> {
-        serde_json::from_value(serde_json::to_value(BTreeMap::from([(&file.path, file)]))?)
-    };
-    let mut merged = mergeable(target)?;
-    merge_coverage_map(&mut merged, &mergeable(incoming)?, UnknownColumns::Null);
-    let file = merged.into_coverage_map().pop_first();
-    Ok(file.map_or_else(|| target.clone(), |(_, coverage)| coverage))
 }
 
 #[cfg(test)]
@@ -618,7 +710,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(collector.add_counters(&counters).expect("valid"), Vec::<String>::new());
         }
-        collector.finish_group().expect("the group is valid");
+        collector.finish_group();
 
         let total = collector.take_total(&collector.files());
         for id in 0..11_u32 {
@@ -636,6 +728,23 @@ mod tests {
         ));
     }
 
+    /// The merge pairs the arms by position, so a missing arm loses the counts
+    /// of every other worker for that arm.
+    #[test]
+    fn counters_need_a_count_for_each_branch_arm() {
+        for arms in ["[[1]]", "[[1,2,3]]", "[[]]"] {
+            let (mut collector, hash) = collector_with("a ? b : c;");
+            let data = format!(r#"{{"{PATH}":{{"hash":"{hash}","s":[1],"f":[],"b":{arms}}}}}"#);
+            assert!(
+                matches!(
+                    collector.add_counters(data.as_bytes()),
+                    Err(CollectorError::CounterMismatch(_))
+                ),
+                "{arms}"
+            );
+        }
+    }
+
     #[test]
     fn exported_location_maps_accept_counters_in_another_collector() {
         let (collector, hash) = collector_with("a();");
@@ -645,7 +754,7 @@ mod tests {
         other.import_shape(&exported).expect("the export is valid");
         let unknown = other.add_counters(&payload(&hash, "[3]")).expect("valid");
         assert_eq!(unknown, Vec::<String>::new());
-        other.finish_group().expect("the group is valid");
+        other.finish_group();
         assert_eq!(other.take_total(&[PATH.to_string()])[PATH].s["0"], 3);
     }
 
@@ -666,7 +775,7 @@ mod tests {
                 .instrument("a();\nb();", PATH, &mut options)
                 .expect("the source is valid");
             collector.add_untested(shape);
-            collector.finish_group().expect("the group is valid");
+            collector.finish_group();
             collector.take_total(&[PATH.to_string()])[PATH].s.len()
         };
         assert_eq!(statements("// a comment"), 2);
@@ -701,7 +810,285 @@ mod tests {
         collector
             .convert_v8_script(0, source, None, &V8ToIstanbulOptions::default())
             .expect("the source is valid");
-        collector.finish_group().expect("the group is valid");
+        collector.finish_group();
         assert_eq!(collector.take_total(&[PATH.to_string()])[PATH].f["0"], 4);
+    }
+
+    /// Vite does not map each token of an SSR module. The end of the second
+    /// statement has no mapping, and the mapping on the line before it belongs
+    /// to a different statement.
+    #[test]
+    fn an_untested_v8_statement_without_a_mapped_end_is_left_out() {
+        let map = serde_json::json!({
+            "version": 3,
+            "names": [],
+            "sources": [PATH],
+            "sourcesContent": ["a();\nb();"],
+            "mappings": "AAAA;EACA,C",
+        });
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(
+                "a();\nb(c);",
+                PATH,
+                Some(&map.to_string()),
+                &V8ToIstanbulOptions::default(),
+            )
+            .expect("the source is valid");
+        collector.finish_group();
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        let lines: Vec<_> =
+            file.statement_map.values().map(|loc| (loc.start.line, loc.end.line)).collect();
+        assert_eq!(lines, [(1, 1)]);
+    }
+    /// A file can run in a test, as code that Vite compiled, and in a child
+    /// process, as it is. An empty range maps to another position in each, so
+    /// a location of the implicit `else` gives two branches for one `if`.
+    #[test]
+    fn an_if_without_an_else_is_one_branch_with_and_without_a_source_map() {
+        let source = "if (a) b();";
+        let map = serde_json::json!({
+            "version": 3,
+            "names": [],
+            "sources": [PATH],
+            "sourcesContent": [source],
+            "mappings": "AAAA,OAAO",
+        })
+        .to_string();
+        let mut collector = Collector::default();
+        for source_map in [Some(map.as_str()), None] {
+            collector
+                .add_untested_v8(source, PATH, source_map, &V8ToIstanbulOptions::default())
+                .expect("the source is valid");
+        }
+        collector.finish_group();
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        assert_eq!(file.b, BTreeMap::from([("0".to_string(), vec![0, 0])]));
+    }
+
+    /// The counts of each `if` of a file that no test loaded.
+    fn paths_of_ifs(source: &str, source_map: Option<&str>) -> Vec<Vec<u32>> {
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(source, PATH, source_map, &V8ToIstanbulOptions::default())
+            .expect("the source is valid");
+        collector.finish_group();
+        let mut total = collector.take_total(&[PATH.to_string()]);
+        total.remove(PATH).map_or_else(Vec::new, |file| file.b.into_values().collect())
+    }
+
+    /// `ast-v8-to-istanbul` removes a path of an `if` when the body of the `if`
+    /// has no position in the original source.
+    #[test]
+    fn the_paths_of_an_if_depend_on_a_mapped_body() {
+        for (source, mappings, paths) in [
+            ("if (a) { b();\n}", "AAAA,OAAO,EAAE;A", vec![vec![0, 0]]),
+            ("if (a)\n{ b(); }", "AAAA;AACA,C", vec![vec![0]]),
+            ("if (a) b(); else c();", "AAAA,O,IAAW,MAAM", vec![vec![0]]),
+        ] {
+            let map = map_to(source, mappings);
+            assert_eq!(paths_of_ifs(source, Some(&map)), paths, "{source}");
+        }
+    }
+
+    /// A body in a different original file does not remove the `if`.
+    #[test]
+    fn an_if_with_a_body_from_another_file_keeps_its_paths() {
+        let map = serde_json::json!({
+            "version": 3,
+            "names": [],
+            "sources": [PATH, "/app/other.ts"],
+            "sourcesContent": ["if (a) { b(); }", "{}"],
+            "mappings": "AAAA,OCAA,EDAS,KAAK",
+        });
+        assert_eq!(paths_of_ifs("if (a) { b(); }", Some(&map.to_string())), [[0, 0]]);
+    }
+
+    /// The remap joins the two `if` statements, because they have the same
+    /// position and one path. The `else` of the first one is on an ignored line.
+    #[test]
+    fn an_ignored_else_is_removed_before_the_remap_joins_branches() {
+        let map = map_to("if (a) b();\n/* v8 ignore start */", "AAAA,iBACA,KADA,OACA");
+        assert_eq!(paths_of_ifs("if (a) b(); else c(); if (d) b();", Some(&map)), [[0]]);
+    }
+
+    /// Only the line on which the body starts can remove a path.
+    #[test]
+    fn an_ignored_end_of_a_body_keeps_the_implicit_else() {
+        let source = "if (a) {\n/* v8 ignore start */\nb();\n}\n/* v8 ignore stop */";
+        assert_eq!(paths_of_ifs(source, None), [[0, 0]]);
+    }
+
+    /// `ast-v8-to-istanbul` drops the path of an ignored body.
+    #[test]
+    fn an_if_with_an_ignored_body_has_one_path_in_v8_coverage() {
+        let source = "if (a)\n/* v8 ignore start */\nb();\n/* v8 ignore stop */";
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(source, PATH, None, &V8ToIstanbulOptions::default())
+            .expect("the source is valid");
+        collector.finish_group();
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        assert_eq!(file.b["0"], [0]);
+        assert_eq!(file.branch_map["0"].branch_type, "if");
+    }
+
+    /// Two functions with one name, and the names of `total` in source order.
+    const SAME_NAMES: &str = "function a() { function f() {} }\nfunction b() { function f() {} }";
+
+    fn function_names(collector: &mut Collector) -> Vec<String> {
+        collector.finish_group();
+        let total = collector.take_total(&[PATH.to_string()]);
+        let functions = &total[PATH].fn_map;
+        sorted_ids(functions).into_iter().map(|id| functions[id].name.clone()).collect()
+    }
+
+    /// An LCOV report finds the count of a function by its name.
+    #[test]
+    fn merged_counters_keep_function_names_apart() {
+        let (mut collector, hash) = collector_with(SAME_NAMES);
+        let data = format!(r#"{{"{PATH}":{{"hash":"{hash}","s":[],"f":[1,1,0,0],"b":[]}}}}"#);
+        let add = |collector: &mut Collector| {
+            collector.add_counters(data.as_bytes()).expect("the counters fit");
+        };
+
+        add(&mut collector);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f"], "one worker, no merge");
+
+        add(&mut collector);
+        add(&mut collector);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"], "two workers");
+
+        add(&mut collector);
+        collector.finish_group();
+        add(&mut collector);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"], "two groups");
+    }
+
+    #[test]
+    fn converted_v8_coverage_keeps_function_names_apart() {
+        let mut collector = Collector::default();
+        let add = |collector: &mut Collector, source: &str| {
+            collector
+                .add_untested_v8(source, PATH, None, &V8ToIstanbulOptions::default())
+                .expect("the source is valid");
+        };
+        add(&mut collector, SAME_NAMES);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"], "one script");
+
+        // The names of a script are unique before the scripts are merged.
+        add(&mut collector, "function f() {}\nfunction f() {}");
+        add(&mut collector, "\n\nfunction f() {}\nfunction f() {}");
+        assert_eq!(function_names(&mut collector), ["f", "f_2", "f_3", "f_2_2"], "two scripts");
+    }
+
+    #[test]
+    fn an_ignored_if_has_no_branch_in_v8_coverage() {
+        let source = "/* v8 ignore if */\nif (a) b(); else c();\n\
+                      /* v8 ignore if */\nif (a) b();\n\
+                      /* v8 ignore else */\nif (a) b(); else c();";
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(source, PATH, None, &V8ToIstanbulOptions::default())
+            .expect("the source is valid");
+        collector.finish_group();
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        let lines: Vec<_> = file.branch_map.values().map(|branch| branch.line).collect();
+        assert_eq!(lines, [6]);
+    }
+
+    /// The code and the mappings of a transform of a file.
+    type Transform = (&'static str, &'static str);
+
+    /// Two transforms of the line `one(); two();`. The range of `one()` ends at a
+    /// token at column 13. The range of `two()` ends without a next token, so at
+    /// the end of the line, which is also column 13.
+    const ONE_AND_TWO: [Transform; 2] = [("one();", "AAAA,MAAa"), ("two();", "AAAO")];
+
+    fn map_to(original: &str, mappings: &str) -> String {
+        serde_json::json!({
+            "version": 3,
+            "names": [],
+            "sources": [PATH],
+            "sourcesContent": [original],
+            "mappings": mappings,
+        })
+        .to_string()
+    }
+
+    fn statement_hits(collector: &mut Collector) -> Vec<([u32; 4], u32)> {
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        file.statement_map
+            .iter()
+            .map(|(id, Location { start, end })| {
+                ([start.line, start.column, end.line, end.column], file.s[id])
+            })
+            .collect()
+    }
+
+    /// The first transform runs five times, and the second one does not run.
+    fn merged_transforms(original: &str, transforms: [Transform; 2]) -> Vec<([u32; 4], u32)> {
+        let mut collector = Collector::default();
+        for ((source, mappings), hits) in transforms.into_iter().zip([5, 0]) {
+            let mut options = InstrumentOptions::default()
+                .with_input_source_map(Some(InputSourceMap::new(map_to(original, mappings))));
+            let (result, _) =
+                collector.instrument(source, PATH, &mut options).expect("the source is valid");
+            collector
+                .add_counters(&payload(&result.coverage_hash, &format!("[{hits}]")))
+                .expect("the counters fit");
+            collector.finish_group();
+        }
+        statement_hits(&mut collector)
+    }
+
+    /// The merge gives an entry the hits of the entry around it. In Vitest, the
+    /// end of the line is `Infinity`, so `one()` is not around `two()`.
+    #[test]
+    fn a_range_to_the_end_of_the_line_is_not_inside_another_range() {
+        assert_eq!(
+            merged_transforms("one(); two();", ONE_AND_TWO),
+            [([1, 0, 1, 13], 5), ([1, 7, 1, 13], 0)]
+        );
+    }
+
+    /// The map of a Vue template can give a range that ends before its start, and
+    /// an empty range without a next token. In Vitest, that empty range has an end
+    /// of `null`, so it is not around another range.
+    #[test]
+    fn an_empty_range_without_a_next_token_is_not_around_another_range() {
+        let transforms = [("empty();", "AACM,IAAN"), ("back();", "AAEA,EAFA")];
+        assert_eq!(
+            merged_transforms("a();\nbcdef();\ng();", transforms),
+            [([2, 6, 2, 6], 5), ([3, 0, 1, 4], 0)]
+        );
+    }
+
+    #[test]
+    fn a_v8_range_to_the_end_of_the_line_is_not_inside_another_range() {
+        let mut collector = Collector::default();
+        for ((source, mappings), count) in ONE_AND_TWO.into_iter().zip([5, 0]) {
+            let data = serde_json::json!({ "result": [{
+                "url": PATH,
+                "functions": [{
+                    "functionName": "",
+                    "isBlockCoverage": true,
+                    "ranges": [{ "startOffset": 0, "endOffset": source.len(), "count": count }],
+                }],
+            }] });
+            collector
+                .add_v8::<CollectorError>(data.to_string().as_bytes(), |url| Ok(Some(url.into())))
+                .expect("the payload is valid");
+            collector
+                .convert_v8_script(
+                    0,
+                    source,
+                    Some(&map_to("one(); two();", mappings)),
+                    &V8ToIstanbulOptions::default(),
+                )
+                .expect("the source is valid");
+            collector.finish_group();
+        }
+        assert_eq!(statement_hits(&mut collector), [([1, 0, 1, 13], 5), ([1, 7, 1, 13], 0)]);
     }
 }

@@ -80,12 +80,13 @@
       "wasm32-wasip1-threads"
     ],
     "wasm": {
+      "cpu": false,
       "optionalDependency": true
     }
   },
   "dependencies": {
-    "@emnapi/core": "2.0.0-beta.5",
-    "@emnapi/runtime": "2.0.0-beta.5",
+    "@emnapi/core": "2.0.0-beta.6",
+    "@emnapi/runtime": "2.0.0-beta.6",
     "@napi-rs/wasm-runtime": "^1.3.0"
   },
   "peerDependencies": {
@@ -125,7 +126,7 @@
     "@vitest/istanbul-lib-coverage": "^2.1.1",
     "@vitest/istanbul-lib-report": "^2.1.1",
     "babel-plugin-istanbul": "^8.0.0",
-    "emnapi": "2.0.0-beta.5",
+    "emnapi": "2.0.0-beta.6",
     "istanbul-lib-coverage": "^3.2.2",
     "istanbul-lib-instrument": "^6.0.3",
     "istanbul-lib-source-maps": "^5.0.6"
@@ -140,9 +141,9 @@
     "test:browser-loader": "node scripts/browser-loader.test.mjs"
   },
   "overrides": {
-    "emnapi": "2.0.0-beta.5",
-    "@emnapi/core": "2.0.0-beta.5",
-    "@emnapi/runtime": "2.0.0-beta.5",
+    "emnapi": "2.0.0-beta.6",
+    "@emnapi/core": "2.0.0-beta.6",
+    "@emnapi/runtime": "2.0.0-beta.6",
     "glob@>=9.0.0 <14.0.2": "14.0.3",
     "minimatch@>=9.0.0 <11.0.1": "11.0.4"
   },

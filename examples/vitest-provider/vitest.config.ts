@@ -21,7 +21,7 @@ export default defineConfig({
     coverage: {
       provider: 'custom',
       customProviderModule: 'oxc-coverage-instrument/vitest-provider',
-      include: ['src/**/*.{ts,js,vue}'],
+      include: ['src/**/*.{ts,js,vue,json}'],
       reporter: ['text', 'json', 'html', 'lcovonly'],
     },
   },

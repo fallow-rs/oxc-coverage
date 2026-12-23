@@ -20,14 +20,11 @@
 //!   `oxc-coverage-instrument report --format cobertura --root /repo COVERAGE.json -o cobertura.xml`
 //!   `oxc-coverage-instrument report --format html --root /repo COVERAGE.json --output-dir coverage/`
 
-#![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "stdout and stderr are this binary's output surface"
-)]
-
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fmt, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -57,8 +54,18 @@ const DEFAULT_GREEN_THRESHOLD: f64 = 80.0;
 /// Exit code for line coverage below `--fail-under`.
 const EXIT_COVERAGE_THRESHOLD: u8 = 2;
 
-/// Exit code for a valid coverage map that contains no files.
+/// Exit code for a valid coverage map that contains no files, or for
+/// `--fail-under` with a report that contains no files.
 const EXIT_EMPTY_COVERAGE: u8 = 3;
+
+/// Write a line to stderr. `eprintln!` panics when the reader closed the pipe,
+/// which replaces the exit code of the command, so this macro ignores the
+/// error.
+macro_rules! diagnostic {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(io::stderr(), $($arg)*);
+    }};
+}
 
 struct InstrumentArgs {
     filename: String,
@@ -94,11 +101,11 @@ impl InstrumentFlags {
             return Ok(());
         }
         if self.output_file.is_some() {
-            eprintln!("error: --coverage-map cannot be combined with -o or --output");
+            diagnostic!("error: --coverage-map cannot be combined with -o or --output");
             return Err(ExitCode::FAILURE);
         }
         if self.source_map {
-            eprintln!("error: --coverage-map cannot be combined with --source-map");
+            diagnostic!("error: --coverage-map cannot be combined with --source-map");
             return Err(ExitCode::FAILURE);
         }
         Ok(())
@@ -184,7 +191,7 @@ impl ReportArgsDraft {
 
     fn set_format(&mut self, value: &str) -> Result<(), ExitCode> {
         self.target = Some(ReportTarget::parse(value).ok_or_else(|| {
-            eprintln!(
+            diagnostic!(
                 "error: unknown format '{value}'. Supported: text, text-summary, json-summary, lcov, cobertura, html"
             );
             ExitCode::FAILURE
@@ -194,7 +201,7 @@ impl ReportArgsDraft {
 
     fn set_coverage_file(&mut self, value: &str) -> Result<(), ExitCode> {
         if self.coverage_file.is_some() {
-            eprintln!("error: only one coverage file may be supplied (got '{value}')");
+            diagnostic!("error: only one coverage file may be supplied (got '{value}')");
             return Err(ExitCode::FAILURE);
         }
         self.coverage_file = Some(value.to_owned());
@@ -217,14 +224,14 @@ impl ReportArgsDraft {
         self.validate_output_options(target)?;
 
         let coverage_file = self.coverage_file.ok_or_else(|| {
-            eprintln!("error: report requires a coverage-final.json path");
+            diagnostic!("error: report requires a coverage-final.json path");
             print_report_usage();
             ExitCode::FAILURE
         })?;
 
         let root_dir = self.root_dir.unwrap_or_else(|| {
             env::current_dir().unwrap_or_else(|e| {
-                eprintln!(
+                diagnostic!(
                     "warning: cannot determine current working directory ({e}); lcov/cobertura/html paths will not be relativized"
                 );
                 PathBuf::new()
@@ -245,14 +252,14 @@ impl ReportArgsDraft {
 
     fn validate_output_options(&self, target: ReportTarget) -> Result<(), ExitCode> {
         if target.is_html() && self.output_file.is_some() {
-            eprintln!(
+            diagnostic!(
                 "error: --format {} produces a directory tree; use --output-dir instead of -o",
                 target.as_str()
             );
             return Err(ExitCode::FAILURE);
         }
         if !target.is_html() && self.output_dir.is_some() {
-            eprintln!(
+            diagnostic!(
                 "error: --output-dir is only valid for multi-file formats (html); use -o for --format {}",
                 target.as_str()
             );
@@ -261,13 +268,13 @@ impl ReportArgsDraft {
         // `--threshold` reaches only the html reporter, so accepting it on any
         // other format would silently do nothing.
         if self.threshold_was_set && !target.is_html() {
-            eprintln!(
+            diagnostic!(
                 "error: --threshold only applies to --format html; remove it or switch formats"
             );
             return Err(ExitCode::FAILURE);
         }
         if self.wall_time_file.is_some() && !target.is_html() {
-            eprintln!(
+            diagnostic!(
                 "error: --wall-time-file only applies to --format html; remove it or switch formats"
             );
             return Err(ExitCode::FAILURE);
@@ -278,7 +285,14 @@ impl ReportArgsDraft {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
+    // `env::args` panics on an argument that is not valid Unicode.
+    let args: Vec<String> = match env::args_os().map(OsString::into_string).collect() {
+        Ok(args) => args,
+        Err(arg) => {
+            diagnostic!("error: argument is not valid Unicode: {}", arg.display());
+            return ExitCode::FAILURE;
+        }
+    };
     match dispatch(&args) {
         Ok(code) | Err(code) => code,
     }
@@ -290,7 +304,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode, ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     if args[1] == "--version" || args[1] == "-V" {
-        print_version();
+        print_version()?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -304,7 +318,7 @@ fn dispatch(args: &[String]) -> Result<ExitCode, ExitCode> {
 /// Record the one positional argument of the instrument command.
 fn set_instrument_file(filename: &mut Option<String>, value: &str) -> Result<(), ExitCode> {
     if filename.is_some() {
-        eprintln!("error: unexpected argument: {value}");
+        diagnostic!("error: unexpected argument: {value}");
         print_instrument_usage();
         return Err(ExitCode::FAILURE);
     }
@@ -341,7 +355,7 @@ fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
                 flags.wall_time = Some(WallTimeOptions::new(rate));
             }
             "--version" | "-V" => {
-                print_version();
+                print_version()?;
                 return Err(ExitCode::SUCCESS);
             }
             "--help" | "-h" => {
@@ -355,7 +369,7 @@ fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
                 break;
             }
             other if other.starts_with('-') => {
-                eprintln!("error: unknown option: {other}");
+                diagnostic!("error: unknown option: {other}");
                 print_instrument_usage();
                 return Err(ExitCode::FAILURE);
             }
@@ -365,7 +379,7 @@ fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
     }
 
     let Some(filename) = filename else {
-        eprintln!("error: instrument requires a file argument");
+        diagnostic!("error: instrument requires a file argument");
         print_instrument_usage();
         return Err(ExitCode::FAILURE);
     };
@@ -404,7 +418,7 @@ fn parse_report_args(args: &[String]) -> Result<ReportArgs, ExitCode> {
                 return Err(ExitCode::SUCCESS);
             }
             other if other.starts_with('-') => {
-                eprintln!("error: unknown option: {other}");
+                diagnostic!("error: unknown option: {other}");
                 print_report_usage();
                 return Err(ExitCode::FAILURE);
             }
@@ -421,7 +435,7 @@ fn take_value(args: &[String], i: &mut usize, flag: &str) -> Result<String, Exit
     if *i < args.len() {
         Ok(args[*i].clone())
     } else {
-        eprintln!("error: {flag} requires a value");
+        diagnostic!("error: {flag} requires a value");
         Err(ExitCode::FAILURE)
     }
 }
@@ -437,17 +451,17 @@ fn looks_like_path(s: &str) -> bool {
 
 fn parse_percentage(value: &str, flag: &str) -> Result<f64, ExitCode> {
     let parsed = value.parse::<f64>().map_err(|_| {
-        eprintln!("error: {flag} must be a number between 0 and 100, got '{value}'");
+        diagnostic!("error: {flag} must be a number between 0 and 100, got '{value}'");
         ExitCode::FAILURE
     })?;
     // `f64::from_str` accepts `nan`, `inf` and `-inf`; reject them before the
     // range check, which silently returns false for NaN.
     if !parsed.is_finite() {
-        eprintln!("error: {flag} must be a finite number between 0 and 100, got '{value}'");
+        diagnostic!("error: {flag} must be a finite number between 0 and 100, got '{value}'");
         return Err(ExitCode::FAILURE);
     }
     if !(0.0..=100.0).contains(&parsed) {
-        eprintln!("error: {flag} {parsed} is outside [0, 100]; pick a percentage in that range");
+        diagnostic!("error: {flag} {parsed} is outside [0, 100]; pick a percentage in that range");
         return Err(ExitCode::FAILURE);
     }
     Ok(parsed)
@@ -456,7 +470,7 @@ fn parse_percentage(value: &str, flag: &str) -> Result<f64, ExitCode> {
 fn parse_compat_profile(value: &str) -> Result<CompatProfile, ExitCode> {
     COMPAT_PROFILES.iter().find(|(name, _)| *name == value).map(|(_, profile)| *profile).ok_or_else(
         || {
-            eprintln!(
+            diagnostic!(
                 "error: unknown compat profile '{value}'. Supported: {}",
                 compat_profile_names()
             );
@@ -471,18 +485,18 @@ fn compat_profile_names() -> String {
 
 fn parse_sample_rate(value: &str) -> Result<f64, ExitCode> {
     let parsed = value.parse::<f64>().map_err(|_| {
-        eprintln!("error: --wall-time-sample-rate must be a number in (0, 1], got '{value}'");
+        diagnostic!("error: --wall-time-sample-rate must be a number in (0, 1], got '{value}'");
         ExitCode::FAILURE
     })?;
     if !parsed.is_finite() || parsed <= 0.0 || parsed > 1.0 {
-        eprintln!(
+        diagnostic!(
             "error: --wall-time-sample-rate must be a finite number in (0, 1], got '{value}'"
         );
         return Err(ExitCode::FAILURE);
     }
     let stride = (1.0 / parsed).round();
     if !stride.is_finite() || stride < 1.0 || stride > f64::from(i32::MAX) {
-        eprintln!("error: --wall-time-sample-rate stride exceeds {}, got '{value}'", i32::MAX);
+        diagnostic!("error: --wall-time-sample-rate stride exceeds {}, got '{value}'", i32::MAX);
         return Err(ExitCode::FAILURE);
     }
     Ok(parsed)
@@ -492,12 +506,12 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
     let source = match fs::read_to_string(&cli.filename) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("error: cannot read {}: {e}", cli.filename);
+            diagnostic!("error: cannot read {}: {e}", cli.filename);
             // A bare token like `totally-unknown` lands here when the user
             // mistyped a subcommand, so name the real ones rather than leave
             // them chasing a phantom file path.
             if e.kind() == io::ErrorKind::NotFound && !looks_like_path(&cli.filename) {
-                eprintln!(
+                diagnostic!(
                     "       (not a known subcommand either; expected `instrument`, `report`, or a file path)"
                 );
             }
@@ -515,7 +529,7 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
     let result = match instrument(&source, &cli.filename, &opts, &extensions) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("error: {e}");
+            diagnostic!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -542,19 +556,19 @@ fn read_coverage_map(args: &ReportArgs) -> Result<CoverageMap, ExitCode> {
     let json = match fs::read_to_string(&args.coverage_file) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("error: cannot read {}: {e}", args.coverage_file);
+            diagnostic!("error: cannot read {}: {e}", args.coverage_file);
             return Err(ExitCode::FAILURE);
         }
     };
     let map = match parse_coverage_map_validated(&json) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("error: {} is not a valid coverage-final.json ({e})", args.coverage_file);
+            diagnostic!("error: {} is not a valid coverage-final.json ({e})", args.coverage_file);
             return Err(ExitCode::FAILURE);
         }
     };
     if map.is_empty() {
-        eprintln!("error: {} contains no files", args.coverage_file);
+        diagnostic!("error: {} contains no files", args.coverage_file);
         return Err(ExitCode::from(EXIT_EMPTY_COVERAGE));
     }
 
@@ -563,11 +577,11 @@ fn read_coverage_map(args: &ReportArgs) -> Result<CoverageMap, ExitCode> {
 
 fn read_wall_time(path: &str) -> Result<WallTimeStore, ExitCode> {
     let json = fs::read_to_string(path).map_err(|e| {
-        eprintln!("error: cannot read {path}: {e}");
+        diagnostic!("error: cannot read {path}: {e}");
         ExitCode::FAILURE
     })?;
     WallTimeStore::from_json(&json).map_err(|e| {
-        eprintln!("error: {path} is not a valid wall-time file ({e})");
+        diagnostic!("error: {path} is not a valid wall-time file ({e})");
         ExitCode::FAILURE
     })
 }
@@ -576,7 +590,7 @@ fn render_html_report(args: &ReportArgs, map: &CoverageMap) -> ExitCode {
     let mut html_opts = match HtmlOptions::new(args.green_threshold) {
         Ok(opts) => opts,
         Err(e) => {
-            eprintln!("error: {e}");
+            diagnostic!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -589,11 +603,11 @@ fn render_html_report(args: &ReportArgs, map: &CoverageMap) -> ExitCode {
     let root = match html::write(map, &args.root_dir, &args.output_dir, &html_opts) {
         Ok(root) => root,
         Err(e) => {
-            eprintln!("error: failed to render report: {e}");
+            diagnostic!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("HTML report written to {}", args.output_dir.display());
+    diagnostic!("HTML report written to {}", args.output_dir.display());
     apply_fail_under(&root, args.fail_under)
 }
 
@@ -602,19 +616,20 @@ fn render_report_stream(args: &ReportArgs, format: Format, root: &ReportNode) ->
         let mut file = match fs::File::create(path) {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("error: cannot write {path}: {e}");
+                diagnostic!("error: cannot write {path}: {e}");
                 return ExitCode::FAILURE;
             }
         };
         if let Err(e) = format.write(root, &args.root_dir, &mut file) {
-            eprintln!("error: failed to render report: {e}");
+            diagnostic!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }
     } else {
         let stdout = io::stdout();
         let mut handle = stdout.lock();
-        if let Err(e) = format.write(root, &args.root_dir, &mut handle) {
-            eprintln!("error: failed to render report: {e}");
+        let written = format.write(root, &args.root_dir, &mut handle);
+        if let Err(e) = written.and_then(|()| handle.flush()) {
+            diagnostic!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }
     }
@@ -624,9 +639,14 @@ fn render_report_stream(args: &ReportArgs, format: Format, root: &ReportNode) ->
 /// `root` is the tree that the report shows, so the gate and the report agree.
 fn apply_fail_under(root: &ReportNode, fail_under: Option<f64>) -> ExitCode {
     if let Some(floor) = fail_under {
+        // The HTML report remaps the map, and the remap can drop each file.
+        if root.children().is_empty() {
+            diagnostic!("error: the report contains no files, so --fail-under has no coverage");
+            return ExitCode::from(EXIT_EMPTY_COVERAGE);
+        }
         let actual = root.summary.lines.pct;
         if actual < floor {
-            eprintln!("coverage {actual:.2}% is below --fail-under {floor:.2}%");
+            diagnostic!("coverage {actual:.2}% is below --fail-under {floor:.2}%");
             return ExitCode::from(EXIT_COVERAGE_THRESHOLD);
         }
     }
@@ -635,12 +655,9 @@ fn apply_fail_under(root: &ReportNode, fail_under: Option<f64>) -> ExitCode {
 
 fn print_coverage_map(result: &InstrumentResult) -> ExitCode {
     match serde_json::to_string_pretty(&result.coverage_map) {
-        Ok(json) => {
-            println!("{json}");
-            ExitCode::SUCCESS
-        }
+        Ok(json) => write_stdout(format_args!("{json}\n")).err().unwrap_or(ExitCode::SUCCESS),
         Err(e) => {
-            eprintln!("error: failed to serialize coverage map: {e}");
+            diagnostic!("error: failed to serialize coverage map: {e}");
             ExitCode::FAILURE
         }
     }
@@ -651,8 +668,8 @@ fn write_outputs(cli: &InstrumentArgs, result: &InstrumentResult) -> ExitCode {
         if let Err(code) = write_code_and_map(path, &cli.filename, result) {
             return code;
         }
-    } else {
-        print!("{}", result.code);
+    } else if let Err(code) = write_stdout(format_args!("{}", result.code)) {
+        return code;
     }
 
     if let Some(sm) = &result.source_map
@@ -670,20 +687,20 @@ fn write_code_and_map(
     result: &InstrumentResult,
 ) -> Result<(), ExitCode> {
     if let Err(e) = fs::write(path, &result.code) {
-        eprintln!("error: cannot write {path}: {e}");
+        diagnostic!("error: cannot write {path}: {e}");
         return Err(ExitCode::FAILURE);
     }
     let map_path = format!("{path}.map.json");
     let map_json = serde_json::to_string_pretty(&result.coverage_map).map_err(|e| {
-        eprintln!("error: failed to serialize coverage map: {e}");
+        diagnostic!("error: failed to serialize coverage map: {e}");
         ExitCode::FAILURE
     })?;
     if let Err(e) = fs::write(&map_path, map_json) {
-        eprintln!("error: cannot write {map_path}: {e}");
+        diagnostic!("error: cannot write {map_path}: {e}");
         return Err(ExitCode::FAILURE);
     }
-    eprintln!("Instrumented: {filename} \u{2192} {path}");
-    eprintln!("Coverage map: {map_path}");
+    diagnostic!("Instrumented: {filename} \u{2192} {path}");
+    diagnostic!("Coverage map: {map_path}");
     Ok(())
 }
 
@@ -692,22 +709,37 @@ fn write_or_print_source_map(output_file: Option<&str>, sm: &str) -> Result<(), 
         Some(out) => {
             let sm_path = format!("{out}.map");
             if let Err(e) = fs::write(&sm_path, sm) {
-                eprintln!("error: cannot write {sm_path}: {e}");
+                diagnostic!("error: cannot write {sm_path}: {e}");
                 return Err(ExitCode::FAILURE);
             }
-            eprintln!("Source map: {sm_path}");
+            diagnostic!("Source map: {sm_path}");
         }
-        None => eprintln!("{sm}"),
+        None => {
+            if let Err(e) = writeln!(io::stderr(), "{sm}") {
+                diagnostic!("error: cannot write the source map to stderr: {e}");
+                return Err(ExitCode::FAILURE);
+            }
+        }
     }
     Ok(())
 }
 
-fn print_version() {
-    println!("oxc-coverage-instrument {}", env!("CARGO_PKG_VERSION"));
+/// Write `text` to stdout. The flush reports the error of a write that stdout
+/// still buffers, which is otherwise lost at the exit of the process.
+fn write_stdout(text: fmt::Arguments<'_>) -> Result<(), ExitCode> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_fmt(text).and_then(|()| stdout.flush()).map_err(|e| {
+        diagnostic!("error: cannot write to stdout: {e}");
+        ExitCode::FAILURE
+    })
+}
+
+fn print_version() -> Result<(), ExitCode> {
+    write_stdout(format_args!("oxc-coverage-instrument {}\n", env!("CARGO_PKG_VERSION")))
 }
 
 fn print_usage() {
-    eprintln!(
+    diagnostic!(
         "oxc-coverage-instrument {}
 Istanbul-compatible JS/TS coverage instrumentation and reporting using Oxc
 
@@ -758,7 +790,7 @@ GLOBAL OPTIONS:
 }
 
 fn print_instrument_usage() {
-    eprintln!(
+    diagnostic!(
         "oxc-coverage-instrument instrument
 
 USAGE:
@@ -784,7 +816,7 @@ OPTIONS (FALLOW EXTENSION):
 }
 
 fn print_report_usage() {
-    eprintln!(
+    diagnostic!(
         "oxc-coverage-instrument report
 
 USAGE:

@@ -8,6 +8,8 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { patchSingleThreadedShim } from './patch-wasi-singlethreaded-artifacts.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(__dirname, 'patch-wasi-browser-shim.mjs');
 const REAL_SHIM = join(__dirname, '..', 'coverage-instrument.wasi-browser.js');
@@ -113,6 +115,15 @@ withShimAside(() => {
     `expected diagnostic stderr, got: ${result.stderr}`,
   );
   console.log('  [PASS] Malformed shim errors loudly');
+}
+
+// Test 5: the single-threaded patch removes the guard. That binding is for hosts
+// without SharedArrayBuffer, so a guard that stays makes each of them throw.
+{
+  const guarded = runWith(SYNTHETIC_SHIM.replace(', shared: true', '')).after;
+  assert.ok(guarded.includes(SENTINEL), 'guard sentinel missing after patch');
+  assert.ok(!patchSingleThreadedShim(guarded).includes('SharedArrayBuffer'));
+  console.log('  [PASS] Single-threaded patch removes the guard');
 }
 
 console.log('\nAll patch-shim tests passed.');

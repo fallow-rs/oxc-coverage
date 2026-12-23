@@ -87,8 +87,10 @@ impl From<InstrumentSourceType> for CoreInstrumentSourceType {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstrumentOptions {
     /// Compatibility preset. Use `istanbul` for strict Istanbul output shape.
+    #[napi(ts_type = "CompatProfile | `${CompatProfile}`")]
     pub compat: Option<CompatProfile>,
     /// Explicit parser source type. Overrides filename inference.
+    #[napi(ts_type = "InstrumentSourceType | `${InstrumentSourceType}`")]
     pub source_type: Option<InstrumentSourceType>,
     /// Safe standalone identifier for the global coverage variable. Defaults
     /// to `__coverage__`. Names inherited from `Object.prototype` are rejected.
@@ -229,6 +231,9 @@ pub struct InstrumentOptions {
     /// Sampled timings are recorded on `globalThis.__fallow_wall_time__[path]`
     /// keyed by the same file path and `fnMap` ids as `globalThis.__coverage__`.
     ///
+    /// A sampled call of a non-async function that returns a plain `Promise`
+    /// can return a new promise.
+    ///
     /// Defaults to unset (disabled).
     #[serde(default, deserialize_with = "deserialize_wall_time_option")]
     pub wall_time: Option<Either<bool, WallTimeOptions>>,
@@ -250,7 +255,8 @@ pub struct WallTimeOptions {
 #[napi(object)]
 #[derive(Debug, Clone)]
 pub struct FunctionWallTime {
-    /// Monotonic count of sampled calls that completed.
+    /// Monotonic count of sampled calls that completed. A call that measures until
+    /// a promise settles counts after the promise settles.
     pub samples: f64,
     /// Monotonic sum of sampled total wall time in milliseconds.
     pub total_ms: f64,
@@ -501,20 +507,19 @@ pub fn remap_coverage_map_with_loader(
 /// removes a range whose count equals the count of its parent range, so an arm
 /// with no range gets a count from its parent:
 ///
-/// - A `cond-expr` arm, or the implicit `else` of an `if`, gets the count of the
-///   smallest range that contains the start of the branch, minus the counts of
-///   the other arms.
-/// - An `if` body, a `switch` case, a `binary-expr` operand and a `default-arg`
-///   value get the count of the smallest range that contains the arm.
+/// - The implicit `else` of an `if`, and the `optional-chain` arm for a value
+///   that is `null` or `undefined`, get the count of the smallest range that
+///   contains the start of the branch, minus the count of the other arm.
+/// - Each other arm gets the count of the smallest range that contains the arm.
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
-/// count of its function, not the number of calls that used the default. An
-/// `optional-chain` arm with no range gets 0. V8 has no range for the right
-/// side of a logical assignment (`||=`, `&&=`, `??=`), so that arm gets 0.
-/// When a pragma removes one arm
-/// of a `cond-expr` or an `if`, the count of that arm is unknown: the other
-/// `cond-expr` arm gets the count of the smallest range that contains it, and
-/// an implicit `else` gets 0.
+/// count of its function, not the number of calls that used the default. V8
+/// also has no range for the test and the update of a loop, so a branch there
+/// can get a count from the code around the loop.
+///
+/// V8 has no range for the right side of a logical assignment (`||=`, `&&=`,
+/// `??=`), so that arm gets 0. When a pragma removes the body of an `if`, the
+/// count of that body is unknown, so an implicit `else` gets 0.
 ///
 /// A count comes only from a block-coverage record. When the smallest
 /// container is a function-only range (`isBlockCoverage: false`), the arm

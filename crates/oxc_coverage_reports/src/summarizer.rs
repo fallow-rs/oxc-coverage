@@ -4,11 +4,11 @@
 //! nest below it, each leaf is a file, and every folder's summary is the merge
 //! of its children's.
 //!
-//! Only `/` is treated as a separator. A Windows-style `\` path stays a single
-//! segment, producing a flat tree rather than an incorrect one.
+//! Both `/` and `\` are separators, as in the source paths of the lcov and
+//! cobertura reporters. Istanbul tools on Windows write keys with `\`.
 //!
-//! A path is the list of its non-empty segments, as in `istanbul-lib-report`, so
-//! two keys such as `/src/x.js` and `src/x.js` can give the same path. Each key
+//! A path is the list of its segments without the empty and the `.` segments, so
+//! two keys such as `/src/x.js` and `./src/x.js` can give the same path. Each key
 //! still gets its own leaf: see [`summarize`] for the names of these leaves.
 
 use std::collections::BTreeMap;
@@ -33,8 +33,9 @@ const UNNAMED: &str = "(unnamed)";
 ///
 /// The returned root has `name = ""` and `relative_path = ""`, and each
 /// [`FileCoverage`] is cloned into its leaf node. An empty input yields a
-/// childless root whose metrics are all zero-total, so `pct = 100.0` per the
-/// istanbul convention.
+/// childless root whose metrics are all zero-total, so `pct = 100.0`. Only
+/// the Cobertura reporter writes that value. The other reporters show that the
+/// percentage is not known, because nothing was measured.
 pub fn summarize(map: &CoverageMap) -> ReportNode {
     if map.is_empty() {
         return ReportNode {
@@ -56,9 +57,10 @@ pub fn summarize(map: &CoverageMap) -> ReportNode {
     build_node(String::new(), String::new(), root)
 }
 
-/// Non-empty segments of `path`. The result has at least one segment.
+/// Segments of `path` that name a folder or a file, or `..`. The result has at
+/// least one segment.
 fn split_path(path: &str) -> Vec<&str> {
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let segments: Vec<&str> = path.split(['/', '\\']).filter(|s| !matches!(*s, "" | ".")).collect();
     if segments.is_empty() { vec![UNNAMED] } else { segments }
 }
 
@@ -288,6 +290,23 @@ mod tests {
         let root = summarize(&map);
         assert_eq!(leaves(&root), [("b/x.js", "/a/b/x.js", 0), ("b", "a/b", 1)]);
         assert_eq!(root.summary.lines, crate::Metric::new(2, 1));
+    }
+
+    #[test]
+    fn backslashes_and_dot_segments_build_the_same_tree_as_plain_paths() {
+        let paths = [r"C:\\p\\src\\a.js", r"C:\\p\\.\\lib\\b.js", "C:/p/src/a.js"];
+        let entries: Vec<String> =
+            paths.iter().map(|path| format!("\"{path}\":{}", empty_file(path, true))).collect();
+        let map = parse_coverage_map(&format!("{{{}}}", entries.join(","))).unwrap();
+        let root = summarize(&map);
+        assert_eq!(
+            leaves(&root),
+            [
+                ("lib/b.js", r"C:\p\.\lib\b.js", 1),
+                ("src/a.js", "C:/p/src/a.js", 1),
+                ("src/a.js (2)", r"C:\p\src\a.js", 1),
+            ]
+        );
     }
 
     #[test]

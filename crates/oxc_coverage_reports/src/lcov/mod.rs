@@ -10,7 +10,7 @@
 //!
 //! - `SF:` paths are relative to a caller-supplied `root_dir` (the `--root` CLI
 //!   flag, defaulting to the cwd). Absolute paths break Codecov self-hosted
-//!   runners and the GitLab MR widget; consumers expect repo-relative paths.
+//!   runners; consumers expect repo-relative paths.
 //! - `BRDA:<line>,<block>,<branch>,<taken>` sets `<block>` from the
 //!   [`BranchEntry`][be] map key (the istanbul branch ID), not the line number.
 //!   Putting every arm in `block=0` makes Codecov merge branches across
@@ -38,7 +38,7 @@ use std::path::Path;
 use cow_utils::CowUtils as _;
 use oxc_coverage_types::{FileCoverage, FnEntry};
 
-use crate::projection::relative_source_path;
+use crate::projection::{branch_line, in_id_order, relative_source_path};
 use crate::{NodeKind, ReportNode, Visitor, walk};
 
 /// Which LCOV dialect [`write_dialect`] writes.
@@ -147,7 +147,8 @@ fn write_file_record<W: io::Write>(
 
 fn source_path(file: &FileCoverage, node: &ReportNode, root_dir: &Path) -> String {
     let raw = if file.path.is_empty() { node.relative_path.as_str() } else { file.path.as_str() };
-    relative_source_path(raw, root_dir)
+    // LCOV has no escape syntax, and a line break ends the record.
+    relative_source_path(raw, root_dir).cow_replace(&['\r', '\n'][..], "_").into_owned()
 }
 
 #[expect(
@@ -158,9 +159,8 @@ fn write_functions<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result
     // istanbul-reports/lib/lcovonly emits FN x N, then FNF / FNH, then FNDA x N.
     // Codecov, Coveralls and genhtml accept any order; matching the reference
     // implementation keeps a diff against its output minimal.
-    let entries: Vec<(&FnEntry, u32)> = file
-        .fn_map
-        .iter()
+    let entries: Vec<(&FnEntry, u32)> = in_id_order(&file.fn_map)
+        .into_iter()
         .map(|(id, entry)| (entry, file.f.get(id).copied().unwrap_or(0)))
         .collect();
 
@@ -189,8 +189,9 @@ fn sanitize_fn_name(name: &str) -> String {
     }
     // Replace residual parens (asymmetric inputs like `(` alone, or names
     // containing internal parens from minified output) with `_`; lcov 2.x's
-    // genhtml treats `(` and `)` as delimiters in FN: records.
-    stripped.cow_replace(&['(', ')'][..], "_").into_owned()
+    // genhtml treats `(` and `)` as delimiters in FN: records. A line
+    // break in the name, as in `{ "a\nb"() {} }`, ends the record.
+    stripped.cow_replace(&['(', ')', '\r', '\n'][..], "_").into_owned()
 }
 
 #[expect(
@@ -222,17 +223,19 @@ fn write_branches<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result<
     // ids are numeric strings, which keeps the diff against istanbul-reports
     // small. If any id is non-numeric or two strings parse to the same number,
     // use iteration indexes for the whole file so blocks cannot collide.
+    let branches = in_id_order(&file.branch_map);
     let numeric_blocks: Option<Vec<u32>> =
-        file.branch_map.keys().map(|id| id.parse::<u32>().ok()).collect();
+        branches.iter().map(|(id, _)| id.parse::<u32>().ok()).collect();
     let numeric_blocks = numeric_blocks
         .filter(|blocks| blocks.iter().copied().collect::<BTreeSet<_>>().len() == blocks.len());
-    for (block_idx, (id, entry)) in file.branch_map.iter().enumerate() {
+    for (block_idx, (id, entry)) in branches.into_iter().enumerate() {
         let block = numeric_blocks
             .as_ref()
             .and_then(|blocks| blocks.get(block_idx))
             .copied()
             .unwrap_or(block_idx as u32);
         let arms = crate::projection::aligned_branch_hits(file, id, entry);
+        let line = branch_line(entry);
         let block_entered = arms.iter().any(|&c| c > 0);
         for (idx, count) in arms.iter().enumerate() {
             total += 1;
@@ -240,14 +243,6 @@ fn write_branches<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result<
                 hit += 1;
             }
             let taken: String = if block_entered { count.to_string() } else { "-".to_owned() };
-            // Fall back to the branch entry's reported line when individual arm
-            // locations have unknown positions (line == 0). Some emitters omit
-            // arm-level locations.
-            let line = if entry.line > 0 {
-                entry.line
-            } else {
-                entry.locations.get(idx).map_or(0, |loc| loc.start.line)
-            };
             writeln!(out, "BRDA:{line},{block},{idx},{taken}")?;
         }
     }

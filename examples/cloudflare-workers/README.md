@@ -13,4 +13,4 @@ npm run build
 npm run smoke
 ```
 
-`npm run smoke` starts `wrangler dev --local` on `127.0.0.1:8787`, calls the Worker, compares the returned `FileCoverage` with the native binding, and then shuts Wrangler down. It does not deploy and does not need Cloudflare credentials.
+`npm run smoke` starts `wrangler dev --local` on a free port of `127.0.0.1` and calls the Worker. It compares the returned `FileCoverage` with that of the native binding, and then stops Wrangler. It does not deploy and does not need Cloudflare credentials.

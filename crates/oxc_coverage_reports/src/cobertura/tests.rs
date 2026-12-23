@@ -33,6 +33,34 @@ fn missing_branch_array_counts_as_uncovered_in_cobertura() {
 }
 
 #[test]
+fn rates_are_the_truncated_percentages_of_the_summary() {
+    // 29999 of 30000 lines is 99.99%. A rounded rate is 1.0000, which passes a
+    // 100% gate.
+    let entries = |entry: &dyn Fn(u32) -> String| (1..=30_000).map(entry).collect::<Vec<_>>();
+    let statements = entries(&|line| {
+        format!(
+            r#""{line}":{{"start":{{"line":{line},"column":0}},"end":{{"line":{line},"column":1}}}}"#
+        )
+    });
+    let counters = entries(&|line| format!(r#""{line}":{}"#, u8::from(line > 1)));
+    let out = render(&format!(
+        r#"{{"a.js":{{"path":"a.js","statementMap":{{{}}},"fnMap":{{}},"branchMap":{{}},"s":{{{}}},"f":{{}},"b":{{}}}}}}"#,
+        statements.join(","),
+        counters.join(","),
+    ));
+    // The report, the package and the class.
+    assert_eq!(out.matches(" line-rate=\"0.9999\"").count(), 3, "got:\n{}", &out[..900]);
+}
+
+#[test]
+fn a_metric_without_entries_has_the_full_rate() {
+    let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+    let out = render(json);
+    assert_eq!(out.matches("line-rate=\"1.0000\" ").count(), 3, "got:\n{out}");
+    assert_eq!(out.matches("branch-rate=\"1.0000\" ").count(), 3, "got:\n{out}");
+}
+
+#[test]
 fn class_filename_is_relative() {
     let json = r#"{"/proj/src/a.js":{"path":"/proj/src/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
     let map = parse_coverage_map(json).unwrap();

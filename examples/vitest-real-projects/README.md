@@ -131,7 +131,7 @@ The runs without coverage took 104.5 s (es-toolkit), 17.2 s (date-fns), 15.6 s
   1.11 s). The whole run is 0.3 s shorter for h3, where the ranges touch. hono and
   es-toolkit show no measurable difference. The workers write the same V8 data, so their files stay as large.
 - **The reports take the same time.** The default reporters are JavaScript in
-  all four providers, except `json`.
+  all four providers.
 - **The Istanbul totals are equal** for lines, statements, functions, and
   branches in all four projects. The V8 totals are equal for es-toolkit and h3.
   For hono, the provider reports 2 more statements than `@vitest/coverage-v8`.
@@ -342,7 +342,8 @@ the headless Chromium of the project's Playwright version. Options:
 
 - `--runs=<n>`: cold runs per mode (default 3);
 - `--only=hono,h3`: a subset of the projects;
-- `--package-version=<version>`: the `oxc-coverage-instrument` version from npm;
+- `--package-version=<version>`: the `oxc-coverage-instrument` version from npm
+  (default 0.18.0; use 0.21.2 or newer with Vitest 5.1);
 - `--vitest-version=<version>`: install this version of `vitest` and of each
   `@vitest/*` package of the project, in place of the pinned version;
 - `--adapter=<file>`: load this `vitest.js` in place of the published adapter,

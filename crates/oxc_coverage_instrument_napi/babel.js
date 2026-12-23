@@ -333,10 +333,57 @@ const loadTestExclude = () => {
   }
 };
 
+// `path.matchesGlob()` has no `dot` option: a wildcard does not match a name
+// that starts with a dot. `test-exclude` matches these names, and the packages
+// of pnpm are in `node_modules/.pnpm`. A different character in place of each
+// dot, in the pattern and in the path, gives the same result as the option.
+const DOT_SUBSTITUTE = '\uE000';
+const CHARACTER_CLASS = /\[[!^]?\]?(?:\[:\w+:\]|[^\]/])*\]/;
+const BRACE_RANGE = /\{[^{},/]*\.\.[^{},/]*\}/;
+const DOT_SEGMENT = /(?<![^/])\.\.?(?![^/])/;
+const DOT_IN_PATTERN = new RegExp(
+  `(${CHARACTER_CLASS.source})|${BRACE_RANGE.source}|${DOT_SEGMENT.source}|(\\.)`,
+  'g',
+);
+
+/** A class such as `[+-.]` can match a dot that it does not contain. */
+const classWithSubstitute = (characterClass) => {
+  const isNegatedClass = /^\[[!^]/.test(characterClass);
+  const matchesDot = nodePath.matchesGlob('a.', `a${characterClass}`);
+  return matchesDot === isNegatedClass
+    ? characterClass
+    : `${characterClass.slice(0, -1)}${DOT_SUBSTITUTE}]`;
+};
+
+const substituteDotsInPattern = (pattern) =>
+  pattern.replace(DOT_IN_PATTERN, (match, characterClass, dot) => {
+    if (characterClass) return classWithSubstitute(characterClass);
+    return dot ? DOT_SUBSTITUTE : match;
+  });
+
+/** The patterns that `test-exclude` makes from one pattern. */
+const expandPattern = (pattern) => {
+  const patterns = [pattern];
+  if (!pattern.endsWith('/**')) patterns.push(`${pattern.replace(/\/$/, '')}/**`);
+  if (pattern.startsWith('**/')) patterns.push(pattern.slice(3));
+  return patterns;
+};
+
+const matchesAny = (patterns) => {
+  const globs = patterns.flatMap(expandPattern).map(substituteDotsInPattern);
+  return (relative) => {
+    const path = relative.replaceAll('.', DOT_SUBSTITUTE);
+    return globs.some((glob) => nodePath.matchesGlob(path, glob));
+  };
+};
+
+const isNegated = (pattern) => pattern.startsWith('!');
+const withoutNegation = (pattern) => pattern.slice(1);
+
 /**
- * A small version of `test-exclude` for when that package is not installed.
- * It supports glob patterns, `!` negation in `exclude`, the extension filter
- * and the `node_modules` rule.
+ * The rules of `test-exclude` for when that package is not installed. A negated
+ * `include` pattern excludes a file. A negated `exclude` pattern keeps a file
+ * that another pattern excludes, in each order.
  */
 const createFallbackMatcher = (settings) => {
   if (typeof nodePath.matchesGlob !== 'function') {
@@ -345,29 +392,24 @@ const createFallbackMatcher = (settings) => {
     );
   }
   const cwd = settings.cwd;
-  const include = toArray(settings.include) ?? [];
+  // `test-exclude` reads `include: false` as no `include`.
+  const include = toArray(settings.include === false ? undefined : settings.include) ?? [];
   const exclude = [...(toArray(settings.exclude) ?? DEFAULT_EXCLUDE)];
-  if (settings.excludeNodeModules && !exclude.includes('**/node_modules/**')) {
-    exclude.push('**/node_modules/**');
-  }
+  if (settings.excludeNodeModules) exclude.push('**/node_modules/**');
+  exclude.push(...include.filter(isNegated).map(withoutNegation));
   const extension =
     settings.extension === false ? [] : (toArray(settings.extension) ?? DEFAULT_EXTENSIONS);
-  const matches = (relative, pattern) =>
-    nodePath.matchesGlob(relative, pattern) || nodePath.matchesGlob(relative, `${pattern}/**`);
+
+  const isIncluded = matchesAny(include.filter((pattern) => !isNegated(pattern)));
+  const isExcluded = matchesAny(exclude.filter((pattern) => !isNegated(pattern)));
+  const isKept = matchesAny(exclude.filter(isNegated).map(withoutNegation));
   return (file) => {
-    if (!file.startsWith(cwd + nodePath.sep) && file !== cwd) return false;
-    const relative = nodePath.relative(cwd, file).split(nodePath.sep).join('/');
+    const fromCwd = nodePath.relative(cwd, file);
+    if (fromCwd.startsWith('..') || nodePath.isAbsolute(fromCwd)) return false;
+    const relative = fromCwd.split(nodePath.sep).join('/');
     if (extension.length > 0 && !extension.some((ext) => relative.endsWith(ext))) return false;
-    if (include.length > 0 && !include.some((pattern) => matches(relative, pattern))) return false;
-    let excluded = false;
-    for (const pattern of exclude) {
-      if (pattern.startsWith('!')) {
-        if (matches(relative, pattern.slice(1))) excluded = false;
-      } else if (matches(relative, pattern)) {
-        excluded = true;
-      }
-    }
-    return !excluded;
+    if (include.length > 0 && !isIncluded(relative)) return false;
+    return !isExcluded(relative) || isKept(relative);
   };
 };
 

@@ -10,7 +10,7 @@ use super::{CoverageState, CoverageTransform};
 
 impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Record `name` for the function or arrow that is `value`, through
-    /// parentheses. Any other value gets no name.
+    /// parentheses and TypeScript type wrappers. Any other value gets no name.
     ///
     /// The name is keyed on the start of the function node, so only that node
     /// can take it. A function in a decorator, a computed key, a member object,
@@ -20,7 +20,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         if self.options.istanbul_compat {
             return;
         }
-        let value = value.without_parentheses();
+        let value = value.get_inner_expression();
         if matches!(
             value,
             Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)

@@ -4,7 +4,7 @@ End-to-end smoke for the WASI bindings under Node. CI runs this example against 
 
 ## What this demonstrates
 
-- `oxc-coverage-instrument` works identically against the native binding and each WASM variant. No code change is required to opt into WASM; the loader picks the right binary at runtime.
+- `instrument()` works with the native binding and with each WASM variant. With a WASM variant, `writeHtmlReport()` throws an error, because the HTML reporter is only in the native bindings. No code change is required to opt into WASM; the loader picks the right binary at runtime.
 - Each WASM build stays under the 2 MB brotli CI ceiling.
 
 ## Run
@@ -22,7 +22,7 @@ npm run smoke:wasi  # forces the currently-built wasm32-wasi binding via NAPI_RS
 
 | Runtime | Native binding | WASM binding | Notes |
 |:--------|:---------------|:-------------|:------|
-| Node 22 LTS on darwin/linux/win32 | yes | yes (via `node:wasi`) | Native preferred automatically. |
+| Node 22 LTS (22.13 or newer for WASM) | yes, on x64 and arm64: macOS, Windows, and Linux with glibc; on x64: Linux with musl | yes (via `node:wasi`) | Native preferred automatically. |
 | Deno 2.x | no | yes (Deno's `node:wasi` shim) | Untested in CI; community feedback welcome. |
 | Bun (any version) | yes | no | Bun's `node:wasi` lacks `wasi.initialize()` ([bun#16156](https://github.com/oven-sh/bun/issues/16156)). Native binding works on all supported Bun platforms. |
 | Browser (with COOP/COEP) | no | yes (via `browser` export + `fetch`) | Uses the threaded binding when `SharedArrayBuffer` is available. |

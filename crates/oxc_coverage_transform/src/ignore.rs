@@ -73,28 +73,16 @@ pub fn enclosing_destructure_property_pragma(ctx: &TraverseCtx<'_, CoverageState
     false
 }
 
-/// Remove the `ignore next` pragma of a value that istanbul wraps in a counter
-/// with `replaceWith`. Babel drops parentheses, so the pragma can be keyed at
-/// any parenthesis around the value or at the value itself.
-pub fn consume_value_pragma(value: &Expression, pragmas: &mut PragmaMap) {
-    let mut expr = value;
-    while let Expression::ParenthesizedExpression(paren) = expr {
-        pragmas.consume_next(paren.span.start);
-        expr = &paren.expression;
-    }
-    pragmas.consume_next(expr.span().start);
-}
-
 /// Under `istanbul_compat`, only a pragma before the `case` keyword ignores
 /// the case. Babel attaches a pragma after `case x:` to the first consequent
 /// statement. The default profile also ignores the case for that pragma.
+///
+/// An ignored range that starts after `case x:` ignores only the statements in
+/// it. The case itself starts before the range.
 pub fn is_ignored_case(case: &SwitchCase, pragmas: &PragmaMap, istanbul_compat: bool) -> bool {
     pragmas.get(case.span.start) == Some(IgnoreType::Next)
         || (!istanbul_compat
-            && case
-                .consequent
-                .first()
-                .is_some_and(|stmt| pragmas.get(stmt.span().start) == Some(IgnoreType::Next)))
+            && case.consequent.first().is_some_and(|stmt| pragmas.has_next_hint(stmt.span().start)))
 }
 
 pub fn jsx_attribute_ignored(attr: &JSXAttribute, pragmas: &PragmaMap, skip_next: bool) -> bool {
@@ -130,15 +118,18 @@ pub fn jsx_child_ignored(child: &JSXChild, pragmas: &PragmaMap, skip_next: bool)
 /// Under `istanbul_compat`, only a pragma at the start of the method ignores
 /// it. Babel attaches a pragma after a modifier or a decorator, or in a
 /// computed key, to the key, and istanbul does not visit the key. The default
-/// profile also reads a pragma at the key.
+/// profile also reads a pragma at the key. Istanbul does not visit a private
+/// method, so only an ignored range applies to it.
 pub fn method_ignored_by_pragma(
     method: &MethodDefinition<'_>,
     pragmas: &PragmaMap,
     skip_next: bool,
     istanbul_compat: bool,
 ) -> bool {
-    !matches!(method.key, PropertyKey::PrivateIdentifier(_))
-        && (pragmas.get(method.span.start) == Some(IgnoreType::Next)
-            || (!istanbul_compat && pragmas.get(method.key.span().start) == Some(IgnoreType::Next))
-            || skip_next)
+    if matches!(method.key, PropertyKey::PrivateIdentifier(_)) {
+        return pragmas.in_ignored_range(method.span.start);
+    }
+    pragmas.get(method.span.start) == Some(IgnoreType::Next)
+        || (!istanbul_compat && pragmas.get(method.key.span().start) == Some(IgnoreType::Next))
+        || skip_next
 }

@@ -9,9 +9,10 @@ and a test that compares them with the providers of Vitest.
   replaces `@vitest/coverage-istanbul`.
 - `vitest.config.v8.ts` uses `oxc-coverage-instrument/vitest-provider/v8`, which
   replaces `@vitest/coverage-v8`.
-- The sources are TypeScript, JavaScript, and a Vue component, in a Node.js
-  project and a `happy-dom` project. One file has ignore comments, and no test
-  loads `src/untested.ts`.
+- The sources are TypeScript, JavaScript, a Vue component, and a JSON file, in a
+  Node.js project and a `happy-dom` project. Two files have ignore comments, and
+  no test loads `src/untested.ts`. `src/types.ts` has only types, so it has no
+  code to count.
 
 ## Run
 

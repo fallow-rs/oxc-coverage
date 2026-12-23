@@ -1,8 +1,10 @@
 # Examples
 
-Each example is a small, runnable project. The Vitest examples use the
-Istanbul coverage provider with the `oxc-coverage-instrument` instrumenter.
-The Jest example uses the Babel plugin.
+Each example is a runnable project. The Vitest examples use the Istanbul
+coverage provider with the `oxc-coverage-instrument` instrumenter, with two
+exceptions. `vitest-provider` uses the coverage providers of this package, and
+`vitest-real-projects` compares several providers. The Jest example uses the
+Babel plugin.
 
 | Example | Shows |
 |:--|:--|
@@ -56,10 +58,15 @@ lists each difference.
 ## Where it is faster
 
 `oxc-coverage-instrument` replaces the step where the Istanbul provider inserts
-coverage counters into each source file. On four real projects
-([`vitest-real-projects`](vitest-real-projects/), measured on a GitHub-hosted
-runner) that step is 5.7x to 13.4x faster, and the coverage numbers stay the
-same:
+coverage counters into each source file. The gain depends on the Vitest version.
+On four real projects ([`vitest-real-projects`](vitest-real-projects/), measured
+on a GitHub-hosted runner), the coverage numbers stay the same, and that step is:
+
+- 2.4x to 3.6x faster with Vitest 5.1. The step takes about 1 s or less with both
+  instrumenters, so a run in Node.js gains little or nothing.
+- 5.7x to 13.4x faster with Vitest 5.0 and 4.1.
+
+The table shows the times with Vitest 5.0 and 4.1:
 
 | Project | Files instrumented | Vitest's instrumenter | `oxc-coverage-instrument` | Speedup |
 |:--|--:|--:|--:|--:|

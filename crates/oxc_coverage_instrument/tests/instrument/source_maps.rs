@@ -9,6 +9,8 @@ use oxc_coverage_instrument::{
     RemapOptions, SourceMapStore, SourceMaps, instrument, remap_coverage, remap_coverage_map,
 };
 
+use crate::common::eval_in_node_worker;
+
 /// An input source map that the instrumenter composes into the coverage map.
 fn composed_input(json: impl Into<String>) -> InputSourceMap {
     InputSourceMap::new(json)
@@ -295,7 +297,7 @@ fn compose_merges_logical_branches_fold_single_truthy_entry() {
 
 #[test]
 fn compose_merges_optional_chain_branches_collapsing() {
-    // Two `?.` links on one line widen to the same `[anchor, link]` vector and
+    // Two `?.` links on one line widen to the same `[value, link]` vector and
     // fold onto one `optional-chain` entry; both `_oc` calls address the shared
     // id, and the helper is still emitted even though only one entry survives.
     let generated = "globalThis.r = obj?.a?.b;\n";
@@ -750,6 +752,38 @@ fn assert_no_dangling_branch_counters(result: &oxc_coverage_instrument::Instrume
     assert!(dangling.is_empty(), "dangling branch counters in code: {dangling:?}");
 }
 
+/// The input map can map a statement in an `if` arm and not map the `if`. The
+/// arm then has no branch counter, and so no block that takes the statement
+/// counter.
+#[test]
+fn compose_keeps_the_statement_counter_in_an_if_arm_with_no_branch_counter() {
+    // Only `run()` and `stop()` map to the original source.
+    let intermediate = "if (ready)\n  run();\nelse label:\n  stop();\n";
+    let input_sm = r#"{"version":3,"sources":["app.ts"],"sourcesContent":["run();\nstop();\n"],"mappings":";EAAA,M;;EACA,O","names":[]}"#;
+    let result = instrument(
+        intermediate,
+        "intermediate.js",
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm))),
+    )
+    .unwrap();
+
+    assert!(result.coverage_map.branch_map.is_empty(), "the `if` has no original location");
+    let statements: BTreeSet<usize> =
+        result.coverage_map.statement_map.keys().map(|id| id.parse().unwrap()).collect();
+    assert_eq!(statements.len(), 2, "`run()` and `stop()`");
+    assert_eq!(counter_ids_in_code(&result.code, 's'), statements, "{}", result.code);
+
+    for (ready, hits) in [(true, r#"{"0":1,"1":0}"#), (false, r#"{"0":0,"1":1}"#)] {
+        let evaluated = eval_in_node_worker(&format!(
+            "const ready = {ready}, run = () => {{}}, stop = () => {{}};\n{}\n\
+             console.log(JSON.stringify(Object.values(__coverage__)[0].s));",
+            result.code,
+        ));
+        assert!(evaluated.ok, "{}", evaluated.stderr);
+        assert_eq!(evaluated.stdout.trim(), hits, "ready = {ready}");
+    }
+}
+
 #[test]
 fn compose_input_source_map_emits_no_dangling_counters() {
     // A counter increment whose slot was dropped from the baked coverage data
@@ -1018,4 +1052,24 @@ function f(a) {
         serde_json::to_value(&eager.branch_map).unwrap(),
         serde_json::to_value(&lazy.branch_map).unwrap(),
     );
+}
+
+/// The unresolved ends are for a later merge of the returned map. The runtime
+/// coverage and the JSON text go to reports.
+#[test]
+fn unresolved_ends_stay_out_of_the_instrumented_code() {
+    let (js, map) = three_line_inputs();
+    let run = |unresolved_ends| {
+        let input = composed_input(map.clone()).with_unresolved_ends(unresolved_ends);
+        let options = InstrumentOptions::default().with_input_source_map(Some(input));
+        instrument(&js, "src/app.js", &options).expect("the source is valid")
+    };
+    let (resolved, mut unresolved) = (run(false), run(true));
+    assert_eq!(unresolved.code, resolved.code);
+    assert_eq!(unresolved.coverage_map_json(), resolved.coverage_map_json());
+
+    let end = |map: &FileCoverage| map.statement_map["0"].end.column;
+    assert_ne!(end(&unresolved.coverage_map), end(&resolved.coverage_map));
+    unresolved.coverage_map.resolve_ends();
+    assert_eq!(end(&unresolved.coverage_map), end(&resolved.coverage_map));
 }

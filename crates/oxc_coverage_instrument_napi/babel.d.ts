@@ -114,6 +114,9 @@ declare namespace babelPluginOxcCoverage {
      *
      * Pass `true` for the default 1-in-100 sampling rate (`sampleRate: 0.01`),
      * `{ sampleRate }` for a custom rate in `(0, 1]`, or `false` to disable.
+     *
+     * A sampled call of a non-async function that returns a plain `Promise`
+     * can return a new promise.
      */
     wallTime?: boolean | { sampleRate?: number };
   }

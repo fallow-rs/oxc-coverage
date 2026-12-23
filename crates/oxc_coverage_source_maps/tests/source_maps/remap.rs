@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage, remap_coverage_map};
+use oxc_coverage_source_maps::{
+    PositionRemapper, RemapOptions, SourceMapStore, SourceMaps, remap_coverage, remap_coverage_map,
+};
 use oxc_coverage_types::{Location, Position};
 
 use crate::fixtures::{
@@ -176,4 +178,81 @@ fn remap_skips_positions_with_unknown_line() {
     let blank = &remapped.statement_map["blank"];
     assert_eq!(blank.start.line, 0, "unknown line stays unknown");
     assert_eq!(blank.end.line, 0);
+}
+
+#[test]
+fn dot_sources_resolve_against_the_generated_file() {
+    let path_of = |generated: &str, source: &str, root: Option<&str>| {
+        let mut map = identity_three_line_map(None);
+        map["sources"] = serde_json::json!([source]);
+        map["sourceRoot"] = serde_json::json!(root);
+        let mut fc = full_shape_file_coverage(Some(map));
+        fc.path = generated.to_string();
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds").path
+    };
+    for (generated, source, root, expected) in [
+        ("/r/a/dist/i.js", "../src/i.ts", None, "/r/a/src/i.ts"),
+        ("/r/a/dist/i.js", "./i.ts", None, "/r/a/dist/i.ts"),
+        ("/r/a/dist/i.js", "i.ts", Some("../src/./x/.."), "/r/a/src/i.ts"),
+        ("/i.js", "../../src/i.ts", None, "/src/i.ts"),
+        ("dist/i.js", "../../src/i.ts", None, "../src/i.ts"),
+        ("./dist/i.js", "../../src/i.ts", None, "../src/i.ts"),
+        ("i.js", "../src/i.ts", None, "../src/i.ts"),
+        (r"C:\r\dist\i.js", "../src/i.ts", None, r"C:\r\src\i.ts"),
+        (r"C:\i.js", "../src/i.ts", None, r"C:\src\i.ts"),
+        (r"C:\r\dist\i.js", r"..\src\i.ts", None, r"C:\r\src\i.ts"),
+        (r"\\nas\share\dist\i.js", "../../i.ts", None, r"\\nas\share\i.ts"),
+        ("https://a.example/dist/i.js", "../../i.ts", None, "https://a.example/i.ts"),
+        ("file:///r/dist/i.js", "../i.ts", None, "file:///r/i.ts"),
+        ("./dist/i.js", "../src/i.ts", None, "src/i.ts"),
+        ("/r/dist/i.js", "src/i.ts", None, "src/i.ts"),
+        ("/r/dist/i.js", "webpack://p/./i.ts", None, "webpack://p/./i.ts"),
+        ("/r/dist/i.js", "../src/i.ts", Some("/r/dist"), "/r/src/i.ts"),
+        ("/r/dist/i.js", "./i.ts", Some("/r/src/"), "/r/src/i.ts"),
+        (r"C:\r\dist\i.js", "../src/i.ts", Some(r"C:\r\dist"), r"C:\r\src\i.ts"),
+        ("/r/dist/i.js", "../i.ts", Some(r"\\host\share\a"), r"\\host\share\i.ts"),
+        ("/r/dist/i.js", "../i.ts", Some("webpack://p/a"), "webpack://p/a/../i.ts"),
+        ("/r/dist/i.js", "../i.ts", Some("//host/share"), "//host/share/../i.ts"),
+    ] {
+        assert_eq!(path_of(generated, source, root), expected, "{generated} {source} {root:?}");
+    }
+}
+
+#[test]
+fn equal_dot_sources_of_two_directories_stay_separate_files() {
+    let mut coverage_map = BTreeMap::new();
+    for path in ["/r/a/dist/i.js", "/r/b/dist/i.js"] {
+        let mut map = identity_three_line_map(None);
+        map["sources"] = serde_json::json!(["../src/i.ts"]);
+        let mut fc = full_shape_file_coverage(Some(map));
+        fc.path = path.to_string();
+        coverage_map.insert(path.to_string(), fc);
+    }
+    let out = remap_coverage_map(&coverage_map, SourceMaps::Embedded, RemapOptions::new());
+    assert_eq!(out.keys().collect::<Vec<_>>(), ["/r/a/src/i.ts", "/r/b/src/i.ts"]);
+}
+
+#[test]
+fn source_maps_with_unusable_names_still_remap() {
+    // `@jridgewell/trace-mapping` reads each of these maps. The remap does not
+    // use the names.
+    for (names, mappings) in [("[]", "AAEAA"), ("null", "AAEA"), ("[null]", "AAEAA")] {
+        let json = format!(
+            r#"{{"version":3,"sources":["{SRC_PATH}"],"names":{names},"mappings":"{mappings}"}}"#
+        );
+        let map: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let mut store = SourceMapStore::new();
+        store.add_map_json("intermediate.js", &json);
+        let embedded = full_shape_file_coverage(Some(map));
+        let bare = full_shape_file_coverage(None);
+        for (coverage, source_maps) in
+            [(&embedded, SourceMaps::Embedded), (&bare, SourceMaps::Store(&store))]
+        {
+            let remapped = remap_coverage(coverage, source_maps, RemapOptions::new())
+                .unwrap_or_else(|| panic!("names {names} must not reject the map"));
+            assert_eq!(remapped.path, SRC_PATH);
+            assert_eq!(remapped.statement_map["0"].start.line, 3, "names {names}");
+        }
+        assert!(PositionRemapper::from_json(&json).is_some(), "names {names}");
+    }
 }

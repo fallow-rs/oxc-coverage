@@ -5,8 +5,9 @@ Istanbul-compatible coverage data types for the oxc-coverage suite.
 ## Overview
 
 First-party serde types derived from Istanbul's JSON schema
-(`@istanbuljs/schema`). They produce and consume `coverage-final.json` compatible
-output, the format Jest, Vitest, c8, nyc, and Codecov all read.
+(`@istanbuljs/schema`). They read and write the `coverage-final.json` format. The
+`json` reporters of Jest, Vitest, c8, and nyc write this format, and nyc and
+Codecov read it.
 
 This crate is the data-model layer of the suite. The instrumenter, the source-map
 remapper, the V8-to-Istanbul converter, and the reporters all share these types

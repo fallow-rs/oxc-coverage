@@ -277,11 +277,12 @@ struct CoverageTransform<'a, H> {
     /// whether an `ignore next` pragma targets that node. A default is a
     /// parameter default or an `AssignmentPattern` in Babel terms.
     ignored_expr_stack: Vec<bool>,
-    /// Per-block, per-declarator and per-class record of whether an
-    /// `ignore next` pragma targets that node. Babel attaches the comment in
-    /// `function f() /* istanbul ignore next */ { .. }`, `var /* .. */ a = b`
-    /// and `export default /* .. */ class {}` to these nodes, and Istanbul
-    /// skips their subtree.
+    /// Per-block, per-declaration, per-declarator and per-class record of
+    /// whether an `ignore next` pragma targets that node. Babel attaches the
+    /// comment in `function f() /* istanbul ignore next */ { .. }`,
+    /// `export /* .. */ const a = b`, `var /* .. */ a = b` and
+    /// `export default /* .. */ class {}` to these nodes, and Istanbul skips
+    /// their subtree.
     ignored_node_stack: Vec<bool>,
     /// Spans for `if` arms suppressed by `/* istanbul ignore if */` or
     /// `/* istanbul ignore else */`. The branch visitor decides which arm is
@@ -300,10 +301,10 @@ struct CoverageTransform<'a, H> {
     /// is reserved for a method that gets no counter (a private method, or one
     /// the host skipped).
     reserved_method_fns: Vec<(u32, Option<usize>)>,
-    /// True while traversing a `VariableDeclaration` carrying an `ignore next`
-    /// pragma. Consumed by `enter_variable_declarator` to skip both the
-    /// per-declarator statement counter and any inner function counter.
-    skip_current_var_decl: bool,
+    /// Logical assignments that wait for their left counter: the start of the
+    /// assignment and its branch id. The exit hook of the expression pops the
+    /// entry, because only that hook can replace the whole expression.
+    logical_assignments: Vec<(u32, usize)>,
     /// The generated root bindings every counter and helper call references.
     bindings: TransformBindings<'a>,
     /// The coverage function binding, copied out of `bindings` because every
@@ -340,7 +341,7 @@ impl<'a, H: TransformHooks<'a>> CoverageTransform<'a, H> {
             ignored_if_arm_push_counts: Vec::new(),
             skip_next: false,
             reserved_method_fns: Vec::new(),
-            skip_current_var_decl: false,
+            logical_assignments: Vec::new(),
             cov_fn: bindings.coverage_function(),
             bindings,
             options,
@@ -452,12 +453,9 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         decl: &mut VariableDeclaration<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        // `VariableDeclaration` is a container statement (see
-        // `is_container_statement`), so `enter_statement` never sees its
-        // pragma; consult it here.
-        if ctx.state.pragmas.get(decl.span.start) == Some(IgnoreType::Next) {
-            self.skip_current_var_decl = true;
-        }
+        // A declaration in an `export` or in the head of a `for` is not a
+        // statement, so `enter_statement` does not see its pragma.
+        self.push_node_ignore_frame(Some(decl.span.start), &ctx.state.pragmas);
     }
 
     fn exit_variable_declaration(
@@ -465,7 +463,7 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         _decl: &mut VariableDeclaration<'a>,
         _ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.skip_current_var_decl = false;
+        self.ignored_node_stack.pop();
     }
 
     fn enter_variable_declarator(
@@ -575,10 +573,26 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
 
     fn exit_if_statement(
         &mut self,
-        _stmt: &mut IfStatement<'a>,
-        _ctx: &mut TraverseCtx<'a, CoverageState>,
+        stmt: &mut IfStatement<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         self.pop_ignored_if_arms();
+        // The branch counter of an arm puts the arm in a block. When the host
+        // drops that counter, the arm can still be a counted statement.
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.consequent,
+            stmt.span.start,
+            None,
+            ctx,
+        );
+        if let Some(alternate) = &mut stmt.alternate {
+            self.inject_pending_counters_into_statement_child(
+                alternate,
+                stmt.span.start,
+                None,
+                ctx,
+            );
+        }
     }
 
     fn enter_conditional_expression(
@@ -626,12 +640,17 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         self.ignored_switch_case_stack.pop();
     }
 
+    // Istanbul visits no JSX node. A pragma before an attribute or a child has
+    // an effect only when Babel attaches it to a visited expression, so the
+    // strict profile ignores no JSX node as a whole.
+
     fn enter_jsx_attribute(
         &mut self,
         attr: &mut JSXAttribute<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        let ignored = jsx_attribute_ignored(attr, &ctx.state.pragmas, self.skip_next);
+        let ignored = !self.options.istanbul_compat
+            && jsx_attribute_ignored(attr, &ctx.state.pragmas, self.skip_next);
         self.push_prop_ignore_frame(ignored);
     }
 
@@ -648,7 +667,8 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         attr: &mut JSXSpreadAttribute<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        let ignored = jsx_spread_attribute_ignored(attr, &ctx.state.pragmas, self.skip_next);
+        let ignored = !self.options.istanbul_compat
+            && jsx_spread_attribute_ignored(attr, &ctx.state.pragmas, self.skip_next);
         self.push_prop_ignore_frame(ignored);
     }
 
@@ -665,7 +685,8 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         child: &mut JSXChild<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        let ignored = jsx_child_ignored(child, &ctx.state.pragmas, self.skip_next);
+        let ignored = !self.options.istanbul_compat
+            && jsx_child_ignored(child, &ctx.state.pragmas, self.skip_next);
         self.push_prop_ignore_frame(ignored);
     }
 
@@ -702,7 +723,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut WithStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn exit_labeled_statement(
@@ -724,7 +750,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut DoWhileStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, None, ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            None,
+            ctx,
+        );
     }
 
     fn exit_while_statement(
@@ -732,7 +763,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut WhileStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, None, ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            None,
+            ctx,
+        );
     }
 
     fn exit_for_statement(
@@ -740,7 +776,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut ForStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn exit_for_in_statement(
@@ -748,7 +789,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut ForInStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn exit_for_of_statement(
@@ -756,7 +802,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut ForOfStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn enter_formal_parameter(
@@ -795,17 +846,32 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         }
     }
 
+    fn enter_private_field_expression(
+        &mut self,
+        member: &mut PrivateFieldExpression<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        if self.options.track_optional_chain && member.optional && !self.in_ignored_subtree() {
+            self.wrap_optional_chain_link(&mut member.object, member.span, ctx);
+        }
+    }
+
     fn enter_call_expression(
         &mut self,
         call: &mut CallExpression<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        // Wrapping `object.method` in `_oc(...)` turns its Reference into a
-        // plain function value, so the following `?.()` would call it without
-        // `object` as `this`. Leave receiver-bound calls native.
+        // Wrapping `object.method` or an identifier inside a `with` body in
+        // `_oc(...)` turns its Reference into a plain function value, so the
+        // following `?.()` would lose its `this` receiver. Leave
+        // receiver-bound calls native.
+        let callee = call.callee.without_parentheses();
+        let receiver_bound = callee.get_member_expr().is_some()
+            || (matches!(callee, Expression::Identifier(_))
+                && ctx.ancestors().any(|a| matches!(a, Ancestor::WithStatementBody(_))));
         if self.options.track_optional_chain
             && call.optional
-            && call.callee.get_member_expr().is_none()
+            && !receiver_bound
             && !self.in_ignored_subtree()
         {
             self.wrap_optional_chain_link(&mut call.callee, call.span, ctx);
@@ -863,5 +929,16 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
 
         self.infer_name_for_value(&expr.right, assignment_target_name(expr));
         self.try_instrument_logical_assignment(expr, ctx);
+    }
+
+    fn exit_expression(
+        &mut self,
+        expr: &mut Expression<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        if let Expression::AssignmentExpression(assignment) = expr {
+            let start = assignment.span.start;
+            self.count_logical_assignment_left(expr, start, ctx);
+        }
     }
 }

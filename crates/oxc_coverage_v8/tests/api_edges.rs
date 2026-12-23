@@ -185,6 +185,28 @@ fn source_mapping_url_requires_a_final_directive_line() {
 }
 
 #[test]
+fn comment_lines_can_follow_the_source_mapping_url() {
+    // webpack writes `sourceURL` after the map URL in its `eval` output.
+    for after in [
+        "//# sourceURL=webpack-internal:///./a.js",
+        "//# debugId=85314830-023f-4cf1-a267-535f4e37bb17\n\n// end",
+    ] {
+        let source = format!("run();\n//# sourceMappingURL=a.js.map\n{after}\n");
+        assert_eq!(extract_external_source_mapping_url(&source), Some("a.js.map"), "{after}");
+    }
+    // The last map URL wins.
+    let source = "run();\n//# sourceMappingURL=a.map\n//# sourceMappingURL=b.map\n// end";
+    assert_eq!(extract_external_source_mapping_url(source), Some("b.map"));
+    let source = "run();\n//# sourceMappingURL=a.map\n//@\tsourceMappingURL=b.map";
+    assert_eq!(extract_external_source_mapping_url(source), Some("b.map"));
+    // The marker is text when a string, a template or a block comment ends after it.
+    for (start, end) in [("/*", "// */"), ("x = `", "// `;"), ("x = '\\", "// \\\n// ';")] {
+        let source = format!("{start}\n//# sourceMappingURL=a.map\n{end}\n");
+        assert_eq!(extract_external_source_mapping_url(&source), None, "{source}");
+    }
+}
+
+#[test]
 fn inline_source_mapping_url_requires_a_final_directive_line() {
     let payload = base64_urlsafe(SAMPLE_MAP.as_bytes());
     let template =
@@ -373,6 +395,71 @@ fn oversized_column_cannot_cross_into_a_later_line() {
     assert_eq!(fc.s["0"], 1, "invalid line-one column must clamp before line two");
 }
 
+#[test]
+fn optional_chain_value_arm_gets_the_remainder() {
+    // The records of Node.js 26 for one call with `null` and two with an object.
+    let source = "function f(longName) { return longName?.b; }\n";
+    let functions = [V8FunctionCoverage {
+        function_name: "f".to_string(),
+        ranges: vec![
+            V8CoverageRange { start_offset: 0, end_offset: 44, count: 3 },
+            V8CoverageRange { start_offset: 38, end_offset: 41, count: 2 },
+        ],
+        is_block_coverage: true,
+    }];
+    let span = |start: u32, end: u32| Location {
+        start: Position { line: 1, column: start },
+        end: Position { line: 1, column: end },
+    };
+    let mut fc = single_if_arm_coverage();
+    let branch = fc.branch_map.get_mut("0").unwrap();
+    branch.branch_type = "optional-chain".to_string();
+    branch.loc = span(30, 41);
+    branch.locations = vec![span(30, 38), span(30, 41)];
+    for body_spans in [vec![], vec![(30, 38), (30, 41)]] {
+        let body_spans = BTreeMap::from([("0".to_string(), body_spans)]);
+        apply_v8_coverage(&mut fc, source, &functions, 0, &body_spans);
+        assert_eq!(fc.b["0"], [1, 2]);
+    }
+}
+
+#[test]
+fn offsets_at_the_u32_limit_do_not_overflow() {
+    // A wrapper length of `u32::MAX` moves each arm offset to the limit.
+    let source = "function f(x){if(x){}}\n";
+    let functions = [V8FunctionCoverage {
+        function_name: "f".to_string(),
+        ranges: vec![
+            V8CoverageRange { start_offset: 0, end_offset: u32::MAX, count: 5 },
+            V8CoverageRange { start_offset: u32::MAX, end_offset: u32::MAX, count: 3 },
+        ],
+        is_block_coverage: true,
+    }];
+    for branch_type in ["if", "switch", "binary-expr", "cond-expr", "optional-chain"] {
+        let mut fc = single_if_arm_coverage();
+        fc.branch_map.get_mut("0").unwrap().branch_type = branch_type.to_string();
+        let body_spans = BTreeMap::from([("0".to_string(), vec![(18, 20)])]);
+        apply_v8_coverage(&mut fc, source, &functions, u32::MAX, &body_spans);
+    }
+}
+
+#[test]
+fn reversed_spans_do_not_overflow() {
+    let source = "class A {\n  a = 1;\n  static b = 2;\n}\n";
+    let reversed =
+        Location { start: Position { line: 1, column: 9 }, end: Position { line: 1, column: 6 } };
+    let mut fc = single_statement_coverage(reversed);
+    apply_v8_coverage_with_class_members(
+        &mut fc,
+        source,
+        &same_span_initializers(source),
+        0,
+        &BTreeMap::new(),
+        &ClassMemberSpans::new(vec![(9, 8)], Vec::new(), Vec::new()),
+    );
+    assert_eq!(fc.s["0"], 1, "the static member gives the static count");
+}
+
 /// The V8 records of Node.js 22 for a class with one instance field and one
 /// static field. Both initializers have the class body as outer range.
 fn same_span_initializers(source: &str) -> Vec<V8FunctionCoverage> {
@@ -437,4 +524,40 @@ fn class_member_spans_select_the_initializer_range() {
     let with_key = ClassMemberSpans::new(vec![static_value], vec![instance_value], vec![key]);
     assert_eq!(count_at(3, 9, Some(&with_key)), 7, "a computed key skips both initializer ranges");
     assert_eq!(count_at(2, 6, None), 1, "with no member spans, the first record wins");
+}
+
+/// The V8 records of Node.js 26 for a file that starts with a byte order mark.
+/// The ES module loader removes the mark before V8 compiles the file. The
+/// CommonJS loader keeps it.
+#[test]
+fn byte_order_mark_does_not_shift_the_counts() {
+    let code = "function a(){return 1}function b(){return 2}\na();a();\n";
+    let source = format!("\u{feff}{code}");
+    // The last character of `a` and the first of `b`, so that a shift of one in
+    // either direction moves one of them into the other function.
+    let character = |column: u32| Location {
+        start: Position { line: 1, column },
+        end: Position { line: 1, column: column + 1 },
+    };
+    let counts = |shift: u32, with_script: bool| {
+        let record = |start: u32, end: u32, count: u32| V8FunctionCoverage {
+            function_name: String::new(),
+            ranges: vec![V8CoverageRange { start_offset: start, end_offset: end, count }],
+            is_block_coverage: true,
+        };
+        // The mark is one column of line 1 in the coverage.
+        let mut coverage = single_statement_coverage(character(22));
+        coverage.statement_map.insert("1".to_string(), character(23));
+        coverage.s.insert("1".to_string(), 0);
+        let mut functions = vec![record(shift, 22 + shift, 2), record(22 + shift, 44 + shift, 0)];
+        if with_script {
+            functions.insert(0, record(0, utf16_len(code) + shift, 1));
+        }
+        apply_v8_coverage(&mut coverage, &source, &functions, 0, &BTreeMap::new());
+        (coverage.s["0"], coverage.s["1"])
+    };
+
+    assert_eq!(counts(0, true), (2, 0), "V8 compiled the text without the mark");
+    assert_eq!(counts(1, true), (2, 0), "V8 compiled the text with the mark");
+    assert_eq!(counts(1, false), (2, 0), "a partial report has no record of the script");
 }

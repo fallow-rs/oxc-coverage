@@ -2,7 +2,7 @@
 //! counters, insert the setup, print.
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Expression, Statement};
+use oxc_ast::ast::{Expression, Program, Statement};
 use oxc_codegen::Codegen;
 use oxc_coverage_transform::{
     Admission, BranchKind, CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap,
@@ -27,8 +27,21 @@ fn run<'a, H: TransformHooks<'a>>(
     coverage_json: &str,
     hooks: H,
 ) -> Run<H> {
+    run_rewritten(allocator, source, |_| {}, options, coverage_json, hooks)
+}
+
+/// As [`run`], for a host that changes the program with `rewrite` first.
+fn run_rewritten<'a, H: TransformHooks<'a>>(
+    allocator: &'a Allocator,
+    source: &'a str,
+    rewrite: impl FnOnce(&mut Program<'a>),
+    options: TransformOptions,
+    coverage_json: &str,
+    hooks: H,
+) -> Run<H> {
     let mut parsed = Parser::new(allocator, source, SourceType::mjs()).parse();
     assert!(!parsed.diagnostics.has_errors());
+    rewrite(&mut parsed.program);
     let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
     let (pragmas, unhandled) = PragmaMap::from_program(&parsed.program, source, false);
     assert_eq!(unhandled, [], "the source has no coverage pragma");
@@ -126,6 +139,48 @@ fn hooks_decide_which_counters_exist() {
     assert!(code.contains("\nb();\n"), "the skipped statement has no counter: {code}");
 }
 
+/// Counts only the first statement, and no branch.
+struct FirstStatement;
+
+impl TransformHooks<'_> for FirstStatement {
+    fn statement(&mut self, _span: Span, next_id: usize) -> Admission {
+        if next_id == 0 { Admission::New } else { Admission::Skip }
+    }
+
+    fn gates_branches(&self) -> bool {
+        true
+    }
+
+    fn admits_branch_span(&self, _span: Span) -> bool {
+        false
+    }
+}
+
+/// A host can give a body the start of the statement that holds it. The
+/// counter of that statement then stays before it, and not in the body.
+#[test]
+fn a_body_with_the_start_of_its_statement_does_not_take_the_counter() {
+    for source in [";if (a) b();", ";while (a) b();"] {
+        let allocator = Allocator::default();
+        let rewrite = |program: &mut Program<'_>| {
+            let body = match &mut program.body[1] {
+                Statement::IfStatement(stmt) => &mut stmt.consequent,
+                Statement::WhileStatement(stmt) => &mut stmt.body,
+                _ => unreachable!("the source has an `if` or a `while`"),
+            };
+            let Statement::ExpressionStatement(call) = body else {
+                unreachable!("the body is a call")
+            };
+            call.span.start = 1;
+        };
+        let options = TransformOptions::default();
+        let Run { code, coverage_function, .. } =
+            run_rewritten(&allocator, source, rewrite, options, "{}", FirstStatement);
+        let counted = format!("++{coverage_function}().s[0];\n{}", &source[1..]);
+        assert!(code.contains(&counted), "{code}");
+    }
+}
+
 #[test]
 fn setup_declares_only_the_helpers_the_program_calls() {
     let allocator = Allocator::default();
@@ -136,7 +191,6 @@ fn setup_declares_only_the_helpers_the_program_calls() {
     };
     let with_chain = run(&allocator, "x = a?.b || c;", options.clone(), "{}", ());
     let name = &with_chain.coverage_function;
-    assert!(with_chain.code.contains(&format!("var {name}_temp;")), "{}", with_chain.code);
     assert!(with_chain.code.contains(&format!("function {name}_bt(val, id, idx)")));
     assert!(with_chain.code.contains(&format!("function {name}_oc(val, id)")));
     assert!(with_chain.code.contains(&format!("{name}_oc(a, 1)?.b")), "{}", with_chain.code);

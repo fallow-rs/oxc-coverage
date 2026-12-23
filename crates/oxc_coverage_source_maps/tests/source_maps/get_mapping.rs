@@ -195,6 +195,29 @@ fn get_mapping_degenerate_span_recomputes_end() {
 }
 
 #[test]
+fn get_mapping_degenerate_span_without_a_next_segment_stays_a_separate_entry() {
+    // On generated line 1, the end resolves to the start and no segment follows.
+    // `istanbul-lib-source-maps` writes an end without a line for that statement.
+    // The statement on line 2 has the same start and ends at the end of the line.
+    let map: serde_json::Value = serde_json::from_str(&format!(
+        r#"{{"version":3,"sources":["{SRC_PATH}"],"mappings":"AAAK,IAAL;AAAK","names":[],"sourcesContent":["abcdefghij\n"]}}"#,
+    ))
+    .unwrap();
+    let mut fc = single_statement_coverage(map, 1, 0, 1, 8);
+    fc.s.insert("0".to_string(), 7);
+    fc.statement_map.insert("1".to_string(), loc(2, 0, 2, 8));
+    fc.s.insert("1".to_string(), 0);
+    let options = RemapOptions::new().with_drop_unmapped(true);
+    let remapped = remap_coverage(&fc, SourceMaps::Embedded, options).expect("remap succeeds");
+    let entries: Vec<_> = remapped
+        .statement_map
+        .iter()
+        .map(|(id, loc)| (loc.start.column, loc.end.line, loc.end.column, remapped.s[id]))
+        .collect();
+    assert_eq!(entries, [(5, 1, 5, 7), (5, 1, 10, 0)]);
+}
+
+#[test]
 fn end_of_line_clamp_resolves_every_line_from_sources_content() {
     let lines = 4;
     let coverage = line_per_statement_coverage(lines, line_start_map(lines, true));
@@ -267,9 +290,84 @@ fn exact_range_ends_match_the_vitest_source_maps_library() {
         ((1, 0, 1, 15), Some((1, 30)), Some((1, 30))),
         ((1, 0, 1, 10), Some((1, 10)), Some((1, 10))),
         ((1, 10, 2, 3), Some((1, end_of_line)), None),
+        // The search for the last mapped line does not visit each line up to this one.
+        ((1, 10, u32::MAX, 3), Some((1, end_of_line)), None),
     ];
     for (range, exact, next_token) in cases {
         assert_eq!(remapped_end(RangeEnds::Exact, range), exact, "exact end of {range:?}");
         assert_eq!(remapped_end(RangeEnds::NextToken, range), next_token, "end of {range:?}");
     }
+}
+
+/// A range mapping also maps the lines after the last line of the map. The end
+/// below is in `b.js`, but its original line does not fit in a `u32`. The search
+/// for an earlier line must not select `a.js`.
+#[test]
+fn an_exact_end_after_a_range_mapping_that_overflows_has_no_mapping() {
+    let map = serde_json::json!({
+        "version": 3,
+        "sources": ["a.js", "b.js"],
+        "sourcesContent": ["abc", "a\nb\nc\ndd"],
+        "names": [],
+        "mappings": "AAAA;ACGC",
+        "rangeMappings": ";A",
+    });
+    let remapper =
+        PositionRemapper::from_json(&map.to_string()).unwrap().with_range_ends(RangeEnds::Exact);
+    let coverage = single_statement_coverage(serde_json::Value::Null, 1, 0, u32::MAX, 3);
+    let files = remapper
+        .remap_coverage_to_map(&coverage, RemapOptions::new().with_drop_unmapped(true))
+        .unwrap_or_default();
+    assert!(files.values().all(|file| file.statement_map.is_empty()));
+}
+
+/// `ast-v8-to-istanbul` 1.1.1 gives this result for the same maps and ranges.
+#[test]
+fn exact_in_range_ends_match_ast_v8_to_istanbul() {
+    let remap = |sources: &[&str], mappings: &str, coverage: serde_json::Value| {
+        let map = serde_json::json!({
+            "version": 3,
+            "sources": sources,
+            "sourcesContent": vec!["xxxxxxxxxx\nxxxxxxxxxx"; sources.len()],
+            "names": [],
+            "mappings": mappings,
+        });
+        PositionRemapper::from_json(&map.to_string())
+            .unwrap()
+            .with_range_ends(RangeEnds::ExactInRange)
+            .remap_coverage_to_map(
+                &serde_json::from_value(coverage).unwrap(),
+                RemapOptions::new().with_drop_unmapped(true),
+            )
+            .unwrap_or_default()
+    };
+    let range = |line: u32, start: u32, end: u32| serde_json::json!({ "start": { "line": line, "column": start }, "end": { "line": line, "column": end } });
+
+    // The branch starts in one source and ends in the other. One arm has a range.
+    let files = remap(
+        &["a.js", "b.js"],
+        "ACAA;ADCA,QCDC,C",
+        serde_json::json!({
+            "path": "gen.js", "statementMap": {}, "s": {}, "fnMap": {}, "f": {},
+            "branchMap": { "0": {
+                "loc": range(2, 0, 11), "line": 2, "type": "cond-expr",
+                "locations": [range(2, 4, 5), range(2, 8, 11)],
+            } },
+            "b": { "0": [0, 0] },
+        }),
+    );
+    assert!(files.values().all(|file| file.branch_map.is_empty()), "{files:?}");
+
+    // The start and the end map to one original position.
+    let files = remap(
+        &["a.js"],
+        "AAAC,CAAD,KAAC",
+        serde_json::json!({
+            "path": "gen.js", "statementMap": { "0": range(1, 0, 6) }, "s": { "0": 1 },
+            "fnMap": {}, "f": {}, "branchMap": {}, "b": {},
+        }),
+    );
+    let statement = files.values().next().unwrap().statement_map.values().next().unwrap();
+    assert_eq!((statement.start.line, statement.start.column), (1, 1));
+    assert_eq!((statement.end.line, statement.end.column), (1, 1));
 }

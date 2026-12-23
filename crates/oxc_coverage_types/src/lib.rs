@@ -1,8 +1,9 @@
 //! Istanbul-compatible coverage data types.
 //!
 //! First-party serde types derived from Istanbul's JSON schema
-//! (`@istanbuljs/schema`). Produces `coverage-final.json` compatible
-//! output that Jest, Vitest, c8, nyc, and Codecov all consume.
+//! (`@istanbuljs/schema`). They read and write the `coverage-final.json`
+//! format. The `json` reporters of Jest, Vitest, c8, and nyc write this format,
+//! and nyc and Codecov read it.
 //!
 //! This crate is the data-model layer of the `oxc-coverage` suite. The
 //! instrumenter, source-map remapper, V8-to-Istanbul converter, and reporters
@@ -17,7 +18,10 @@ use serde::{
 };
 
 mod merge;
-pub use merge::{MergeableCoverageMap, UnknownColumns, merge_coverage_map};
+pub use merge::{
+    LINE_END_MARK, MergeableCoverageMap, UnknownColumns, merge_coverage_map, merge_file_coverage,
+    rename_conflicting_functions,
+};
 
 /// A coverage pragma comment that was found but not handled.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,12 +34,14 @@ pub struct UnhandledPragma {
     pub column: u32,
 }
 
-/// Coverage data for a single file. Serializes to Istanbul's `coverage-final.json` format.
+/// Coverage data for a single file. Serializes to one entry of Istanbul's `coverage-final.json`.
 ///
 /// The root `coverage-final.json` is a map of file paths to `FileCoverage` objects.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileCoverage {
-    /// Absolute file path.
+    /// File path, as the tool that made the coverage recorded it. The instrumenter
+    /// records the filename that the caller gives, which can be relative. When it
+    /// composes an input source map, it records the path of the original source.
     #[serde(default, deserialize_with = "deserialize_null_as_empty")]
     pub path: String,
     /// Statement locations, keyed by sequential string IDs ("0", "1", ...).
@@ -168,8 +174,7 @@ impl FileCoverage {
 pub struct FunctionIdentity {
     /// Stable identity string: `fallow:fn:<8 hex>`.
     pub id: String,
-    /// Function name. Mirrors `FnEntry::name` (anonymous functions use
-    /// `"(anonymous_N)"`).
+    /// Function name. Mirrors `FnEntry::name`.
     pub name: String,
     /// File path as passed to `instrument()`. Mirrors `FileCoverage::path`.
     pub path: String,
@@ -226,7 +231,9 @@ impl Serialize for Position {
 /// Function entry in the coverage map.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FnEntry {
-    /// Function name. Anonymous functions use `"(anonymous_N)"`.
+    /// Function name. A function without a name has `"(anonymous_N)"`. The default
+    /// profile of the instrumenter first infers a name from the code around the
+    /// function.
     #[serde(default, deserialize_with = "deserialize_null_as_empty")]
     pub name: String,
     /// 1-based line of the function declaration.
@@ -246,7 +253,8 @@ pub struct BranchEntry {
     /// 1-based line where the branch starts.
     #[serde(default, deserialize_with = "deserialize_null_as_zero")]
     pub line: u32,
-    /// Branch type: `"if"`, `"switch"`, `"cond-expr"`, `"binary-expr"`, `"default-arg"`.
+    /// Branch type: `"if"`, `"switch"`, `"cond-expr"`, `"binary-expr"`,
+    /// `"default-arg"`, or `"optional-chain"`. Istanbul does not have the last one.
     #[serde(rename = "type", default, deserialize_with = "deserialize_null_as_empty")]
     pub branch_type: String,
     /// One location per branch arm.

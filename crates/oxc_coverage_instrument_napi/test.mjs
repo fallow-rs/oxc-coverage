@@ -19,13 +19,13 @@ import { createRequire } from 'node:module';
 import { strict as assert } from 'node:assert';
 import libCoverage from 'istanbul-lib-coverage';
 import { createInstrumenter } from 'istanbul-lib-instrument';
-import { existsSync, statSync, readFileSync, writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, statSync, readFileSync, realpathSync, writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as vitestCoverage from '@vitest/istanbul-lib-coverage';
 import { writeReports } from './vitest-provider/reports.mjs';
-import { moduleSourceMap } from './vitest-provider/source-map.mjs';
+import { linkedSourceMap, moduleSourceMap } from './vitest-provider/source-map.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const { createCoverageMap } = libCoverage;
@@ -1318,6 +1318,29 @@ function runInstrumented(result, filename, callExpression) {
   const ifEntry = Object.values(coverage.branchMap).find((entry) => entry.type === 'if');
   assert.deepEqual(ifEntry.locations[1], { start: {}, end: {} });
   console.log('  [PASS] Istanbul compatibility profile switches coverage shape');
+}
+
+// Test: a logical assignment counts both arms in every expression position
+{
+  const source = [
+    'let a, b = 1, runs = 0;',
+    'const c = (a ??= 5);',
+    'const assign = (x) => { return x ||= 7; };',
+    'assign(0); assign(1);',
+    'if (b &&= 0) runs++;',
+    'for (let i = 0; i < 2; a ||= 0) i++;',
+    'globalThis.result = [a, b, c, runs];',
+  ].join('\n');
+  const { code } = instrument(source, 'logical-assignment.js');
+  const scope = {};
+  new Function('globalThis', `${code}`).call(scope, scope);
+  assert.deepEqual(scope.result, [5, 0, 5, 0]);
+  const [coverage] = Object.values(scope.__coverage__);
+  const counts = Object.entries(coverage.branchMap)
+    .filter(([, entry]) => entry.type === 'binary-expr')
+    .map(([id]) => coverage.b[id]);
+  assert.deepEqual(counts, [[1, 1], [2, 1], [1, 1], [2, 0]]);
+  console.log('  [PASS] logical assignments count both arms in each position');
 }
 
 // Test: compatibility profiles reject unknown values
@@ -2628,7 +2651,7 @@ globalThis.__result = {
 
 // Test: reporters and summary over real instrumented coverage
 {
-  const root = mkdtempSync(join(tmpdir(), 'oxc-cov-report-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'oxc-cov-report-')));
   mkdirSync(join(root, 'src'));
   const sources = {
     'src/math.js':
@@ -2677,6 +2700,18 @@ globalThis.__result = {
   const lcovAbsolute = createReport(coverageJson, 'lcov');
   assert(lcovAbsolute.includes(`SF:${join(root, 'src/math.js')}`), 'without rootDir, paths stay verbatim');
   console.log('  [PASS] createReport lcov honours rootDir');
+
+  const previousDirectory = process.cwd();
+  process.chdir(root);
+  try {
+    for (const [rootDir, path] of [['.', 'src/math.js'], ['src', 'math.js']]) {
+      const relative = createReport(coverageJson, 'lcov', { rootDir });
+      assert(relative.includes(`SF:${path}\n`), `rootDir ${rootDir} starts at the working directory`);
+    }
+  } finally {
+    process.chdir(previousDirectory);
+  }
+  console.log('  [PASS] createReport resolves a relative rootDir against the working directory');
 
   const cobertura = createReport(coverageJson, 'cobertura', { rootDir: root });
   assert(cobertura.startsWith('<?xml'), 'cobertura is an XML document');
@@ -2891,7 +2926,23 @@ globalThis.__result = {
     inputMap,
     'file coverage keeps the input source map for the karma reporter',
   );
+  const optedOut = new KarmaInstrumenter({ produceSourceMap: true, embedInputSourceMap: false });
+  optedOut.instrumentSync('var q = 1;', 'built.js', inputMap);
+  assert.deepEqual(
+    optedOut.lastSourceMap().sources,
+    ['original.js'],
+    'karma-coverage replaces the map of the file, so the output map always composes the input map',
+  );
   console.log('  [PASS] karma adapter composes an input source map');
+}
+
+{
+  const instrumenter = createOxcInstrumenter();
+  instrumenter.instrumentSync('var a = 1;', 'a.js');
+  assert.deepEqual(instrumenter.lastSourceMap().sources, ['a.js']);
+  instrumenter.instrumentSync('/* istanbul ignore file */ var b = 1;', 'b.js');
+  assert.equal(instrumenter.lastSourceMap(), null, 'an ignored file has no source map');
+  console.log('  [PASS] lastSourceMap() does not return the map of an earlier file');
 }
 
 {
@@ -3155,12 +3206,59 @@ globalThis.__result = {
 // A source map can name its sources by path, by `sourceRoot`, and by file URL.
 {
   const module = join(tmpdir(), 'src', 'f.js');
-  const sources = (map) => JSON.parse(moduleSourceMap({ mappings: 'AAAA', ...map }, module)).sources;
+  const sources = (map, id = module) =>
+    JSON.parse(moduleSourceMap({ mappings: 'AAAA', ...map }, id)).sources;
   assert.deepEqual(sources({ sources: ['f.ts?x=1'] }), [join(tmpdir(), 'src', 'f.ts')]);
   assert.deepEqual(sources({ sources: ['f.ts'], sourceRoot: '../lib' }), [join(tmpdir(), 'lib', 'f.ts')]);
   const url = pathToFileURL(join(tmpdir(), 'a b.ts')).href;
   assert.deepEqual(sources({ sources: [url] }), [join(tmpdir(), 'a b.ts')]);
+  // The report leaves out a path that is not a file, so no source can have the
+  // query of the module id.
+  const withQuery = `${module}?vue&type=script&src=/other/f.js`;
+  assert.deepEqual(sources({ sources: ['f.ts'] }, withQuery), [join(tmpdir(), 'src', 'f.ts')]);
+  assert.deepEqual(sources({ sources: [null] }, withQuery), [module]);
   console.log('  [PASS] Vitest provider source map paths');
+}
+
+// A child process of a test can run a build output, whose map only its
+// `sourceMappingURL` comment names.
+{
+  const directory = mkdtempSync(join(tmpdir(), 'oxc-provider-linked-map-'));
+  try {
+    const script = join(directory, 'dist', 'f.js');
+    const mapFile = join(directory, 'maps', 'f #1.js.map');
+    mkdirSync(dirname(mapFile));
+    writeFileSync(mapFile, JSON.stringify({ sources: ['../src/é.ts'], mappings: 'AAAA' }));
+    const code = (url) => `f();\n//# sourceMappingURL=${url}\n`;
+    const sources = async (text) => {
+      const json = await linkedSourceMap(text, script);
+      return json && JSON.parse(json).sources;
+    };
+    const original = [join(directory, 'src', 'é.ts')];
+    const inline = (map) => Buffer.from(JSON.stringify(map)).toString('base64');
+    const data = inline({ sources: ['../src/é.ts'], mappings: 'AAAA' });
+
+    // A relative source starts at the directory of the map file.
+    assert.deepEqual(await sources(code('../maps/f%20%231.js.map')), original);
+    assert.deepEqual(await sources(code(pathToFileURL(mapFile).href)), original);
+    assert.deepEqual(await sources(code(`data:application/json;base64,${data}`)), original);
+    assert.deepEqual(
+      await sources(code(`data:application/json;charset=utf-8;base64,${data}`)),
+      original,
+    );
+    const unusable = [
+      'f();',
+      code('missing.js.map'),
+      code('https://example.com/f.js.map'),
+      code(`data:application/json;base64,${inline({ sources: '', mappings: 'AAAA' })}`),
+      // A line of a template literal is not a comment.
+      `g(\`${code('../maps/f%20%231.js.map')}\`);`,
+    ];
+    for (const text of unusable) assert.equal(await sources(text), undefined, text);
+    console.log('  [PASS] Vitest provider source map of a build output');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 // The reports of the Vitest provider. The WebAssembly binding has no HTML

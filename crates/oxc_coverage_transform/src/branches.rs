@@ -11,12 +11,12 @@ use oxc_traverse::{Ancestor, TraverseCtx};
 use super::pragma::IgnoreType;
 
 use super::counters::{
-    CounterKind, CounterType, PendingInsertion, build_counter_stmt_in, dummy_expr, index_literal,
-    inject_branch_counter_into_statement, prepend_counter,
+    CounterKind, build_counter_stmt_in, dummy_expr, index_literal,
+    inject_branch_counter_into_statement, prepend_counter, prepend_named_counter,
 };
 use super::coverage_map::{PendingArm, PendingBranch, is_synthetic_span};
 use super::hooks::TransformHooks;
-use super::ignore::{consume_value_pragma, enclosing_destructure_property_pragma, is_ignored_case};
+use super::ignore::{enclosing_destructure_property_pragma, is_ignored_case};
 use super::metadata::BranchKind;
 use super::names::simple_target_name;
 use super::{CoverageState, CoverageTransform};
@@ -134,14 +134,11 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Babel attaches a comment inside the parentheses of an arm to the arm
         // itself, and `PragmaMap` copies a comment before them to the same place.
         let ignore_consequent =
-            ctx.state.pragmas.get(expr.consequent.without_parentheses().span().start)
+            ctx.state.pragmas.get(self.pre_expanded_arrows.source_span(&expr.consequent).start)
                 == Some(IgnoreType::Next);
         let ignore_alternate =
-            ctx.state.pragmas.get(expr.alternate.without_parentheses().span().start)
+            ctx.state.pragmas.get(self.pre_expanded_arrows.source_span(&expr.alternate).start)
                 == Some(IgnoreType::Next);
-        if ignore_consequent && ignore_alternate {
-            return;
-        }
 
         // V8 starts an arm range at the `?` or `:` token, not at the arm
         // expression. A comment or a line break between the token and the arm
@@ -151,13 +148,15 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let alternate_body = Span::new(expr.consequent.span().end, expr.alternate.span().end);
 
         // istanbul drops only the pragma'd arm's location from the branch map,
-        // so the entry survives with the one remaining arm still counted.
+        // so the entry survives with the one remaining arm still counted. With
+        // both arms ignored, the empty record keeps the id that istanbul gives
+        // to the pruned branch.
         let mut arms = Vec::new();
         let mut consequent_arm = None;
         if !ignore_consequent {
             consequent_arm = Some(arms.len());
             arms.push(PendingArm::with_body(
-                expr.consequent.without_parentheses().span(),
+                self.pre_expanded_arrows.source_span(&expr.consequent),
                 consequent_body,
             ));
         }
@@ -165,7 +164,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         if !ignore_alternate {
             alternate_arm = Some(arms.len());
             arms.push(PendingArm::with_body(
-                expr.alternate.without_parentheses().span(),
+                self.pre_expanded_arrows.source_span(&expr.alternate),
                 alternate_body,
             ));
         }
@@ -342,7 +341,12 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
         if let Some(init) = &mut target.init {
             let name = Some(target.binding.name.to_string());
-            self.instrument_default_value(target.span, init, name, ctx);
+            if ctx.state.pragmas.in_ignored_range(target.span.start) {
+                // The default can start after the range, and then it counts.
+                self.infer_name_for_value(init, name);
+            } else {
+                self.instrument_default_value(target.span, init, name, ctx);
+            }
         }
     }
 
@@ -357,11 +361,12 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     ) {
         // Istanbul wraps the default with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the default is lost.
-        consume_value_pragma(value, &mut ctx.state.pragmas);
+        let wrapper = self.pre_expanded_arrows.type_wrapper(value.without_parentheses().span());
+        ctx.state.pragmas.consume_value(value, wrapper);
         // `function f(cb = () => 1)` -> `fnMap[N].name = "cb"`: the function
         // is the direct default of the binding, so it takes the binding name.
         self.infer_name_for_value(value, name);
-        let value_span = value.without_parentheses().span();
+        let value_span = self.pre_expanded_arrows.source_span(value);
         let Some(reg) = self.register_branch(PendingBranch {
             kind: BranchKind::DefaultArgument,
             umbrella_span,
@@ -380,15 +385,18 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         expr: &mut AssignmentExpression<'arena>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
-        if !self.options.track_logical_assignment || !is_logical_assignment_operator(expr.operator)
+        if !self.options.track_logical_assignment
+            || !is_logical_assignment_operator(expr.operator)
+            || ctx.state.pragmas.in_ignored_range(expr.span.start)
         {
             return;
         }
-        let left_span = expr.left.span();
-        let right_span = expr.right.without_parentheses().span();
-        // `gate_arms: false`: the left counter rides the `BranchLeft` pending
-        // insertion at slot 0 and the right is hard-wired to slot 1, so both
-        // arms must be registered together or not at all.
+        let left_raw = expr.left.span();
+        let left_span = self.pre_expanded_arrows.type_wrapper(left_raw).unwrap_or(left_raw);
+        let right_span = self.pre_expanded_arrows.source_span(&expr.right);
+        // `gate_arms: false`: the left counter is hard-wired to slot 0 and the
+        // right counter to slot 1, so both arms must be registered together or
+        // not at all.
         let Some(reg) = self.register_branch(PendingBranch {
             kind: BranchKind::Logical,
             umbrella_span: expr.span,
@@ -402,12 +410,32 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }) else {
             return;
         };
-        self.pending_insertions.push(PendingInsertion {
-            target_start: expr.span.start,
-            counter_id: reg.branch_id,
-            counter_type: CounterType::BranchLeft,
-        });
-        prepend_counter(&mut expr.right, CounterKind::branch(self.cov_fn, reg.branch_id, 1), ctx);
+        self.logical_assignments.push((expr.span.start, reg.branch_id));
+        let kind = CounterKind::branch(self.cov_fn, reg.branch_id, 1);
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &expr.left
+            && expr.span.start == id.span.start
+            && is_anonymous_function_definition(&expr.right)
+        {
+            prepend_named_counter(&mut expr.right, kind, id.name, ctx);
+        } else {
+            prepend_counter(&mut expr.right, kind, ctx);
+        }
+    }
+
+    /// Wrap the logical assignment that starts at `start` in its left counter:
+    /// `(++b[N][0], a ??= (++b[N][1], b))`. The left side is evaluated each
+    /// time that the assignment runs.
+    pub(super) fn count_logical_assignment_left(
+        &mut self,
+        expr: &mut Expression<'arena>,
+        start: u32,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
+    ) {
+        if let Some((_, branch_id)) =
+            self.logical_assignments.pop_if(|(assignment, _)| *assignment == start)
+        {
+            prepend_counter(expr, CounterKind::branch(self.cov_fn, branch_id, 0), ctx);
+        }
     }
 
     /// Record which arm spans of an `if` are pragma-ignored, so statements
@@ -464,27 +492,36 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Wrap an optional-chain link's `object`/`callee` with the
     /// `cov_fn_oc(...)` helper so each `?.` site records whether the
     /// observed value was nullish (arm 0) or continued (arm 1). The
-    /// branch entry is typed `optional-chain` with two locations: a
-    /// zero-width slot anchored at the link's start, plus the link's
-    /// full span. Both run at the same source position; the convention
-    /// keeps the JSON-shape consistent with two-arm branch types and
-    /// lets reporters render either arm without divergent special cases.
+    /// branch entry is typed `optional-chain` with two locations: the
+    /// span of the `object`/`callee` and the link's full span.
+    ///
+    /// `istanbul-lib-coverage` keys a branch by the location of its first arm.
+    /// The links of `a?.b?.c` all start at `a`, so an empty span at that start
+    /// would make the merge of two reports drop all but one link. A source map
+    /// remap can also invert an empty span. The object is different for each
+    /// link and is not empty.
     pub(super) fn wrap_optional_chain_link(
         &mut self,
         object: &mut Expression<'arena>,
         link_span: Span,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
+        if ctx.state.pragmas.in_ignored_range(link_span.start) {
+            return;
+        }
         // `gate_arms: false`: the `cov_fn_oc` helper references fixed arm
         // indices 0 and 1, so either both arms are registered or the link is
-        // left unwrapped. Arm 0 is a zero-width anchor at the link's start;
-        // arm 1 is the link's full span.
-        let anchor = Span::new(link_span.start, link_span.start);
+        // left unwrapped. The clamp covers a host AST with an empty object span.
+        let object_span = object.span();
+        let nullish_arm = Span::new(
+            object_span.start.clamp(link_span.start, link_span.end),
+            object_span.end.clamp(link_span.start, link_span.end),
+        );
         let Some(reg) = self.register_branch(PendingBranch {
             kind: BranchKind::OptionalChain,
             umbrella_span: link_span,
             gate_arms: false,
-            arms: vec![PendingArm::new(anchor), PendingArm::new(link_span)],
+            arms: vec![PendingArm::new(nullish_arm), PendingArm::new(link_span)],
         }) else {
             return;
         };
@@ -517,4 +554,13 @@ fn is_logical_assignment_operator(operator: oxc_syntax::operator::AssignmentOper
             | AssignmentOperator::LogicalAnd
             | AssignmentOperator::LogicalNullish
     )
+}
+
+fn is_anonymous_function_definition(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::FunctionExpression(func) => func.id.is_none(),
+        Expression::ArrowFunctionExpression(_) => true,
+        Expression::ClassExpression(class) => class.id.is_none(),
+        _ => false,
+    }
 }

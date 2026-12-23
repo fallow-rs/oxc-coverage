@@ -10,9 +10,10 @@ Oxc AST.
 
 `instrument` parses a source file with `oxc_parser`, identifies every statement,
 function, and branch, injects the counter expressions Istanbul reporters expect,
-and returns the instrumented code together with the coverage map. The map
-serializes to Istanbul's `coverage-final.json` shape, so Jest, Vitest, c8, nyc,
-and Codecov consume it without a translation layer.
+and returns the instrumented code together with the coverage data of the file.
+That data serializes to one entry of Istanbul's `coverage-final.json`, which maps
+each file path to its entry. The `json` reporters of Jest, Vitest, c8, and nyc
+write this format, and nyc and Codecov read it.
 
 `swc-plugin-coverage-instrument` fills this role for SWC. Without an Oxc
 equivalent, a tool built on `oxc_parser` that needs coverage instrumentation has
@@ -92,8 +93,8 @@ instrumentation, and the TypeScript strip pass. Each optional part is a feature.
 A caller that supplies only JavaScript can use `default-features = false`. That
 build does not compile `oxc_transformer`.
 
-A feature adds fields to `InstrumentOptions`. Features are additive: the struct
-is `#[non_exhaustive]`, so a new field breaks no caller.
+The `typescript` feature adds a field to `InstrumentOptions`. Features are
+additive: the struct is `#[non_exhaustive]`, so a new field breaks no caller.
 
 ### Options
 
@@ -361,12 +362,15 @@ empty synthetic `else` locations. Explicitly named functions keep their names.
 The profile reads only the `istanbul ignore next`, `if`, `else`, and `file`
 pragmas, and reports the `v8`, `c8`, `start`, `stop`, and `/*!` forms in
 `unhandledPragmas`. Each pragma applies to the node that Babel attaches it to
-(see difference 8).
+(see difference 8). There is one exception. For a decorated `abstract class`
+without `export` before its decorators, Babel reads the pragma before `abstract`
+and not the one before the decorator. This profile does the opposite.
 
 The profile is authoritative over the individual extension options. In
 particular, optional-chain tracking and callback-argument name inference remain
-off under the profile. With no profile, all existing Oxc defaults and the
-extensions below remain unchanged.
+off under the profile. `ignore_class_methods` matches only the methods with an
+identifier key, as in Istanbul, and not `'name'() {}`. With no profile, all
+existing Oxc defaults and the extensions below remain unchanged.
 
 ## Differences from istanbul-lib-instrument
 
@@ -439,7 +443,8 @@ The strict Istanbul profile emits the empty Istanbul location.
 
 Receiver-safe `?.` links appear in `branchMap` as `optional-chain` entries with
 two arms: arm 0 when the observed value is `null` or `undefined` and the link
-short-circuits, arm 1 when it continues. Receiver-bound optional calls such as
+short-circuits, arm 1 when it continues. The location of arm 0 is the observed
+value, and that of arm 1 is the link. Receiver-bound optional calls such as
 `object.method?.()` stay native so instrumentation preserves their `this`
 binding. `istanbul-lib-instrument` does not track optional chains. Reporters
 that walk `branchMap` by shape pick the entries up automatically; reporters
@@ -497,6 +502,10 @@ function default of a parameter or a destructuring target
 (`({ a = () => 1 } = o)`) also keeps an empty runtime `name`. Istanbul does the
 same.
 
+The right side of a logical assignment (`a ??= () => 1`) also has a counter in
+the default profile. An anonymous function there keeps the runtime `name` that
+JavaScript gives it. The strict Istanbul profile does not wrap it.
+
 ### 8. Ignore pragmas that reach further than in Istanbul
 
 These `ignore next` placements ignore more than Istanbul does:
@@ -510,8 +519,16 @@ These `ignore next` placements ignore more than Istanbul does:
 | `if (a) {} /* istanbul ignore else */ else if (b) {} else {}` | inner `else` ignored | no effect |
 | `if (a) {} /* istanbul ignore next */ else if (b) {}` | `else if` ignored | no effect |
 | `if (x) { /* istanbul ignore next */ }` then `{ a(); }` | next block ignored | no effect |
+| `<a /* istanbul ignore next */ b={() => 1} />` | attribute ignored | counted |
+| `<a>{/* istanbul ignore next */ b.map(() => 1)}</a>` | child ignored | counted |
+| `class A extends /* istanbul ignore next */ (b \|\| c) {}` | superclass ignored | counted |
+| `switch (x) { case 1: const f = /* istanbul ignore next */ () => 1; }` | function ignored | counted |
+| `@dec /* istanbul ignore next */ export class A {}` | class ignored | counted |
+| `x = /* istanbul ignore next */ <T>(x: T) => x` | arrow ignored | counted |
+| `/* istanbul ignore next */ namespace N { a(); }` | namespace ignored | counted |
 
-A pragma after a modifier (`static`, `get`, `set`, `async`, `*`) applies to the
+The `switch` row also applies to a declaration in a class static block, in a
+namespace body and after a label. A pragma after a modifier (`static`, `get`, `set`, `async`, `*`) applies to the
 method. A pragma before `else if` applies to the chained `if`, and a pragma
 alone in an empty block applies to the next block or JSX element. This
 instrumenter also reads the `v8 ignore` and `c8 ignore` forms and the `/*!`
@@ -527,8 +544,10 @@ pragma before a whole default, conditional, or logical expression ignores
 everything in it: `function f(/* istanbul ignore next */ x = () => 1) {}`
 ignores the arrow too. The same holds for a pragma before a block body, a
 `catch`, `finally` or `try` block, a variable declarator
-(`var /* .. */ a = b || c`), or a class declaration (`export default /* .. */
-class {}`). A class expression stays counted. Before the expression of a concise
+(`var /* .. */ a = b || c`), a variable declaration (`export /* .. */ const a =
+b || c`), or a class declaration (`export default /* .. */ class {}`). A pragma
+before a decorator (`/* .. */ @dec export class A {}`) ignores the class and its
+decorators. A class expression stays counted. Before the expression of a concise
 arrow body, the pragma ignores that expression but not the statement counter of
 the body: `() => /* istanbul ignore next */ a || b` keeps its statement and
 loses its branch.
@@ -557,6 +576,14 @@ reporters that highlight arm 0 expect the Istanbul range. The strict Istanbul
 profile ignores the option.
 
 Pinned by `if_consequent_location.rs`.
+
+### 10. Statements for enums and namespaces with the strip pass
+
+With `typescript` set, the strip pass lowers `enum` and `namespace` before the
+counters go in. Each lowered enum, each enum member and each lowered namespace
+then has a statement at its source location. Istanbul adds no statement counter
+for an enum declaration, its members, or a namespace declaration. Both profiles
+have these statements. The lowered code adds no function and no branch.
 
 This crate is the entry point of the oxc-coverage suite; the source-map,
 V8, and reporting layers live in sibling crates.

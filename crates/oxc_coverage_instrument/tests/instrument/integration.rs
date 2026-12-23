@@ -235,6 +235,15 @@ fn branch_if_without_else() {
 }
 
 #[test]
+fn optional_chain_to_a_private_field_is_a_branch() {
+    let source = "class A { #x; read(o) { return o?.#x; } }";
+    let r = instrument(source, "test.js", &InstrumentOptions::default()).unwrap();
+    let types: Vec<_> =
+        r.coverage_map.branch_map.values().map(|e| e.branch_type.as_str()).collect();
+    assert_eq!(types, ["optional-chain"], "{}", r.code);
+}
+
+#[test]
 fn optional_chain_link_tracked_as_branch() {
     // Each `?.` link surfaces as an `optional-chain` branch with two arms:
     // arm 0 fires when the observed value is nullish (the link short-circuits),
@@ -243,9 +252,16 @@ fn optional_chain_link_tracked_as_branch() {
     let oc_entries: Vec<_> =
         r.coverage_map.branch_map.values().filter(|e| e.branch_type == "optional-chain").collect();
     assert_eq!(oc_entries.len(), 2, "two `?.` links should produce two optional-chain branches");
-    for entry in oc_entries {
+    for entry in &oc_entries {
         assert_eq!(entry.locations.len(), 2, "each optional-chain branch has two arms");
     }
+    // `istanbul-lib-coverage` keys a branch by its first arm. Two links with one
+    // first arm location become one branch in a merge.
+    let first_arms: Vec<_> = oc_entries
+        .iter()
+        .map(|entry| (entry.locations[0].start.column, entry.locations[0].end.column))
+        .collect();
+    assert_eq!(first_arms, [(23, 32), (23, 24)], "arm 0 is the observed value");
     // The runtime helper must appear in the preamble when at least one
     // optional-chain branch is recorded.
     assert!(
@@ -1356,20 +1372,13 @@ fn report_logic_wraps_with_helper() {
     let result = instrument("const x = a || b;", "test.js", &opts).unwrap();
     // The code should contain calls to the truthy tracking helper
     assert!(result.code.contains("_bt("), "Should contain truthy tracking helper calls");
-    // The preamble should declare the helper function and temp variable
-    assert!(result.code.contains("_temp;"), "Should declare temp variable");
+    // The preamble should declare the helper function
     assert!(result.code.contains("function "), "Should contain helper function definition");
     assert!(result.code.contains(".bT["), "Helper should reference bT counter");
     // The helper should use Istanbul's non-trivial truthy check:
     // empty arrays [] and empty objects {} are NOT counted as truthy
-    assert!(
-        result.code.contains("!Array.isArray("),
-        "Should check if NOT an array (Istanbul's check)"
-    );
-    assert!(
-        result.code.contains("Object.values("),
-        "Should check Object.values length (Istanbul's check)"
-    );
+    assert!(result.code.contains("Array.isArray("), "Should check Array.isArray");
+    assert!(result.code.contains("Object.keys("), "Should check Object.keys length");
     assert!(
         result.code.contains("Object.getPrototypeOf("),
         "Should check prototype (Istanbul's check)"

@@ -12,7 +12,7 @@ use super::pragma::IgnoreType;
 use super::counters::{CounterKind, build_counter_stmt, dummy_expr, prepend_counter};
 use super::coverage_map::is_synthetic_span;
 use super::hooks::TransformHooks;
-use super::ignore::{consume_value_pragma, method_ignored_by_pragma};
+use super::ignore::method_ignored_by_pragma;
 use super::names::{callback_argument_name, method_label, property_key_to_name};
 use super::{CoverageState, CoverageTransform};
 
@@ -43,6 +43,21 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         self.ignored_fn_stack.push(pragma_skip);
         if pragma_skip {
             self.take_inferred_name(func.span.start);
+            return;
+        }
+
+        // The strip pass lowers an enum or a namespace to an anonymous function
+        // expression. The body of such a function has the span of the whole
+        // enum or no span. The source has no such function: the body of a
+        // source function starts after its parameters.
+        if func.r#type == FunctionType::FunctionExpression
+            && func.id.is_none()
+            && func
+                .body
+                .as_ref()
+                .is_some_and(|body| is_synthetic_span(body.span) || body.span == func.span)
+        {
+            self.pending_fn_counters.push(None);
             return;
         }
 
@@ -272,7 +287,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
         let name = property_key_to_name(&method.key);
-        if name.as_ref().is_some_and(|name| self.options.ignore_class_methods.contains(name)) {
+        if self.ignores_method_name(&method.key, name.as_deref()) {
             if let Some(ignored) = self.ignored_prop_stack.last_mut() {
                 *ignored = true;
             }
@@ -286,6 +301,24 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             label,
             &method.value,
         );
+    }
+
+    /// Whether `ignore_class_methods` has the method with this key.
+    ///
+    /// Istanbul compares the `name` of the key node, also of a computed key. A
+    /// string, number or template key has no such name. The default profile
+    /// compares the static name of the key.
+    fn ignores_method_name(&self, key: &PropertyKey<'arena>, static_name: Option<&str>) -> bool {
+        let name = if self.options.istanbul_compat {
+            match (key, key.as_expression().map(Expression::without_parentheses)) {
+                (PropertyKey::StaticIdentifier(id), _) => Some(id.name.as_str()),
+                (_, Some(Expression::Identifier(id))) => Some(id.name.as_str()),
+                _ => None,
+            }
+        } else {
+            static_name
+        };
+        name.is_some_and(|name| self.options.ignore_class_methods.iter().any(|it| it == name))
     }
 
     /// The `decl` of a method or a method-like object property.
@@ -327,13 +360,14 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let Some(value) = prop.value.as_mut() else { return };
         // Istanbul wraps the value with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the value is lost.
-        consume_value_pragma(value, &mut ctx.state.pragmas);
-        let span = value.without_parentheses().span();
+        let wrapper = self.pre_expanded_arrows.type_wrapper(value.without_parentheses().span());
+        ctx.state.pragmas.consume_value(value, wrapper);
+        let span = self.pre_expanded_arrows.source_span(value);
         if is_synthetic_span(span) {
             return;
         }
 
-        if let Some(stmt_id) = self.add_statement(span) {
+        if let Some(stmt_id) = self.add_statement(span, &ctx.state.pragmas) {
             prepend_counter(value, CounterKind::stmt(self.cov_fn, stmt_id), ctx);
         }
     }
@@ -345,10 +379,14 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         prop: &ObjectProperty<'arena>,
         ctx: &TraverseCtx<'arena, CoverageState>,
     ) {
+        if is_synthetic_span(prop.span) {
+            self.push_prop_ignore_frame(false);
+            return;
+        }
         let is_method_like =
             prop.method || matches!(prop.kind, PropertyKind::Get | PropertyKind::Set);
         let is_function_valued = matches!(
-            prop.value.without_parentheses(),
+            prop.value.get_inner_expression(),
             Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
         );
         let has_ignore_next = if self.options.istanbul_compat {

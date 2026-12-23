@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_types::Location;
+use oxc_coverage_types::{LINE_END_MARK, Location};
 use srcmap_sourcemap::SourceMap;
 
 use crate::options::RangeEnds;
@@ -24,6 +24,10 @@ pub struct RemapCaches {
     original_line_ends: BTreeMap<u32, OriginalLineEndCache>,
     /// The rule behind the results in `mapping_cache`.
     pub range_ends: RangeEnds,
+    /// See [`PositionRemapper::with_unresolved_ends`].
+    ///
+    /// [`PositionRemapper::with_unresolved_ends`]: crate::PositionRemapper::with_unresolved_ends
+    pub unresolved_ends: bool,
 }
 
 /// Original `(line, column)` positions of each source.
@@ -65,9 +69,9 @@ impl OriginalPositions {
 }
 
 impl RemapCaches {
-    /// Empty caches for lookups with `range_ends`.
-    pub fn new(range_ends: RangeEnds) -> Self {
-        Self { range_ends, ..Self::default() }
+    /// Empty caches for lookups with these rules.
+    pub fn new(range_ends: RangeEnds, unresolved_ends: bool) -> Self {
+        Self { range_ends, unresolved_ends, ..Self::default() }
     }
 
     /// Sorted, deduplicated `(line, column)` original positions of a source.
@@ -75,10 +79,16 @@ impl RemapCaches {
         self.original_positions.of_source(sm, source_idx)
     }
 
+    /// The end column of a range that goes to the end of `line`.
+    pub fn end_of_line_column(&mut self, sm: &SourceMap, source_idx: u32, line: u32) -> u32 {
+        let mark = if self.unresolved_ends { LINE_END_MARK } else { 0 };
+        self.original_line_end_column(sm, source_idx, line) | mark
+    }
+
     /// UTF-16 column that ends `line` of the original source, used to clamp
     /// istanbul's `column: Infinity` end. Resolved from `sourcesContent` when
     /// present, otherwise from the greatest original column mapped on that line.
-    pub fn original_line_end_column(&mut self, sm: &SourceMap, source_idx: u32, line: u32) -> u32 {
+    fn original_line_end_column(&mut self, sm: &SourceMap, source_idx: u32, line: u32) -> u32 {
         let content = usize::try_from(source_idx)
             .ok()
             .and_then(|source_idx| sm.sources_content.get(source_idx))

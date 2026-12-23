@@ -112,9 +112,11 @@ pub use wall_time::WallTimeStore;
 ///
 /// # Errors
 /// Returns [`io::Error`] if:
-///   * a coverage path is not a plain relative path, with kind `InvalidInput`
-///   * a component of `output_dir` is a symlink or is replaced by one while
-///     the report is being written, with kind `InvalidInput`
+///   * the path of a file in the report tree has a `..` segment or a Windows
+///     drive prefix, with kind `InvalidInput`
+///   * a directory of a page below `output_dir` is a symlink, or becomes one
+///     during the write, with kind `InvalidInput`. `output_dir` itself can be a
+///     symlink.
 ///   * creating a directory or writing a page fails
 pub fn write(
     coverage_map: &CoverageMap,

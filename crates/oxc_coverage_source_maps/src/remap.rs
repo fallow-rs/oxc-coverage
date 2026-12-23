@@ -10,6 +10,7 @@ use crate::{
     apply::{apply_source_map_single_result, apply_source_map_to_map},
     merge::fold_remap_result,
     options::{RemapOptions, SourceMaps},
+    sources::parse_source_map,
 };
 
 /// Remap a single `FileCoverage` to its original source.
@@ -20,7 +21,10 @@ use crate::{
 /// must use [`remap_coverage_to_map`].
 ///
 /// When the input map declares a `sourceRoot`, the sole resolved output path
-/// joins that root using `istanbul-lib-source-maps` semantics.
+/// joins that root using `istanbul-lib-source-maps` semantics. A source that
+/// starts with `./` or `../` resolves against the directory of
+/// `FileCoverage.path`, or against an absolute `sourceRoot`. Any other source stays
+/// as the map gives it.
 ///
 /// The returned coverage always satisfies the Istanbul merge invariant
 /// `keys(s) ⊆ keys(statementMap)` (and `f`/`fnMap`, `b`/`bT`/`branchMap`):
@@ -118,5 +122,5 @@ fn find_source_map<'a>(
         (None, SourceMaps::Loader(loader)) => loader(&coverage.path)?,
         (None, SourceMaps::Embedded | SourceMaps::Store(_)) => return None,
     };
-    SourceMap::from_json(&json).ok().map(Cow::Owned)
+    parse_source_map(&json).map(Cow::Owned)
 }

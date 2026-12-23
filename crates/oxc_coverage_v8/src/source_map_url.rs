@@ -4,28 +4,61 @@
 //! trailing directive comment. This module reads that comment and decodes the
 //! inline `data:application/json` form.
 
-const SOURCE_MAPPING_URL_PREFIX: &str = "//# sourceMappingURL=";
-
-fn is_line_terminator(ch: char) -> bool {
-    matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+/// The byte offset at which the last line of `text` starts.
+fn last_line_start(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|&(index, byte)| match byte {
+            b'\n' | b'\r' => true,
+            // U+2028 and U+2029 are `E2 80 A8` and `E2 80 A9` in UTF-8.
+            0xA8 | 0xA9 => bytes[..index].ends_with(&[0xE2, 0x80]),
+            _ => false,
+        })
+        .map_or(0, |(index, _)| index + 1)
 }
 
-/// The directive counts only on the last non-whitespace physical line, and a
-/// URL containing a quote character is rejected: a multi-line template literal
-/// whose closing line opens with the marker would otherwise parse as one.
+/// The URL in the text after `//` of a source map directive. V8 also reads the
+/// older `//@` form and any white space after the marker.
+fn source_mapping_url(comment: &str) -> Option<&str> {
+    let directive = comment.strip_prefix('#').or_else(|| comment.strip_prefix('@'))?;
+    Some(directive.trim_start().strip_prefix("sourceMappingURL=")?.trim_start())
+}
+
+/// Whether `text` has a character that can end a string, a template literal, or a
+/// block comment.
+fn can_end_enclosing_text(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(index, byte)| match byte {
+        b'\'' | b'"' | b'`' => true,
+        b'/' => bytes[..index].ends_with(b"*"),
+        _ => false,
+    })
+}
+
+/// Only blank lines and `//` comment lines can follow the directive, as in
+/// ECMA-426. webpack writes `//# sourceURL=` after it, and other tools write
+/// `//# debugId=`.
+///
+/// The text can also be inside a template literal, a string with continued lines,
+/// or a block comment. Its end is then on the line of the directive or on a line
+/// after it. See [`can_end_enclosing_text`].
 fn source_mapping_url_trailer(source: &str) -> Option<&str> {
-    let source = source.trim_end();
-    let line_start = source
-        .char_indices()
-        .rev()
-        .find_map(|(index, ch)| is_line_terminator(ch).then_some(index + ch.len_utf8()))
-        .unwrap_or(0);
-    let line = source.get(line_start..)?.trim_start();
-    let url = line.strip_prefix(SOURCE_MAPPING_URL_PREFIX)?.trim();
-    if url.is_empty() || url.chars().any(|ch| matches!(ch, '\'' | '"' | '`')) {
-        return None;
+    let mut rest = source;
+    loop {
+        rest = rest.trim_end();
+        let (before, line) = rest.split_at(last_line_start(rest));
+        let comment = line.trim_start().strip_prefix("//")?;
+        if let Some(url) = source_mapping_url(comment) {
+            return (!url.is_empty() && !can_end_enclosing_text(url)).then_some(url);
+        }
+        if can_end_enclosing_text(comment) {
+            return None;
+        }
+        rest = before;
     }
-    Some(url)
 }
 
 /// Read the URL of a trailing `//# sourceMappingURL=<url>` comment.

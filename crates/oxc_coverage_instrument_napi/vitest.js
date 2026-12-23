@@ -223,9 +223,11 @@ function createOxcInstrumenter(options) {
       _lastSourceMapJson = result.sourceMap || null;
       _coverageDirty = true;
       _sourceMapDirty = true;
+      // A file with `istanbul ignore file` has no source map. Without this
+      // reset, `lastSourceMap()` returns the map of the file before it.
+      _lastSourceMap = null;
 
-      // result.code is a Buffer (zero-copy from Rust); convert to string for
-      // istanbul-lib-instrument compatibility (instrumentSync must return string).
+      // `instrumentSync` of istanbul-lib-instrument returns a string.
       return result.code.toString();
     },
 

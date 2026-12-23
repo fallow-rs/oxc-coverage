@@ -287,8 +287,8 @@ pub struct InstrumentResult {
     /// Output source map JSON string (only present if `InstrumentOptions::source_map` is true).
     pub source_map: Option<String>,
     /// Unhandled pragma comments found during instrumentation.
-    /// Contains `/* istanbul ignore ... */` and `/* v8 ignore ... */` comments
-    /// that were not processed. Callers should decide whether to warn or error.
+    /// Contains `istanbul ignore`, `v8 ignore`, and `c8 ignore` comments that
+    /// the instrumenter did not process. Callers should decide whether to warn or error.
     pub unhandled_pragmas: Vec<UnhandledPragma>,
 }
 
@@ -759,7 +759,13 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
     let coverage_map = compose_coverage_map(coverage_map, options, prepared_input_source_map);
     // Serialize once and reuse it for the hash guard and the coverage data of
     // the setup.
-    let coverage_map_json = serialize_coverage_map(&coverage_map);
+    let resolved_map =
+        options.input_source_map.as_ref().is_some_and(|input| input.unresolved_ends).then(|| {
+            let mut resolved = coverage_map.clone();
+            resolved.resolve_ends();
+            resolved
+        });
+    let coverage_map_json = serialize_coverage_map(resolved_map.as_ref().unwrap_or(&coverage_map));
     let coverage_hash = djb31_hex(&coverage_map_json);
     let coverage_json = if may_need_template_escape(&coverage_map) {
         CoverageJson::new(&coverage_map_json)
@@ -1003,7 +1009,9 @@ fn prepare_input_source_map(
     }
     let remapper = oxc_coverage_source_maps::PositionRemapper::from_json(&input.json)?;
     Some(match range_ends {
-        Some(range_ends) => remapper.with_range_ends(range_ends),
+        Some(range_ends) => {
+            remapper.with_range_ends(range_ends).with_unresolved_ends(input.unresolved_ends)
+        }
         None => remapper,
     })
 }
@@ -1063,6 +1071,8 @@ pub struct V8CollectResult {
     /// The byte spans of the class member code that V8 runs in the class
     /// initializers.
     pub class_members: ClassMemberSpans,
+    /// The line index of the source.
+    pub lines: LineIndex,
 }
 
 /// Parse, scan pragmas, traverse the AST, and build the `FileCoverage` map
@@ -1083,12 +1093,16 @@ pub fn collect_for_v8_to_istanbul(
     let allocator = Allocator::default();
     let mut parsed = parse_program(&allocator, source, filename, options.source_type)?;
 
+    if !options.read_range_hints {
+        parsed.program.comments.retain(|comment| !PragmaMap::is_range_hint(comment, source));
+    }
     let (mut pragmas, _unhandled_pragmas) = PragmaMap::from_program(&parsed.program, source, false);
     if pragmas.ignore_file {
         return Ok(V8CollectResult {
             coverage_map: empty_coverage(filename),
             arm_body_byte_spans: BTreeMap::new(),
             class_members: ClassMemberSpans::default(),
+            lines: LineIndex::new(source),
         });
     }
 
@@ -1145,7 +1159,7 @@ pub fn collect_for_v8_to_istanbul(
     let lines = LineIndex::new(source);
     let mut coverage_map = file_coverage(filename, metadata, &lines);
     remove_vite_locations(&mut coverage_map, &lines, &vite_code);
-    Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members })
+    Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members, lines })
 }
 
 /// The start and the end of a span, each as a line and a column.

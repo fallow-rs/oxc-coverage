@@ -73,12 +73,17 @@ impl IgnoredLines {
         Self(BTreeMap::from([(path.to_string(), ranges)]))
     }
 
+    /// Whether `line` of the file `path` is an ignored line.
+    pub fn contains(&self, path: &str, line: u32) -> bool {
+        self.0.get(path).is_some_and(|ranges| is_in(ranges, line))
+    }
+
     /// Remove each entry that starts on an ignored line.
     pub fn remove_from(&self, coverage: &mut FileCoverage) {
         let Some(ranges) = self.0.get(&coverage.path) else {
             return;
         };
-        let ignored = |line: u32| ranges.iter().any(|&(first, last)| first <= line && line <= last);
+        let ignored = |line: u32| is_in(ranges, line);
 
         coverage.statement_map.retain(|_, loc| !ignored(loc.start.line));
         coverage
@@ -98,6 +103,10 @@ impl IgnoredLines {
         });
         coverage.prune_orphan_counters();
     }
+}
+
+fn is_in(ranges: &[(u32, u32)], line: u32) -> bool {
+    ranges.iter().any(|&(first, last)| first <= line && line <= last)
 }
 
 fn ignored_ranges(text: &str, hints: LineHints) -> Vec<(u32, u32)> {
@@ -128,11 +137,11 @@ fn hint(line: &str, hints: LineHints) -> Option<Hint> {
         if !has_spaces || !hints.tools().iter().any(|name| tool.ends_with(name)) {
             return None;
         }
-        if kind.starts_with("start") {
-            return Some(Hint::Start);
-        }
-        if kind.starts_with("stop") {
-            return Some(Hint::Stop);
+        let end = kind.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        match &kind[..end.unwrap_or(kind.len())] {
+            "start" => return Some(Hint::Start),
+            "stop" => return Some(Hint::Stop),
+            _ => {}
         }
         if matches!(hints, LineHints::Istanbul) {
             return None;
@@ -152,6 +161,13 @@ mod tests {
         let text = "a\n/* istanbul ignore start */\nb\n/* istanbul ignore stop */\nc\n\
                     // istanbul ignore start -- reason\nd";
         assert_eq!(ignored_ranges(text, LineHints::Istanbul), [(2, 4), (6, u32::MAX)]);
+    }
+
+    #[test]
+    fn a_longer_word_is_not_a_range_comment() {
+        let text = "// v8 ignore starting\na\n// v8 ignore start\nb\n// v8 ignore stop_1\nc\n\
+                    // v8 ignore stop\nd";
+        assert_eq!(ignored_ranges(text, LineHints::V8), [(3, 7)]);
     }
 
     #[test]

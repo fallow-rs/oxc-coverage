@@ -1,4 +1,5 @@
 import { TraceMap, type EncodedSourceMap } from '@jridgewell/trace-mapping';
+import { instrument } from 'oxc-coverage-instrument';
 import { createOxcInstrumenter } from 'oxc-coverage-instrument/vitest';
 import type { RawSourceMap } from 'source-map-js';
 
@@ -94,3 +95,13 @@ export const checkVitestDeclaration = (): void => {
     fileCoverageAfter,
   ];
 };
+
+// The declarations of the package export ambient const enums. A project with
+// `isolatedModules` cannot read their members, so the options accept strings.
+export const checkStringOptions = (): string[] => [
+  instrument('a;', 'a.js', { compat: 'istanbul', sourceType: 'module' }).code,
+  // @ts-expect-error The binding rejects an unknown profile.
+  instrument('a;', 'a.js', { compat: 'default' }).code,
+  // @ts-expect-error The binding rejects an unknown source type.
+  instrument('a;', 'a.js', { sourceType: 'commonJs' }).code,
+];

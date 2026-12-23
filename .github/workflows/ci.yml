@@ -36,9 +36,15 @@ jobs:
           components: clippy, rustfmt
           cache-key: check-${{ matrix.os }}
 
-      - name: Verification runner self-test
+      # The wall-time tests run `using` declarations. The Node.js version of the
+      # Windows runner does not parse them.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Test the helper scripts
         if: runner.os == 'Linux'
-        run: ./scripts/check.sh self-test
+        run: ./scripts/check.sh script-tests
 
       - name: Check experimental AST API
         if: runner.os == 'Linux'

@@ -8,9 +8,9 @@ use srcmap_sourcemap::SourceMap;
 use crate::{
     apply::{apply_source_map_single_result_with_caches, apply_source_map_to_map_with_caches},
     context::{RemapCaches, RemapContext},
-    get_mapping::{get_mapped_location_cached, get_mapping_location_cached},
+    get_mapping::{get_mapped_location_cached, get_mapped_start, get_mapping_location_cached},
     options::{RangeEnds, RemapOptions},
-    sources::has_resolved_source,
+    sources::{has_resolved_source, parse_source_map, resolve_source_path},
 };
 
 /// A prepared, parsed `inputSourceMap` with reusable lookup caches.
@@ -36,7 +36,7 @@ impl PositionRemapper {
     /// `sources` entries resolves to a path.
     #[must_use]
     pub fn from_json(input_sm_json: &str) -> Option<Self> {
-        let sm = SourceMap::from_json(input_sm_json).ok()?;
+        let sm = parse_source_map(input_sm_json)?;
         if !has_resolved_source(&sm) {
             return None;
         }
@@ -46,7 +46,29 @@ impl PositionRemapper {
     /// Resolve range ends with `range_ends` in every lookup of this remapper.
     #[must_use]
     pub fn with_range_ends(mut self, range_ends: RangeEnds) -> Self {
-        self.caches = RefCell::new(RemapCaches::new(range_ends));
+        let unresolved_ends = self.caches.get_mut().unresolved_ends;
+        self.caches = RefCell::new(RemapCaches::new(range_ends, unresolved_ends));
+        self
+    }
+
+    /// Whether a range end that Istanbul cannot resolve stays unresolved. The
+    /// default is `false`: the end gets the nearest valid position.
+    ///
+    /// - Istanbul has the column `Infinity` for a range that goes to the end of
+    ///   its line. The end column gets the [`LINE_END_MARK`].
+    /// - Istanbul has the line `null` for an empty range without a next token.
+    ///   The end gets the unknown line `0`.
+    ///
+    /// Use it when the coverage of two source maps is merged with
+    /// [`merge_file_coverage`] after the remap, because the merge compares these
+    /// ends. Call [`FileCoverage::resolve_ends`] after the merge.
+    ///
+    /// [`merge_file_coverage`]: oxc_coverage_types::merge_file_coverage
+    /// [`LINE_END_MARK`]: oxc_coverage_types::LINE_END_MARK
+    #[must_use]
+    pub fn with_unresolved_ends(mut self, unresolved_ends: bool) -> Self {
+        let range_ends = self.caches.get_mut().range_ends;
+        self.caches = RefCell::new(RemapCaches::new(range_ends, unresolved_ends));
         self
     }
 
@@ -87,6 +109,23 @@ impl PositionRemapper {
         let mut caches = self.caches.borrow_mut();
         let mut ctx = RemapContext::new(&self.sm, &mut caches);
         get_mapped_location_cached(&mut ctx, loc).map(|mapped| (mapped.source, mapped.location))
+    }
+
+    /// The original file and the original line at which `loc` starts, or `None`
+    /// when the start or the end of `loc` has no mapping. `generated_path` is
+    /// the path of the generated file.
+    ///
+    /// The start and the end can be in different files. For such a range,
+    /// [`Self::remap_location`] gives `None`.
+    #[must_use]
+    pub fn mapped_start(&self, loc: &Location, generated_path: &str) -> Option<(String, u32)> {
+        if loc.start.line == 0 || loc.end.line == 0 {
+            return None;
+        }
+        let mut caches = self.caches.borrow_mut();
+        let mut ctx = RemapContext::new(&self.sm, &mut caches);
+        let (source, line) = get_mapped_start(&mut ctx, loc)?;
+        Some((resolve_source_path(&self.sm, source, generated_path)?, line))
     }
 
     /// Remap one coverage object through this already parsed source map.
@@ -138,12 +177,12 @@ pub fn finalize_generated_source_map(
     prepared_input: Option<&PositionRemapper>,
     input_source_map_json: Option<&str>,
 ) -> String {
-    let Ok(output_sm) = SourceMap::from_json(output_json) else {
+    let Some(output_sm) = parse_source_map(output_json) else {
         return output_json.to_string();
     };
 
     let parsed_input = if prepared_input.is_none() {
-        input_source_map_json.and_then(|json| SourceMap::from_json(json).ok())
+        input_source_map_json.and_then(parse_source_map)
     } else {
         None
     };
