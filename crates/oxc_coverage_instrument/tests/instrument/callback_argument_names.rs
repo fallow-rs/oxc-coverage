@@ -17,7 +17,7 @@ fn names(source: &str, name_callbacks: bool) -> Vec<String> {
 
 #[test]
 fn default_leaves_callback_arguments_anonymous() {
-    // Off by default: byte-identical to istanbul for a plain callback.
+    // Off by default: a plain callback keeps the anonymous name of istanbul.
     let got = names("arr.map((x) => x + 1);", false);
     assert_eq!(got.len(), 1);
     assert!(

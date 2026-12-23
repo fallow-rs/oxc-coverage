@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Byte-for-byte parity check between the native and currently-built WASM napi
-// binding.
+// Parity check between the native and currently-built WASM napi binding. It
+// compares the JSON text of the parsed coverage maps.
 //
 // Runs on every PR so drift between the two backends (e.g. a
 // `cfg(target_arch = "wasm32")` branch that silently changes output shape)
 // fails CI immediately.
 //
 // Modes:
-//   --dump        : instrument every conformance fixture, print a single JSON
+//   --dump        : instrument every `.js` conformance fixture, print a single JSON
 //                   object `{ fixturePath: coverageMap }` to stdout. The mode
 //                   of the loaded binding is determined by whether the
 //                   NAPI_RS_FORCE_WASI env var is set in the parent.
@@ -99,7 +99,7 @@ const diff = () => {
     process.exit(1);
   }
 
-  console.log(`native vs ${wasmVariant} parity OK: ${fixtures.size} fixtures byte-identical across both bindings`);
+  console.log(`native vs ${wasmVariant} parity OK: ${fixtures.size} fixtures with equal coverage maps across both bindings`);
 };
 
 if (isDumpMode) {

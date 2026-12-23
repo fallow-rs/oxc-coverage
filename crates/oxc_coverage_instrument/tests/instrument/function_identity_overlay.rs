@@ -18,7 +18,7 @@ fn overlay_absent_by_default() {
     let result = instrument(src, "app.js", &InstrumentOptions::default()).expect("instrument");
     assert!(
         result.coverage_map.x_fallow_function_map.is_none(),
-        "default output must not carry the overlay; Istanbul consumers see byte-identical shape"
+        "default output must not carry the overlay"
     );
     assert!(
         !result.coverage_map_json().contains("x_fallow_functionMap"),

@@ -167,7 +167,8 @@ consumer that only needs the default path can depend on that one crate.
 
 ## Core Coverage and Extensions
 
-The workspace has two goals, and neither goal pays for the other.
+The workspace has two goals. The core build of the instrumenter does not reach
+the dependencies of the extensions, and its binary has no extension text.
 
 - **Core coverage** is the Istanbul and V8 pipeline: instrumentation, the data
   model, source-map remapping, V8 conversion, coverage merging, and the
@@ -197,23 +198,27 @@ Each distribution selects its features:
 
 Four rules keep the boundary.
 
-1. **One gate for each optional part.** The code of an extension or of the
-   strip pass is in one module, and one `cfg` attribute gates that module:
-   `src/function_identity.rs`, `src/wall_time.rs`, and `src/typescript.rs`.
+1. **One gated module for each optional part.** The work of an extension or of
+   the strip pass is in one module, and one `cfg` attribute gates that module:
+   `src/function_identity.rs`, `src/wall_time.rs`, and `src/typescript.rs`. The
+   host files `src/instrument.rs` and `src/adapter.rs` have more `cfg(feature)`
+   call sites. They gate the option fields, the builder methods, and the code
+   that connects a module to the pipeline.
 2. **No extension code in the transform kernel.** `oxc_coverage_transform` has
    no Cargo feature for an extension and no extension text. The kernel calls a
    `TransformHooks` value, and `src/adapter.rs` passes the calls to the
    wall-time module through `WallTimePass`. `src/instrument.rs` uses
    `wall_time_hooks`. A core build compiles `src/wall_time_disabled.rs` in place
    of `src/wall_time.rs`. That file has the same items with empty bodies. The
-   callers thus have no `cfg` attribute, and a core build has no wall-time
-   field, branch, or helper text.
+   calls to the wall-time module thus have no `cfg` attribute, and a core build
+   has no wall-time option, branch, or helper text.
 3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
    not depend on `oxc_coverage_reports`, so a Fallow consumer of the
    instrumenter does not build a reporter. `oxc_coverage_reports` has no default
    feature. Its `html` feature adds the HTML reporter and the use of
    `oxc_coverage_source_maps`. Its `highlight` feature adds the syntax
-   highlighter to that reporter.
+   highlighter to that reporter. The wall-time view of the HTML reporter has no
+   gate of its own: each build with the `html` feature contains it.
 4. **The data model has no gate.** `FileCoverage::x_fallow_function_map` and
    `FunctionIdentity` are always in `oxc_coverage_types`. The field has no
    dependency. A feature that adds a public field breaks each `FileCoverage`
@@ -223,10 +228,11 @@ Four rules keep the boundary.
    aligned with `fnMap`. For coverage without an overlay, that code does one
    `Option` check for each function and no allocation.
 
-`./scripts/check.sh feature-matrix` enforces the rules. It tests and lints the
-core build, the default build, the core build with `ast-api`, and the default
-build with `fallow` and `ast-api`. It lints the core build with each extension alone. The `codspeed`
-feature is not in the matrix: its benchmark target runs only under
+`./scripts/check.sh feature-matrix` checks the dependencies and the binary text.
+It does not check where the code is. It tests and lints the core build, the
+default build, the core build with `ast-api`, and the default build with
+`fallow` and `ast-api`. It lints the core build with each extension alone. The
+`codspeed` feature is not in the matrix: its benchmark target runs only under
 `cargo codspeed`. It then runs `scripts/check-feature-boundaries.mjs`, which
 does three checks:
 
@@ -262,14 +268,16 @@ hashbangs, directive prologues, binding collisions, class fields, stripped
 TypeScript, and edge cases. The corpus lives in
 `crates/oxc_coverage_instrument/tests/conformance/`. The suite asserts that
 statement, function, and branch counts match exactly, that branch types and
-per-branch location counts match, that the JSON field set matches, and that the
-instrumented output re-parses as valid JavaScript.
+per-branch location counts match, that the JSON has the required Istanbul fields,
+and that the instrumented output re-parses as valid JavaScript.
 
-CI also runs a blocking byte-for-byte diff over the same corpus under the strict
-Istanbul compatibility profile, without divergence filters. A separate gate
-compares the default profile with that strict shape and permits only documented
-name, method-span, synthetic-else, logical-assignment, and optional-chain
-extensions. The default Oxc extensions are enumerated in
+CI also compares the coverage maps of both tools over the same corpus under the
+strict Istanbul compatibility profile, without divergence filters. The `path`,
+location, name, type, and initial counter fields must be equal. The check does
+not compare the instrumented code. A separate gate compares the default profile
+with that strict shape and permits only documented name, method-span,
+synthetic-else, logical-assignment, and optional-chain extensions. The default
+Oxc extensions are enumerated in
 [the instrumenter's README](crates/oxc_coverage_instrument/README.md#differences-from-istanbul-lib-instrument),
 and `scripts/istanbul-diff.mjs` is the tool that enforces profile parity.
 
@@ -296,8 +304,9 @@ assumption.
 `istanbul-lib-instrument`, `babel-plugin-istanbul`, and
 `swc-plugin-coverage-instrument` on five pinned library builds (React, lodash,
 Vue, D3, three.js), reporting the median of several runs per file. The Node.js
-table runs every tool in one process, so the numbers are comparable; a second
-table times the native CLI, which pays process startup on top.
+table runs each tool in its own Node.js process and starts the timer inside that
+process, so the numbers do not include process startup. A second table times the
+native CLI, which pays process startup on top.
 
 The script downloads the pinned library builds but installs the current release
 of each competing instrumenter, so results are only meaningful alongside the

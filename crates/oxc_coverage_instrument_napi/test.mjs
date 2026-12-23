@@ -1654,7 +1654,7 @@ function runInstrumented(result, filename, callExpression) {
 // Test: functionIdentityOverlay surfaces a stable fallow:fn:<hex> per
 // function under the x_fallow_functionMap key on the parsed coverage map,
 // keyed by the same ids as fnMap. Default (option off) must NOT include the
-// key; standard Istanbul consumers see byte-identical shape.
+// key.
 {
   const src = 'function add(a, b) { return a + b; }\nfunction sub(a, b) { return a - b; }\n';
 
@@ -2255,15 +2255,15 @@ globalThis.__result = {
   console.log('  [PASS] createOxcInstrumenter forwards/validates ifConsequentLocation');
 }
 
-// Test: istanbul-lib-source-maps getMapping byte-parity (issue #111)
+// Test: istanbul-lib-source-maps getMapping span parity (issue #111)
 //
-// The remap path now resolves surviving positions through an istanbul
+// The remap path resolves surviving positions through an istanbul
 // `getMapping`-equivalent range remap (start = greatest-lower-bound, end = next
 // original segment or end-of-line) instead of a direct per-position lookup. This
 // harness instruments a fixture, embeds a known input source map, and remaps it
 // through BOTH `istanbul-lib-source-maps@5`'s `createSourceMapStore().transformCoverage`
 // AND our `remapCoverageMap(..., { dropUnmapped: true })`, then asserts the
-// surviving spans are byte-for-byte equal. It is the only check that catches the
+// sets of surviving spans are equal. It is the only check that catches the
 // exact-match-vs-least-upper-bound gap in the next-segment reverse lookup.
 {
   // istanbul-lib-coverage / -source-maps are CommonJS: named exports surface on
@@ -2557,7 +2557,7 @@ globalThis.__result = {
     );
   }
 
-  console.log('  [PASS] istanbul-lib-source-maps getMapping byte-parity (issue #111)');
+  console.log('  [PASS] istanbul-lib-source-maps getMapping span parity (issue #111)');
 }
 
 // Test: inline `export const fn = () => {}` counts its declaration statement

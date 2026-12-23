@@ -62,8 +62,8 @@ The Fallow extensions are behind the `function-identity` and `wall-time`
 features. A workspace command such as `cargo test --workspace` enables both,
 because the CLI and the binding do. Only the feature matrix compiles the core
 build, the default build, each extension alone, `ast-api` without the default
-feature, and `fallow` with `ast-api`. It also proves that no build reaches code
-of the other side:
+feature, and `fallow` with `ast-api`. It also proves that the core build does not
+reach an extension dependency and that its binary has no extension text:
 
 ```sh
 ./scripts/check.sh feature-matrix
@@ -129,7 +129,7 @@ cargo insta review
 `cargo insta test -p oxc_coverage_instrument` runs the suite and collects the
 pending snapshots in one step.
 
-## Byte-for-byte istanbul parity
+## Coverage-map parity with Istanbul
 
 The count-based Rust tests miss span-level and counter-shape drift. The blocking
 CI check that catches it is a leaf-by-leaf diff of the emitted coverage map

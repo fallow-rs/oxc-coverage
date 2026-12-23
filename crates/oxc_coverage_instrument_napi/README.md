@@ -501,8 +501,9 @@ first when the map carries an `inputSourceMap`.
 ## Architecture
 
 The package is a napi-rs binding over `oxc_coverage_instrument` and
-`oxc_coverage_reports`; all instrumentation, remapping, conversion, and reporting
-logic lives in Rust, and the JavaScript layer only marshals options and JSON.
+`oxc_coverage_reports`. The instrumentation, remapping, conversion, and reporters
+of the binding are Rust code. The integrations for Vitest, Babel, and Karma are
+JavaScript code on top of the binding.
 Coverage maps cross the boundary as JSON strings rather than as object graphs,
 which keeps one serialization format between the native and WebAssembly bindings.
 
@@ -526,8 +527,8 @@ binary is available, or explicitly through `NAPI_RS_FORCE_WASI`.
 | StackBlitz / WebContainer | partial | Newer WebContainer images load the wasm binding; older ones may fall through. Live smoke tracked in [#88](https://github.com/fallow-rs/oxc-coverage/issues/88). |
 
 `examples/wasm-node/` is an end-to-end Node smoke exercising native and WASM.
-`examples/cloudflare-workers/` compares Worker `FileCoverage` with native output
-byte for byte, without credentials.
+`examples/cloudflare-workers/` checks that the parsed `FileCoverage` of the Worker
+equals the native one, without credentials.
 
 `NAPI_RS_FORCE_WASI` opts out of the native binding even when one is available.
 Set it to `1` to prefer WASM and fall back to native if the WASM binding cannot

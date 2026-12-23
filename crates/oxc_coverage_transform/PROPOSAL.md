@@ -70,7 +70,8 @@ calls `insert_coverage_setup` with the serialized coverage data.
 ## Options
 
 These options change which counters exist, so they belong to the transform:
-`report_logic`, `track_optional_chain`, `istanbul_compat`,
+`report_logic`, `track_optional_chain`, `track_logical_assignment`,
+`istanbul_compat`,
 `ignore_class_methods`, `name_callback_arguments`, `if_consequent_location`,
 `record_private_methods`, `record_arm_bodies`.
 
@@ -92,9 +93,10 @@ tree.
 
 Inside Oxc, the kernel follows the Oxc version and has no separate stability
 promise. This repository keeps the Istanbul conformance suite as the contract:
-the strict profile must match `istanbul-lib-instrument` byte for byte on the
-shared corpus. After the move, this repository depends on the Oxc crate and
-keeps only the adapter in `crates/oxc_coverage_instrument/src/adapter.rs`.
+the coverage-map fields of the strict profile must equal those of
+`istanbul-lib-instrument` on the shared corpus. After the move, this repository
+depends on the Oxc crate and keeps only the adapter in
+`crates/oxc_coverage_instrument/src/adapter.rs`.
 
 ## A bundler host
 

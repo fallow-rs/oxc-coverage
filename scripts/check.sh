@@ -32,7 +32,7 @@ version-sync            primitive    Internal version pins
 napi-test               primitive    Native Node binding tests
 wasi-shim-test          primitive    Generated WASI shim patch behavior
 browser-loader-test     primitive    Browser loader package selection
-istanbul-diff-strict    primitive    Strict Istanbul byte-for-byte comparison
+istanbul-diff-strict    primitive    Strict Istanbul coverage-map comparison
 istanbul-diff-default   primitive    Default profile documented-delta comparison
 istanbul-diff           aggregate    Both coverage profile comparisons
 prepare-package-surface preparation  Build generated WASI package artifacts
