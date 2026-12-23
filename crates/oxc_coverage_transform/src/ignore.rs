@@ -76,12 +76,13 @@ pub fn enclosing_destructure_property_pragma(ctx: &TraverseCtx<'_, CoverageState
 /// Under `istanbul_compat`, only a pragma before the `case` keyword ignores
 /// the case. Babel attaches a pragma after `case x:` to the first consequent
 /// statement. The default profile also ignores the case for that pragma.
+///
+/// An ignored range that starts after `case x:` ignores only the statements in
+/// it. The case itself starts before the range.
 pub fn is_ignored_case(case: &SwitchCase, pragmas: &PragmaMap, istanbul_compat: bool) -> bool {
     pragmas.get(case.span.start) == Some(IgnoreType::Next)
         || (!istanbul_compat
-            && case.consequent.first().is_some_and(|stmt| {
-                pragmas.get_by_offset(stmt.span().start) == Some(IgnoreType::Next)
-            }))
+            && case.consequent.first().is_some_and(|stmt| pragmas.has_next_hint(stmt.span().start)))
 }
 
 pub fn jsx_attribute_ignored(attr: &JSXAttribute, pragmas: &PragmaMap, skip_next: bool) -> bool {
