@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,6 +88,17 @@ assertPrepublishOrder(prepublish);
 assert.throws(
   () => assertPrepublishOrder(`${packageNpmCiCommand}\n${versionSyncCommand}`),
   /release workflow must run version-sync before package-local npm ci/,
+);
+const tagRuleStep = [
+  '      - name: Require the tag of the workspace version',
+  '        env:',
+  '          RELEASE_REF: ${{ github.ref }}',
+  '        run: ./scripts/version.py check --tag "${RELEASE_REF#refs/tags/}"',
+  '',
+].join('\n');
+assert.ok(
+  prepublish.includes(tagRuleStep),
+  'release workflow prepublish must fail when the tag is not the workspace version',
 );
 assert.match(build, /^\s{4}needs: prepublish$/m);
 assert.match(publishCrate, /^\s{4}needs: build$/m);
@@ -224,6 +236,69 @@ const extractRunBlocks = (yamlText) => {
   return runs;
 };
 
+// The publish step is a loop, so run it against a cargo stub that fails for one crate.
+const publishSteps = extractRunBlocks(publishCrate).filter(({ command }) =>
+  /\bcargo\s+publish\b/.test(command),
+);
+assert.equal(publishSteps.length, 1, 'release workflow must have one crates.io publish step');
+const publishOrder = [
+  'oxc_coverage_transform',
+  'oxc_coverage_types',
+  'oxc_coverage_source_maps',
+  'oxc_coverage_v8',
+  'oxc_coverage_reports',
+  'oxc_coverage_instrument',
+];
+const publishList = publishCrate.match(/^ {10}CRATES: >-\n((?: {12}\w+\n)+)/m);
+assert.deepEqual(publishList?.[1].trim().split(/\s+/), publishOrder);
+
+const runPublishStep = (failingCrate, message) => {
+  const bin = mkdtempSync(join(tmpdir(), 'oxc-publish-step-'));
+  try {
+    writeFileSync(
+      join(bin, 'cargo'),
+      `#!/bin/sh
+echo "$*" >> "$CARGO_CALLS"
+[ "$3" = "$FAILING_CRATE" ] || exit 0
+echo "$FAILURE" >&2
+exit 101
+`,
+      { mode: 0o755 },
+    );
+    const calls = join(bin, 'calls');
+    const result = spawnSync('bash', ['-c', publishSteps[0].command], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        CARGO_CALLS: calls,
+        CRATES: publishOrder.join(' '),
+        FAILING_CRATE: failingCrate,
+        FAILURE: message,
+      },
+    });
+    const published = readFileSync(calls, 'utf8')
+      .trim()
+      .split('\n')
+      .map((call) => call.match(/^publish -p (\w+) --allow-dirty --no-verify$/)?.[1]);
+    return { status: result.status, output: result.stdout, published };
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+};
+for (const message of [
+  'error: crate oxc_coverage_types@0.23.0 already exists on crates.io index',
+  'the remote server responded with an error: crate version `0.23.0` is already uploaded',
+]) {
+  const { status, output, published } = runPublishStep('oxc_coverage_types', message);
+  assert.equal(status, 0, 'an existing crate version must not fail the release');
+  assert.match(output, /::notice::oxc_coverage_types already published/);
+  assert.deepEqual(published, publishOrder);
+}
+const failedPublish = runPublishStep('oxc_coverage_v8', 'error: 403 Forbidden');
+assert.notEqual(failedPublish.status, 0, 'any other publish error must fail the release');
+assert.match(failedPublish.output, /403 Forbidden[\s\S]*::error::oxc_coverage_v8 publish failed/);
+assert.deepEqual(failedPublish.published, publishOrder.slice(0, 4));
+
 const cratesDir = join(root, 'crates');
 const workspaceCrates = readdirSync(cratesDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(join(cratesDir, entry.name, 'Cargo.toml')))
@@ -337,14 +412,14 @@ const assertWorkflowTestTargetsExist = (workflowName, yamlText) => {
     }
 
     for (const match of command.matchAll(
-      /(?:^|[\s;&|()])(?:"((?:\.\.?\/)+scripts\/[^"]+\.sh)"|'((?:\.\.?\/)+scripts\/[^']+\.sh)'|((?:\.\.?\/)+scripts\/[A-Za-z0-9_./-]+\.sh))(?:\s+([A-Za-z0-9_-]+))?/g,
+      /(?:^|[\s;&|()])(?:"((?:\.\.?\/)+scripts\/[^"]+\.(?:sh|py))"|'((?:\.\.?\/)+scripts\/[^']+\.(?:sh|py))'|((?:\.\.?\/)+scripts\/[A-Za-z0-9_./-]+\.(?:sh|py)))(?:\s+([A-Za-z0-9_-]+))?/g,
     )) {
       const script = match[1] ?? match[2] ?? match[3];
       const arg = match[4];
       const scriptPath = resolve(baseDir, script);
       assert.ok(
         existsSync(scriptPath),
-        `${workflowName} references missing shell script ${script} (resolved to ${scriptPath})`,
+        `${workflowName} references missing script ${script} (resolved to ${scriptPath})`,
       );
       if (scriptPath === checkShPath && arg && !arg.startsWith('-')) {
         assert.ok(
@@ -410,7 +485,7 @@ assert.throws(
 );
 assert.throws(
   () => assertWorkflowTestTargetsExist('synthetic.yml', 'jobs:\n  t:\n    steps:\n      - run: ./scripts/missing.sh\n'),
-  /missing shell script/,
+  /missing script/,
 );
 assert.throws(
   () => assertWorkflowTestTargetsExist('synthetic.yml', 'jobs:\n  t:\n    steps:\n      - run: ./scripts/check.sh no-such-profile\n'),

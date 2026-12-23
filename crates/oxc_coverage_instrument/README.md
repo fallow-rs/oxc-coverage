@@ -177,7 +177,7 @@ from text and the function rebuilds the scoping one time.
 
 ```toml
 [dependencies]
-oxc_coverage_instrument = { version = "0.22", features = ["ast-api"] }
+oxc_coverage_instrument = { version = "0.23", features = ["ast-api"] }
 ```
 
 #### Migration from `0.22`

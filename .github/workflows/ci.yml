@@ -158,9 +158,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-      # Deterministic, no network: every internal version pin must equal the
-      # dependency crate's local version, and every publishable crate must be
-      # in the release-npm.yml publish-crate job. npm targets, platform
+      # Deterministic, no network: every crate and npm manifest must have the
+      # workspace version, and every publishable crate must be in the publish
+      # list of release-npm.yml, in dependency order. npm targets, platform
       # manifests, optional dependencies, pack specs, and release targets must
       # also agree before a release.
       - run: ./scripts/check.sh version-sync

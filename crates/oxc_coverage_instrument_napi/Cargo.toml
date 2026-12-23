@@ -1,6 +1,6 @@
 [package]
 name = "oxc_coverage_instrument_napi"
-version = "0.2.0"
+version.workspace = true
 authors.workspace = true
 edition.workspace = true
 description = "Node.js bindings for oxc-coverage-instrument"

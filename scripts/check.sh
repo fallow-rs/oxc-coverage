@@ -28,7 +28,7 @@ rust-doc                primitive    Documentation warnings
 ast-api                 aggregate    Experimental AST API tests, lint, and docs
 feature-matrix          aggregate    Core, default and extension feature sets, and their boundaries
 typos                   primitive    Repository spelling
-version-sync            primitive    Internal version pins
+version-sync            primitive    One version in every manifest, and release topology
 napi-test               primitive    Native Node binding tests
 wasi-shim-test          primitive    Generated WASI shim patch behavior
 browser-loader-test     primitive    Browser loader package selection
@@ -270,10 +270,10 @@ run_typos() {
 run_version_sync() {
   require_python_311
   require_tool node "Install Node.js 26."
-  echo "[check:version-sync] ./scripts/check-version-sync.sh --mode=pins"
-  ./scripts/check-version-sync.sh --mode=pins
-  echo "[check:version-sync] node scripts/check-version-sync.test.mjs"
-  node scripts/check-version-sync.test.mjs
+  echo "[check:version-sync] ./scripts/version.py check"
+  ./scripts/version.py check
+  echo "[check:version-sync] node scripts/version.test.mjs"
+  node scripts/version.test.mjs
   echo "[check:version-sync] node scripts/release-workflow-policy.test.mjs"
   node scripts/release-workflow-policy.test.mjs
   echo "[check:version-sync] node scripts/npm-pack-surface-check.mjs --metadata-only"

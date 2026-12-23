@@ -688,6 +688,7 @@ assert_contains "$TMP/all-local-body.log" "run_feature_matrix"
 assert_contains "$TMP/all-local-body.log" "run_real_world_gates"
 
 sed -n '/^run_version_sync() {$/,/^}$/p' "$CHECK" >"$TMP/version-sync-body.log"
+assert_contains "$TMP/version-sync-body.log" "./scripts/version.py check"
 assert_contains \
   "$TMP/version-sync-body.log" \
   "node scripts/npm-pack-surface-check.mjs --metadata-only"
