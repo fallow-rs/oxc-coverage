@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797988432795,
+  "lastUpdate": 1797989458651,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "2a57a92feff7df2ba8798f6971849a7d637faaca",
-          "message": "chore: release v0.10.1",
-          "timestamp": "2026-07-01T16:33:33+02:00",
-          "tree_id": "3f8daf3aba3776572a2828043d35111ba1b2d54c",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/2a57a92feff7df2ba8798f6971849a7d637faaca"
-        },
-        "date": 1782916629560,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 87046616,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2994,6 +2965,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/2f28d44b0ed60c4189b19bada16fa348a2001f5b"
         },
         "date": 1797988432062,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110923592,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43218808,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49268976,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f909bc82255d536c283805c9669debf7bee6d3df",
+          "message": "docs: make each doc say what the code does (#423)\n\n* refactor(transform): make the source_text module private\n\nNo crate outside oxc_coverage_transform uses the module. Its one function is\nan internal helper of the ignore-hint reader.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* chore: remove the justfile\n\nscripts/check.sh is the task runner of the repository. Each check recipe of\nthe justfile called one of its profiles.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* chore: remove the redundant package homepage key\n\nCargo warns that package.homepage is redundant with package.repository in each\ncrate. Both keys had the same URL.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* docs: state what the parity checks and the feature matrix prove\n\nThe Istanbul parity check compares the coverage-map fields, not bytes and\nnot the instrumented code. The feature matrix proves that the core build\ndoes not reach the extension dependencies and that its binary has no\nextension text. The docs now name the extension code outside the gated\nmodules.\n\nCorrect the Oxc version, the re-exports of the instrumenter, and the\ndescription of the remapped overlay in the same files.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* docs: correct the remap and instrument API docs\n\n- `SourceMaps` is not `Send` and not `Sync`.\n- `remap_coverage_to_map` returns only the sources with surviving coverage.\n  It returns an empty map when no coverage survives.\n- `remap_coverage_map` sets the path of a pass-through entry to its key and\n  removes function identities without a function.\n- The N-API `instrument` docs do not list an error that no code returns.\n- The function identity comes from the path, the name, and the start line.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* docs: correct the contributor guide, script list and zizmor comments\n\n- The clone directory is `oxc-coverage`, and CI does not run `actionlint`.\n- The zizmor comments describe trusted publishing, the cargo cache, and the\n  npm version check of `release-npm.yml`. No rule changes.\n- The script list has a row for each helper script.\n- The Node.js benchmark table runs each tool in its own process.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T01:27:50Z",
+          "tree_id": "7eda7ff9a2140257c62007e20a2960743225fe52",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/f909bc82255d536c283805c9669debf7bee6d3df"
+        },
+        "date": 1797989458152,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
