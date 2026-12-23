@@ -21,7 +21,7 @@
 //!   `oxc-coverage-instrument report --format html --root /repo COVERAGE.json --output-dir coverage/`
 
 use std::{
-    env, fs,
+    env, fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -640,7 +640,7 @@ fn apply_fail_under(root: &ReportNode, fail_under: Option<f64>) -> ExitCode {
 
 fn print_coverage_map(result: &InstrumentResult) -> ExitCode {
     match serde_json::to_string_pretty(&result.coverage_map) {
-        Ok(json) => write_stdout(&format!("{json}\n")).err().unwrap_or(ExitCode::SUCCESS),
+        Ok(json) => write_stdout(format_args!("{json}\n")).err().unwrap_or(ExitCode::SUCCESS),
         Err(e) => {
             diagnostic!("error: failed to serialize coverage map: {e}");
             ExitCode::FAILURE
@@ -653,7 +653,7 @@ fn write_outputs(cli: &InstrumentArgs, result: &InstrumentResult) -> ExitCode {
         if let Err(code) = write_code_and_map(path, &cli.filename, result) {
             return code;
         }
-    } else if let Err(code) = write_stdout(&result.code) {
+    } else if let Err(code) = write_stdout(format_args!("{}", result.code)) {
         return code;
     }
 
@@ -711,16 +711,16 @@ fn write_or_print_source_map(output_file: Option<&str>, sm: &str) -> Result<(), 
 
 /// Write `text` to stdout. The flush reports the error of a write that stdout
 /// still buffers, which is otherwise lost at the exit of the process.
-fn write_stdout(text: &str) -> Result<(), ExitCode> {
+fn write_stdout(text: fmt::Arguments<'_>) -> Result<(), ExitCode> {
     let mut stdout = io::stdout().lock();
-    stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()).map_err(|e| {
+    stdout.write_fmt(text).and_then(|()| stdout.flush()).map_err(|e| {
         diagnostic!("error: cannot write to stdout: {e}");
         ExitCode::FAILURE
     })
 }
 
 fn print_version() -> Result<(), ExitCode> {
-    write_stdout(&format!("oxc-coverage-instrument {}\n", env!("CARGO_PKG_VERSION")))
+    write_stdout(format_args!("oxc-coverage-instrument {}\n", env!("CARGO_PKG_VERSION")))
 }
 
 fn print_usage() {

@@ -459,13 +459,18 @@ fn a_failed_write_to_stdout_or_stderr_exits_with_the_io_failure_code() {
         let output = cli().args(&args).stdout(closed_pipe()).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
-        assert!(stderr.starts_with("error: "), "{args:?}: {stderr}");
+        assert!(
+            stderr.starts_with("error: cannot write to stdout: ")
+                || stderr.starts_with("error: failed to render report: "),
+            "{args:?}: {stderr}"
+        );
     }
 
     // The source map goes to stderr. A diagnostic does too, but its loss does
     // not change the exit code.
     for (args, code) in [(vec![source, "--source-map"], 1), (vec!["--help"], 0)] {
         let output = cli().args(&args).stderr(closed_pipe()).output().unwrap();
+        assert!(!args.contains(&source) || !output.stdout.is_empty(), "{args:?}: no code");
         assert_eq!(output.status.code(), Some(code), "{args:?}");
     }
 }
