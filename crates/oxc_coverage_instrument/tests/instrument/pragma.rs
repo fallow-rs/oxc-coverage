@@ -752,6 +752,26 @@ fn ignored_range_in_a_case_keeps_the_rest_of_the_case() {
     assert_eq!(result.coverage_map.branch_map["0"].locations.len(), 1);
 }
 
+/// Istanbul reads a comment with the `\s` of JavaScript, which has U+FEFF and
+/// does not have U+0085. A byte order mark can follow a comment when a build
+/// joins files.
+#[test]
+fn ignore_comment_uses_the_whitespace_of_javascript() {
+    for source in [
+        "/* istanbul ignore next */\u{feff}function f() {}",
+        "/* istanbul ignore\u{feff}next */ function f() {}",
+        "/*\u{feff}istanbul ignore next */ function f() {}",
+    ] {
+        assert_eq!(coverage_shape(source).0, 0, "{source:?}");
+    }
+    for source in [
+        "/* istanbul ignore\u{85}next */ function f() {}",
+        "/*\u{85}istanbul ignore next */ function f() {}",
+    ] {
+        assert_eq!(coverage_shape(source).0, 1, "{source:?}");
+    }
+}
+
 #[test]
 fn pragma_whitespace_tolerance_matches_canonical() {
     // Istanbul accepts any ASCII whitespace between the tool name, `ignore` and
