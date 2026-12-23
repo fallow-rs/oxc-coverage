@@ -8,11 +8,22 @@ fn is_line_terminator(ch: char) -> bool {
     matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-/// The URL of a `//# sourceMappingURL=` line. V8 also reads the older `//@` form
-/// and any white space after the marker.
-fn source_mapping_url(line: &str) -> Option<&str> {
-    let directive = line.strip_prefix("//")?.strip_prefix(['#', '@'])?;
-    Some(directive.trim_start().strip_prefix("sourceMappingURL=")?.trim())
+/// The URL in the text after `//` of a source map directive. V8 also reads the
+/// older `//@` form and any white space after the marker.
+fn source_mapping_url(comment: &str) -> Option<&str> {
+    let directive = comment.strip_prefix(['#', '@'])?.trim_start();
+    Some(directive.strip_prefix("sourceMappingURL=")?.trim_start())
+}
+
+/// Whether `text` has a character that can end a string, a template literal, or a
+/// block comment.
+fn can_end_enclosing_text(text: &str) -> bool {
+    let mut previous = 0;
+    text.bytes().any(|byte| {
+        let ends = matches!(byte, b'\'' | b'"' | b'`') || (previous == b'*' && byte == b'/');
+        previous = byte;
+        ends
+    })
 }
 
 /// Only blank lines and `//` comment lines can follow the directive, as in
@@ -21,22 +32,26 @@ fn source_mapping_url(line: &str) -> Option<&str> {
 ///
 /// The text can also be inside a template literal, a string with continued lines,
 /// or a block comment. Its end is then on the line of the directive or on a line
-/// after it, so a quote character or `*/` on one of these lines rejects the URL.
+/// after it. See [`can_end_enclosing_text`].
 fn source_mapping_url_trailer(source: &str) -> Option<&str> {
-    let url = source
-        .rsplit(is_line_terminator)
-        .map(str::trim)
-        .take_while(|line| {
-            line.is_empty()
-                || (line.starts_with("//")
-                    && !line.contains(['\'', '"', '`'])
-                    && !line.contains("*/"))
-        })
-        .find_map(source_mapping_url)?;
-    if url.is_empty() {
-        return None;
+    let mut rest = source;
+    loop {
+        rest = rest.trim_end();
+        let line_start = rest
+            .char_indices()
+            .rev()
+            .find_map(|(index, ch)| is_line_terminator(ch).then_some(index + ch.len_utf8()))
+            .unwrap_or(0);
+        let (before, line) = rest.split_at(line_start);
+        let comment = line.trim_start().strip_prefix("//")?;
+        if let Some(url) = source_mapping_url(comment) {
+            return (!url.is_empty() && !can_end_enclosing_text(url)).then_some(url);
+        }
+        if can_end_enclosing_text(comment) {
+            return None;
+        }
+        rest = before;
     }
-    Some(url)
 }
 
 /// Read the URL of a trailing `//# sourceMappingURL=<url>` comment.
