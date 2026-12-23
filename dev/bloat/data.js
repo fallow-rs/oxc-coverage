@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797985048512,
+  "lastUpdate": 1797985884454,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "3be071cc268d4983c99b627ca61fe2d1a01830be",
-          "message": "chore(deps-dev): support @babel/core 7 and 8 (#148)\n\n@babel/core is a test-only devDependency (test.mjs uses it to emit a real\ntranspiler source map for the remap smoke). Babel 8 dropped the CommonJS\ndefault export, so `(await import('@babel/core')).default` is undefined and\nthe real-transpiler test threw \"Cannot read properties of undefined\".\n\nSince we only touch `transformSync` (a named export on both majors), make\nthe import version-agnostic (`mod.default ?? mod`) and widen the range to\n`^7.29.0 || ^8.0.0` instead of pinning to 8, so both majors keep working.\nLockfile moves to 8.0.1 so CI exercises the new major. Validated: test.mjs\npasses on both 7.29.7 and 8.0.1.\n\nCo-authored-by: Bart Waardenburg <bart@waardenburg.dev>",
-          "timestamp": "2026-07-01T11:53:38+02:00",
-          "tree_id": "af2e7d9ee5f73392467d64d1a9d6707a70e25dc6",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/3be071cc268d4983c99b627ca61fe2d1a01830be"
-        },
-        "date": 1782899763633,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86968056,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2959,6 +2930,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions)",
             "value": 74661064,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c87af70b85926440db757f2c0065d62e0eca03d4",
+          "message": "perf(instrument): cut the cost of the Istanbul adapter (#418)\n\n* perf(instrument): look up positions without a walk over the source line\n\n`LineIndex` walked each character from the line start for every position\nof a source that is not pure ASCII. One non-ASCII character in the file was\nenough, and the cost was quadratic in the length of a line.\n\nThe index now records the multi-byte characters once. A position reads the\nline from a block table and searches only the multi-byte characters of that\nline. The scan for line ends tests eight bytes at a time.\n\n`instrument` builds one index for each file. The unhandled pragmas use the\nsame index as the coverage map.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* perf(instrument): build and serialize the coverage map with fewer copies\n\nThe adapter converted each kernel record to a location list, then to a list\nof optional entries, and then to the maps of `FileCoverage`. It now converts\neach record directly in the key order of the map.\n\nThe coverage JSON writer appended each number as a sequence of `char`\nvalues, with a UTF-8 encode step for each digit. It now writes bytes, and\ntwo digits at a time. One UTF-8 check covers the complete text.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* perf(instrument): parse the input source map only for a composition\n\n`instrument` parsed the input source map for each call that emits a source\nmap. With `compose_output_source_map` and `compose_input_source_map` both\noff, no later step reads the parsed map. The Vitest provider uses these\noptions.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* perf(instrument): hash the coverage json eight bytes at a time\n\nThe hash guard of the coverage object is the DJB31 hash of the coverage\nJSON. The hash multiplied once for each byte, and each multiplication\nwaited for the one before it. That loop was the most expensive function of\nthe adapter for a large file.\n\n`djb31_hex` now adds eight bytes with one step. The hash value does not\nchange.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(instrument): build no line index for an ignored file\n\nA file with an ignore-file pragma has no coverage location. `instrument`\nstill built the line index for it, which uses 8 bytes for each line. A\ngenerated file with millions of lines then needed tens of megabytes.\n\nThe ignore-file path now builds the index only to locate an unhandled\npragma. Every other path builds one index for each file.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test(instrument): cover a line end at the end of the source\n\nThe position test had no source that ends in a carriage return, so it did\nnot detect an index that ignores this line end. The doc comment of\n`LineIndex` now states the memory cost of multi-byte characters.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T00:27:37Z",
+          "tree_id": "3c2a13ca1085c7f153bca7c818cd2018c0bdf261",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/c87af70b85926440db757f2c0065d62e0eca03d4"
+        },
+        "date": 1797985883650,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 111012624,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71439504,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 75063184,
             "unit": "bytes"
           }
         ]
