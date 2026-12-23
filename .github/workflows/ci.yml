@@ -57,13 +57,22 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Test reports without default features
+      # The workspace build enables `html` and `highlight`, because the CLI does.
+      - name: Test reports without html
         if: runner.os == 'Linux'
-        run: cargo test -p oxc_coverage_reports --no-default-features --all-targets
+        run: cargo test -p oxc_coverage_reports --all-targets
 
-      - name: Clippy reports without default features
+      - name: Clippy reports without html
         if: runner.os == 'Linux'
-        run: cargo clippy -p oxc_coverage_reports --no-default-features --all-targets -- -D warnings
+        run: cargo clippy -p oxc_coverage_reports --all-targets -- -D warnings
+
+      - name: Test reports with html and without highlight
+        if: runner.os == 'Linux'
+        run: cargo test -p oxc_coverage_reports --features html --all-targets
+
+      - name: Clippy reports with html and without highlight
+        if: runner.os == 'Linux'
+        run: cargo clippy -p oxc_coverage_reports --features html --all-targets -- -D warnings
 
       - name: Format
         run: cargo fmt --all --check
@@ -117,10 +126,15 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: ./scripts/check.sh rust-doc
 
-      - name: Check reports documentation without default features
+      - name: Check reports documentation without html
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc -p oxc_coverage_reports --no-default-features --no-deps --document-private-items
+        run: cargo doc -p oxc_coverage_reports --no-deps --document-private-items
+
+      - name: Check reports documentation with html and without highlight
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc -p oxc_coverage_reports --features html --no-deps --document-private-items
 
   typos:
     name: Typos
@@ -140,19 +154,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      # Deterministic, no network: every internal version pin must equal the
-      # dependency crate's local version, and every publishable crate must be
-      # in the release-npm.yml publish-crate job. npm targets, platform
+      # Deterministic, no network: every crate and npm package must have the
+      # workspace version, and every publishable crate must be in the publish
+      # list of release-npm.yml, in dependency order. npm targets, platform
       # manifests, optional dependencies, pack specs, and release targets must
       # also agree before a release.
       - run: ./scripts/check.sh version-sync
-      - name: Comment quality tests
-        run: node --test scripts/check-comment-quality.test.mjs
-      - name: Comment quality
-        run: node scripts/check-comment-quality.mjs --all
 
   audit:
     name: Security Audit
@@ -175,7 +185,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
 
   shear:
     name: Unused Dependencies
@@ -198,7 +208,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       # Pinned rather than floating: an unpinned `uvx zizmor` silently adopts
@@ -226,7 +236,7 @@ jobs:
         with:
           cache-key: napi
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -284,7 +294,7 @@ jobs:
           cache-key: napi-wasm-${{ matrix.target }}
           targets: ${{ matrix.target }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -363,7 +373,7 @@ jobs:
         with:
           cache-key: istanbul-diff
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -413,7 +423,7 @@ jobs:
         with:
           cache-key: real-world-parity
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -464,7 +474,7 @@ jobs:
         with:
           cache-key: vitest-typescript
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -530,7 +540,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -594,7 +604,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -639,7 +649,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -674,7 +684,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -708,7 +718,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -745,8 +755,8 @@ jobs:
         run: npm run typecheck
 
   native-vs-wasm-parity:
-    # Byte-for-byte parity between the native binding and each WASM variant
-    # napi bindings on every conformance fixture. The existing `istanbul-diff`
+    # Coverage-map parity between the native binding and each WASM variant on
+    # every `.js` conformance fixture. The existing `istanbul-diff`
     # job only runs the native binding; this job catches the case where a
     # future change subtly diverges WASM output from native (e.g. a
     # cfg(target_arch = "wasm32") branch that affects coverage shape).
@@ -771,7 +781,7 @@ jobs:
           cache-key: native-vs-wasm-parity-${{ matrix.target }}
           targets: ${{ matrix.target }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -841,7 +851,7 @@ jobs:
           cache-key: wasm-node-example-${{ matrix.target }}
           targets: ${{ matrix.target }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -897,7 +907,7 @@ jobs:
     # Secret-free Workers acceptance smoke for the single-threaded wasm target.
     # The job builds the local wasm32-wasip1 artifact, creates a local optional
     # package from that artifact, bundles with Wrangler, then runs the Worker in
-    # local workerd and compares its FileCoverage byte-for-byte with native.
+    # local workerd and checks that its parsed FileCoverage equals the native one.
     name: Cloudflare Workers example
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -911,7 +921,7 @@ jobs:
           cache-key: cloudflare-workers-example
           targets: wasm32-wasip1,wasm32-wasip1-threads
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 

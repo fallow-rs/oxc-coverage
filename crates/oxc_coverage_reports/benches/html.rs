@@ -6,8 +6,10 @@ use std::fmt::Write as _;
 use std::fs;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use oxc_coverage_report::CoverageMap;
-use oxc_coverage_reports::html::{self, HtmlOptions};
+use oxc_coverage_reports::{
+    CoverageMap,
+    html::{self, HtmlOptions},
+};
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position};
 use tempfile::TempDir;
 

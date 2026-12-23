@@ -1,9 +1,9 @@
-//! Equivalence test for the `strip_typescript` path.
+//! Equivalence test for the TypeScript strip pass.
 //!
 //! Asserts that instrumenting a TypeScript source directly (with
-//! `strip_typescript: true`) produces the same set of covered source
+//! `typescript: Some(_)`) produces the same set of covered source
 //! line numbers as instrumenting the JavaScript equivalent (with
-//! `strip_typescript: false`). The pair is line-aligned: the JS
+//! `typescript: None`). The pair is line-aligned: the JS
 //! equivalent uses blank lines for the type-only declarations so the
 //! executable statements live on the same line numbers in both inputs.
 //!
@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use oxc_coverage_instrument::{InstrumentOptions, instrument};
+use oxc_coverage_instrument::{InstrumentOptions, TypeScriptOptions, instrument};
 
 const TS_SOURCE: &str = include_str!("../fixtures/typescript-direct-simple.ts");
 
@@ -38,7 +38,7 @@ fn covered_lines(coverage_map: &oxc_coverage_types::FileCoverage) -> BTreeSet<u3
 
 #[test]
 fn ts_direct_and_js_equivalent_cover_same_lines() {
-    let ts_opts = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
+    let ts_opts = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
     let js_opts = InstrumentOptions::default();
 
     let ts_result = instrument(TS_SOURCE, "app.ts", &ts_opts).expect("instrument TS");
@@ -61,7 +61,7 @@ fn ts_direct_and_js_equivalent_cover_same_lines() {
 
 #[test]
 fn ts_direct_statement_count_matches_js_equivalent() {
-    let ts_opts = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
+    let ts_opts = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
     let js_opts = InstrumentOptions::default();
 
     let ts_result = instrument(TS_SOURCE, "app.ts", &ts_opts).expect("instrument TS");
@@ -89,7 +89,7 @@ fn ts_direct_emits_executable_js_without_type_annotations() {
     // The line-set equivalence tests above pass whether or not the strip pass
     // ran, because `Span` values survive it either way. This one asserts on the
     // emitted code string instead.
-    let ts_opts = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
+    let ts_opts = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
     let result = instrument(TS_SOURCE, "app.ts", &ts_opts).expect("instrument TS");
 
     assert!(
@@ -117,7 +117,7 @@ fn ts_direct_emits_executable_js_without_type_annotations() {
     let no_strip_result = instrument(TS_SOURCE, "app.ts", &no_strip_opts).expect("instrument TS");
     assert!(
         no_strip_result.code.contains(": string"),
-        "without strip_typescript the TS annotation must survive in output: {}",
+        "without the strip pass the TS annotation must survive in output: {}",
         no_strip_result.code
     );
 }

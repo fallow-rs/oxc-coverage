@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_report::{CoverageMap, NodeKind, ReportNode};
-use oxc_coverage_source_maps::remap_coverage_to_map;
+use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_to_map};
 use oxc_coverage_types::{FileCoverage, FnEntry, Location};
 
 use super::store::{BUCKETS, FileWallTime, FunctionWallTime, WallTimeStore};
+use crate::{CoverageMap, NodeKind, ReportNode};
 
 /// Sampled functions keyed by the `path` of the report file that shows them.
 pub struct WallTimeIndex {
@@ -204,7 +204,7 @@ impl Placements {
             input_source_map: coverage.input_source_map.clone(),
             x_fallow_function_map: None,
         };
-        let files = remap_coverage_to_map(&tagged)?;
+        let files = remap_coverage_to_map(&tagged, SourceMaps::Embedded, RemapOptions::new())?;
         Some(
             files
                 .into_iter()

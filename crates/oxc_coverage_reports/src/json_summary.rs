@@ -18,20 +18,32 @@
 //! Output ordering is stable: `total` first, then files in alphabetical order
 //! (via `BTreeMap`). Folder rollups are intentionally omitted; istanbul-reports
 //! json-summary lists files only, not folders.
+//!
+//! The key of a file is its [`FileCoverage::path`][path]. When two files carry the
+//! same path, the second one gets a number, for example `src/x.js (2)`, because a
+//! JSON object with a repeated key loses a file when a consumer parses it. The
+//! aggregate owns the key `total`, so a file with the path `total` gets the key
+//! `total (2)`.
+//!
+//! [path]: oxc_coverage_types::FileCoverage::path
 
 use std::collections::BTreeMap;
 use std::io;
 
-use oxc_coverage_report::{CoverageSummary, Metric, NodeKind, ReportNode, Visitor, walk};
 use serde::Serialize;
+
+use crate::{CoverageSummary, Metric, NodeKind, ReportNode, Visitor, walk};
+
+/// Key of the aggregate over all files.
+const TOTAL_KEY: &str = "total";
 
 /// Write a json-summary report to `out`.
 ///
 /// The outer object is hand-assembled so `total` stays first: serializing a
 /// `serde_json::Map` would sort it into alphabetical position, placing
-/// `"src/a.js"` before `"total"`. Files follow in tree-walk order, which is
-/// alphabetical because the [`oxc_coverage_report`] summarizer uses
-/// `BTreeMap`.
+/// `"src/a.js"` before `"total"`. Files follow in the order of their keys,
+/// because the collector keeps them in a `BTreeMap`. The tree walk has another
+/// order: it visits the folder `z/` before the file `a.js`.
 ///
 /// # Errors
 /// Returns [`io::Error`] if `out` fails to accept a write.
@@ -146,11 +158,17 @@ struct FileCollector {
 impl Visitor for FileCollector {
     fn on_detail(&mut self, node: &ReportNode) -> io::Result<()> {
         if let NodeKind::File { coverage } = &node.kind {
-            let key = if coverage.path.is_empty() {
-                node.relative_path.clone()
+            let path = if coverage.path.is_empty() {
+                node.relative_path.as_str()
             } else {
-                coverage.path.clone()
+                coverage.path.as_str()
             };
+            let mut key = path.to_owned();
+            let mut ordinal = 2_u32;
+            while key == TOTAL_KEY || self.files.contains_key(&key) {
+                key = format!("{path} ({ordinal})");
+                ordinal += 1;
+            }
             self.files.insert(key, SummaryOut::from(&node.summary));
         }
         Ok(())
@@ -160,7 +178,7 @@ impl Visitor for FileCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxc_coverage_report::summarize;
+    use crate::summarize;
     use oxc_coverage_types::parse_coverage_map;
 
     fn render(json: &str) -> String {
@@ -189,6 +207,22 @@ mod tests {
         let a_pos = out.find("\"src/a.js\"").unwrap();
         let b_pos = out.find("\"src/b.js\"").unwrap();
         assert!(total_pos < a_pos && a_pos < b_pos);
+    }
+
+    #[test]
+    fn files_with_one_recorded_path_keep_separate_entries() {
+        let json = r#"{"/src/x.js":{"path":"src/x.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"src/x.js":{"path":"src/x.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+        let out = render(json);
+        assert!(out.contains("\"src/x.js\":") && out.contains("\"src/x.js (2)\":"), "got: {out}");
+    }
+
+    #[test]
+    fn a_file_named_total_does_not_replace_the_aggregate() {
+        let json = r#"{"/total":{"path":"/total","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}}},"fnMap":{},"branchMap":{},"s":{"0":0},"f":{},"b":{}},"total":{"path":"total","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}}},"fnMap":{},"branchMap":{},"s":{"0":1},"f":{},"b":{}}}"#;
+        let summary: serde_json::Value = serde_json::from_str(&render(json)).unwrap();
+        assert_eq!(summary["total"]["lines"]["pct"], 50.0);
+        assert_eq!(summary["/total"]["lines"]["pct"], 0.0);
+        assert_eq!(summary["total (2)"]["lines"]["pct"], 100.0);
     }
 
     #[test]

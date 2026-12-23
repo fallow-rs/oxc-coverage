@@ -7,8 +7,7 @@
 use oxc_coverage_instrument::{InstrumentOptions, instrument};
 
 fn names(source: &str, name_callbacks: bool) -> Vec<String> {
-    let options =
-        InstrumentOptions { name_callback_arguments: name_callbacks, ..Default::default() };
+    let options = InstrumentOptions::default().with_name_callback_arguments(name_callbacks);
     let result = instrument(source, "t.js", &options).unwrap();
     // fn_map is a BTreeMap keyed by the sequential id string ("0", "1", ...);
     // BTreeMap orders lexicographically, which is good enough for these small
@@ -18,7 +17,7 @@ fn names(source: &str, name_callbacks: bool) -> Vec<String> {
 
 #[test]
 fn default_leaves_callback_arguments_anonymous() {
-    // Off by default: byte-identical to istanbul for a plain callback.
+    // Off by default: a plain callback keeps the anonymous name of istanbul.
     let got = names("arr.map((x) => x + 1);", false);
     assert_eq!(got.len(), 1);
     assert!(

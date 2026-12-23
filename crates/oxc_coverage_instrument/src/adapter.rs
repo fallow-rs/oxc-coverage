@@ -6,28 +6,28 @@ use std::collections::BTreeMap;
 
 use oxc_ast::ast::{ArrowFunctionExpression, FunctionBody};
 use oxc_coverage_source_maps::PositionRemapper;
+use oxc_coverage_transform::{
+    Admission, BranchKind, CoverageMetadata, CoverageState, FunctionRecord, TransformHooks,
+};
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position};
 use oxc_span::Span;
 use oxc_traverse::TraverseCtx;
 
-use crate::coverage_builder::{CoverageMaps, build_file_coverage};
-use crate::kernel::{
-    Admission, BranchKind, CoverageMetadata, CoverageState, FunctionRecord, TransformHooks,
-};
+use crate::coverage_builder::{build_file_coverage, keyed_by_id};
+use crate::extension::InstrumentExtension;
 use crate::source_text::LineIndex;
-use crate::wall_time::WallTimePass;
 
-/// The hooks of this crate. One type serves every entry point, so the
-/// transform is compiled once. Each part is absent unless its option is set.
-pub struct SatelliteHooks<'a, 's> {
+/// The hooks of this crate: the eager gate, which owns each admission
+/// decision, and the extension of the caller, which gets the function bodies.
+/// The compiler builds the transform one time for each extension type.
+pub struct SatelliteHooks<'s, E> {
     /// Present when the input source map is composed during instrumentation.
     pub eager: Option<EagerGate<'s>>,
-    /// The wall-time wrapper state. Zero-sized without the `wall-time`
-    /// feature.
-    pub wall_time: WallTimePass<'a>,
+    /// The extension of the run. `()` when there is none.
+    pub extension: E,
 }
 
-impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
+impl<'a, E: InstrumentExtension<'a>> TransformHooks<'a> for SatelliteHooks<'_, E> {
     #[inline]
     fn statement(&mut self, span: Span, next_id: usize) -> Admission {
         match &mut self.eager {
@@ -66,7 +66,7 @@ impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
 
     #[inline]
     fn enter_function_body(&mut self, function_id: Option<usize>) {
-        self.wall_time.enter_function_body(function_id);
+        self.extension.enter_function_body(function_id);
     }
 
     #[inline]
@@ -75,7 +75,7 @@ impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
         body: &mut FunctionBody<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.wall_time.exit_function_body(body, ctx);
+        self.extension.exit_function_body(body, ctx);
     }
 
     #[inline]
@@ -84,7 +84,7 @@ impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
         arrow: &mut ArrowFunctionExpression<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.wall_time.exit_arrow_function_expression(arrow, ctx);
+        self.extension.exit_arrow_function_expression(arrow, ctx);
     }
 }
 
@@ -125,27 +125,24 @@ const fn empty_location() -> Location {
 /// `drop_unmapped`, so both paths give the same coverage map.
 pub struct EagerGate<'s> {
     remapper: &'s PositionRemapper,
-    lines: &'s LineIndex<'s>,
+    lines: &'s LineIndex,
     statement_ids: BTreeMap<EagerMergeKey, usize>,
     function_ids: BTreeMap<EagerMergeKey, usize>,
     branch_ids: BTreeMap<BranchKey, usize>,
-    /// Set when two functions with different identities fold onto one
-    /// declaration. The deferred merge then drops the whole
-    /// `x_fallow_functionMap` overlay, and so does the caller of this gate.
-    #[cfg(feature = "function-identity")]
-    pub function_overlay_conflict: bool,
+    /// Set when two functions with a different name, declaration or body fold
+    /// onto one declaration.
+    pub conflicting_function_fold: bool,
 }
 
 impl<'s> EagerGate<'s> {
-    pub const fn new(remapper: &'s PositionRemapper, lines: &'s LineIndex<'s>) -> Self {
+    pub const fn new(remapper: &'s PositionRemapper, lines: &'s LineIndex) -> Self {
         Self {
             remapper,
             lines,
             statement_ids: BTreeMap::new(),
             function_ids: BTreeMap::new(),
             branch_ids: BTreeMap::new(),
-            #[cfg(feature = "function-identity")]
-            function_overlay_conflict: false,
+            conflicting_function_fold: false,
         }
     }
 
@@ -204,15 +201,12 @@ impl<'s> EagerGate<'s> {
         Admission::New
     }
 
-    /// Record a fold of `candidate` onto `existing` when their identities
-    /// differ.
+    /// Record a fold of `candidate` onto `existing` when the two differ.
     ///
-    /// The deferred merge drops the whole `x_fallow_functionMap` overlay when
-    /// two functions fold onto one decl with differing identities
-    /// (`merge_functions` via `function_identities_equal`). Two spans are
-    /// equal exactly when their locations are, so the comparison reads the
-    /// same fields as the deferred one.
-    #[cfg(feature = "function-identity")]
+    /// The deferred merge compares the locations of two functions that fold
+    /// onto one declaration (`function_identities_equal`). Two spans are equal
+    /// exactly when their locations are, so this comparison gives the same
+    /// result.
     fn record_function_fold(
         &mut self,
         existing: Option<&FunctionRecord>,
@@ -223,24 +217,8 @@ impl<'s> EagerGate<'s> {
                 || existing.decl != candidate.decl
                 || existing.body != candidate.body)
         {
-            self.function_overlay_conflict = true;
+            self.conflicting_function_fold = true;
         }
-    }
-
-    /// A build without the `function-identity` feature has no overlay to
-    /// drop.
-    #[cfg(not(feature = "function-identity"))]
-    #[inline]
-    #[expect(
-        clippy::unused_self,
-        clippy::needless_pass_by_ref_mut,
-        reason = "keeps the signature of its counterpart"
-    )]
-    const fn record_function_fold(
-        &mut self,
-        _existing: Option<&FunctionRecord>,
-        _candidate: &FunctionRecord,
-    ) {
     }
 
     /// The id of an earlier branch whose remapped arm vector equals the one
@@ -285,45 +263,39 @@ const fn branch_type(kind: BranchKind) -> &'static str {
 }
 
 /// Convert the kernel records to the Istanbul coverage map of `path`.
-pub fn file_coverage(
-    path: &str,
-    metadata: CoverageMetadata,
-    lines: &LineIndex<'_>,
-) -> FileCoverage {
-    let CoverageMetadata { statements, functions, branches, logical_branch_ids, .. } = metadata;
-    let statement_locs = statements.into_iter().map(|span| lines.location(span)).collect();
-    let fn_entries = functions
-        .into_iter()
-        .map(|function| {
-            let loc = lines.location(function.body);
+pub fn file_coverage(path: &str, metadata: CoverageMetadata, lines: &LineIndex) -> FileCoverage {
+    let CoverageMetadata { statements, mut functions, branches, logical_branch_ids, .. } = metadata;
+    let statement_map = keyed_by_id(statements.len(), |id| Some(lines.location(statements[id])));
+    let fn_map = keyed_by_id(functions.len(), |id| {
+        let function = &mut functions[id];
+        let loc = lines.location(function.body);
+        Some(FnEntry {
+            name: std::mem::take(&mut function.name),
             // istanbul-lib-instrument takes the deprecated `line` from the
             // body, not the declaration, so a multi-line parameter list moves
             // it down.
-            let line = loc.start.line;
-            FnEntry { name: function.name, line, decl: lines.location(function.decl), loc }
+            line: loc.start.line,
+            decl: lines.location(function.decl),
+            loc,
         })
-        .collect();
-    let branch_entries = branches
-        .into_iter()
-        .map(|branch| {
-            let loc = lines.location(branch.span);
-            BranchEntry {
-                line: loc.start.line,
-                loc,
-                branch_type: branch_type(branch.kind).to_string(),
-                locations: branch
-                    .arms
-                    .into_iter()
-                    .map(|arm| arm.map_or_else(empty_location, |span| lines.location(span)))
-                    .collect(),
-            }
+    });
+    let branch_map = keyed_by_id(branches.len(), |id| {
+        let branch = &branches[id];
+        // A branch has no arm when pragmas suppress every arm.
+        if branch.arms.is_empty() {
+            return None;
+        }
+        let loc = lines.location(branch.span);
+        Some(BranchEntry {
+            line: loc.start.line,
+            loc,
+            branch_type: branch_type(branch.kind).to_string(),
+            locations: branch
+                .arms
+                .iter()
+                .map(|arm| arm.map_or_else(empty_location, |span| lines.location(span)))
+                .collect(),
         })
-        .collect();
-    build_file_coverage(CoverageMaps {
-        path: path.to_string(),
-        statement_locs,
-        fn_entries,
-        branch_entries,
-        logical_branch_ids,
-    })
+    });
+    build_file_coverage(path.to_string(), statement_map, fn_map, branch_map, &logical_branch_ids)
 }

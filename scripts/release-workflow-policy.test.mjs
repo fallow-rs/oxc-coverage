@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,6 +89,19 @@ assert.throws(
   () => assertPrepublishOrder(`${packageNpmCiCommand}\n${versionSyncCommand}`),
   /release workflow must run version-sync before package-local npm ci/,
 );
+const softStep = /^\s*(?:- )?(?:continue-on-error|if):/m;
+const tagRuleStep = [
+  '      - name: Require the tag of the workspace version',
+  '        env:',
+  '          RELEASE_REF: ${{ github.ref }}',
+  '        run: ./scripts/version.py check --tag "${RELEASE_REF#refs/tags/}"',
+  '',
+].join('\n');
+assert.ok(
+  prepublish.includes(tagRuleStep),
+  'release workflow prepublish must fail when the tag is not the workspace version',
+);
+assert.doesNotMatch(prepublish, softStep, 'each prepublish step must be mandatory');
 assert.match(build, /^\s{4}needs: prepublish$/m);
 assert.match(publishCrate, /^\s{4}needs: build$/m);
 assert.match(publish, /^\s{4}needs: prepare-npm$/m);
@@ -224,6 +238,83 @@ const extractRunBlocks = (yamlText) => {
   return runs;
 };
 
+// Run the two publish steps. A stub of the version script reports one published
+// crate, and a stub of cargo can fail for one crate.
+const publishRuns = extractRunBlocks(publishCrate).map(({ command }) => command);
+const selectSteps = publishRuns.filter((command) => /version\.py unpublished\b/.test(command));
+const publishSteps = publishRuns.filter((command) => /\bcargo\s+publish\b/.test(command));
+assert.equal(selectSteps.length, 1, 'release workflow must select the crates to publish one time');
+assert.equal(publishSteps.length, 1, 'release workflow must have one crates.io publish step');
+assert.ok(
+  publishRuns.indexOf(selectSteps[0]) < publishRuns.indexOf(publishSteps[0]),
+  'release workflow must select the crates before the first publish',
+);
+assert.match(publishCrate, /^ {8}id: unpublished$/m);
+assert.match(publishCrate, /^ {10}UNPUBLISHED: \$\{\{ steps\.unpublished\.outputs\.crates \}\}$/m);
+assert.doesNotMatch(publishCrate, softStep, 'each crates.io publish step must be mandatory');
+
+// The folded value has every line up to the next key.
+const publishList = publishCrate.match(/^ {10}CRATES: >-\n((?: {11,}.*\n|\n)+)/m)?.[1].trim();
+const publishOrder = publishList.split(/\s+/);
+for (const crate of publishOrder) {
+  const manifest = join(root, 'crates', crate, 'Cargo.toml');
+  assert.ok(existsSync(manifest), `CRATES has the unknown crate ${crate}`);
+  assert.match(readFileSync(manifest, 'utf8'), /^publish = true$/m, `${crate} is not publishable`);
+}
+
+const runPublishSteps = ({ published = '', failing = '', selectFails = false }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'oxc-publish-step-'));
+  const stub = (path, body) => writeFileSync(join(directory, path), `#!/bin/sh\n${body}`, { mode: 0o755 });
+  try {
+    mkdirSync(join(directory, 'scripts'));
+    stub(
+      'scripts/version.py',
+      selectFails
+        ? 'exit 1\n'
+        : `[ "$1" = unpublished ] && [ $# = 2 ] || exit 2
+for crate in $2; do [ "$crate" = "${published}" ] || printf '%s ' "$crate"; done
+`,
+    );
+    stub(
+      'cargo',
+      `echo "$*" >> calls
+[ "$3" != "${failing}" ] || { echo "error: crate $3 already exists on crates.io index" >&2; exit 101; }
+`,
+    );
+    const step = (command, env) =>
+      spawnSync('bash', ['-c', command], {
+        cwd: directory,
+        encoding: 'utf8',
+        env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_OUTPUT: 'output', ...env },
+      }).status;
+    writeFileSync(join(directory, 'calls'), '');
+    let status = step(selectSteps[0], { CRATES: publishList.replace(/\n\s*/g, ' ') });
+    if (status === 0) {
+      const output = readFileSync(join(directory, 'output'), 'utf8').match(/^crates=(.*)$/m)[1];
+      status = step(publishSteps[0], { UNPUBLISHED: output });
+    }
+    const calls = readFileSync(join(directory, 'calls'), 'utf8').split('\n').filter(Boolean);
+    return { status, calls };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+};
+const publishCalls = (crates) =>
+  crates.map((crate) => `publish -p ${crate} --allow-dirty --no-verify`);
+const [, secondCrate] = publishOrder;
+assert.deepEqual(runPublishSteps({}), { status: 0, calls: publishCalls(publishOrder) });
+assert.deepEqual(
+  runPublishSteps({ published: secondCrate }),
+  { status: 0, calls: publishCalls(publishOrder.filter((crate) => crate !== secondCrate)) },
+  'a published crate must get no cargo publish call',
+);
+const failedPublish = runPublishSteps({ failing: secondCrate });
+assert.notEqual(failedPublish.status, 0, 'each publish error must fail the release');
+assert.deepEqual(failedPublish.calls, publishCalls(publishOrder.slice(0, 2)));
+const failedSelection = runPublishSteps({ selectFails: true });
+assert.notEqual(failedSelection.status, 0, 'a failed selection must fail the release');
+assert.deepEqual(failedSelection.calls, []);
+
 const cratesDir = join(root, 'crates');
 const workspaceCrates = readdirSync(cratesDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(join(cratesDir, entry.name, 'Cargo.toml')))
@@ -337,14 +428,14 @@ const assertWorkflowTestTargetsExist = (workflowName, yamlText) => {
     }
 
     for (const match of command.matchAll(
-      /(?:^|[\s;&|()])(?:"((?:\.\.?\/)+scripts\/[^"]+\.sh)"|'((?:\.\.?\/)+scripts\/[^']+\.sh)'|((?:\.\.?\/)+scripts\/[A-Za-z0-9_./-]+\.sh))(?:\s+([A-Za-z0-9_-]+))?/g,
+      /(?:^|[\s;&|()])(?:"((?:\.\.?\/)+scripts\/[^"]+\.(?:sh|py))"|'((?:\.\.?\/)+scripts\/[^']+\.(?:sh|py))'|((?:\.\.?\/)+scripts\/[A-Za-z0-9_./-]+\.(?:sh|py)))(?:\s+([A-Za-z0-9_-]+))?/g,
     )) {
       const script = match[1] ?? match[2] ?? match[3];
       const arg = match[4];
       const scriptPath = resolve(baseDir, script);
       assert.ok(
         existsSync(scriptPath),
-        `${workflowName} references missing shell script ${script} (resolved to ${scriptPath})`,
+        `${workflowName} references missing script ${script} (resolved to ${scriptPath})`,
       );
       if (scriptPath === checkShPath && arg && !arg.startsWith('-')) {
         assert.ok(
@@ -410,7 +501,7 @@ assert.throws(
 );
 assert.throws(
   () => assertWorkflowTestTargetsExist('synthetic.yml', 'jobs:\n  t:\n    steps:\n      - run: ./scripts/missing.sh\n'),
-  /missing shell script/,
+  /missing script/,
 );
 assert.throws(
   () => assertWorkflowTestTargetsExist('synthetic.yml', 'jobs:\n  t:\n    steps:\n      - run: ./scripts/check.sh no-such-profile\n'),

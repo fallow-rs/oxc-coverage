@@ -10,7 +10,7 @@ pub(super) const BUCKETS: usize = 16;
 /// Wall-time samples of one run, keyed by coverage path.
 ///
 /// Instrumented code writes these samples to `globalThis.__fallow_wall_time__`
-/// when `InstrumentOptions::wall_time` is set. Pass the store to
+/// when the wall-time extension is on. Pass the store to
 /// [`HtmlOptions::with_wall_time`] together with the coverage map of the same
 /// run. The two join on path and `fnMap` id, so pass the coverage map as
 /// collected: a map that was remapped or merged earlier can have other ids.

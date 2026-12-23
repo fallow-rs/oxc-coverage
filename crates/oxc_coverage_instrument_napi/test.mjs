@@ -1654,7 +1654,7 @@ function runInstrumented(result, filename, callExpression) {
 // Test: functionIdentityOverlay surfaces a stable fallow:fn:<hex> per
 // function under the x_fallow_functionMap key on the parsed coverage map,
 // keyed by the same ids as fnMap. Default (option off) must NOT include the
-// key; standard Istanbul consumers see byte-identical shape.
+// key.
 {
   const src = 'function add(a, b) { return a + b; }\nfunction sub(a, b) { return a - b; }\n';
 
@@ -2255,15 +2255,15 @@ globalThis.__result = {
   console.log('  [PASS] createOxcInstrumenter forwards/validates ifConsequentLocation');
 }
 
-// Test: istanbul-lib-source-maps getMapping byte-parity (issue #111)
+// Test: istanbul-lib-source-maps getMapping span parity (issue #111)
 //
-// The remap path now resolves surviving positions through an istanbul
+// The remap path resolves surviving positions through an istanbul
 // `getMapping`-equivalent range remap (start = greatest-lower-bound, end = next
 // original segment or end-of-line) instead of a direct per-position lookup. This
 // harness instruments a fixture, embeds a known input source map, and remaps it
 // through BOTH `istanbul-lib-source-maps@5`'s `createSourceMapStore().transformCoverage`
 // AND our `remapCoverageMap(..., { dropUnmapped: true })`, then asserts the
-// surviving spans are byte-for-byte equal. It is the only check that catches the
+// sets of surviving spans are equal. It is the only check that catches the
 // exact-match-vs-least-upper-bound gap in the next-segment reverse lookup.
 {
   // istanbul-lib-coverage / -source-maps are CommonJS: named exports surface on
@@ -2557,7 +2557,7 @@ globalThis.__result = {
     );
   }
 
-  console.log('  [PASS] istanbul-lib-source-maps getMapping byte-parity (issue #111)');
+  console.log('  [PASS] istanbul-lib-source-maps getMapping span parity (issue #111)');
 }
 
 // Test: inline `export const fn = () => {}` counts its declaration statement
@@ -2704,17 +2704,54 @@ globalThis.__result = {
     assert.throws(() => writeHtmlReport(coverageJson, outDir, { rootDir: root }), /native/);
     console.log('  [PASS] writeHtmlReport reports that it needs the native binding under WASI');
   } else {
-    writeHtmlReport(coverageJson, outDir, { rootDir: root, greenThreshold: 90 });
+    const shown = writeHtmlReport(coverageJson, outDir, { rootDir: root, greenThreshold: 90 });
+    assert.deepEqual(pick(shown), pick(summary.total), 'without a source map, the html totals match the summary');
     assert(existsSync(join(outDir, 'index.html')), 'html report writes index.html');
     // The page tree starts at the common path prefix (here `src/`), as in Istanbul.
     assert(existsSync(join(outDir, 'math.js.html')), 'html report writes one page per file');
     assert(existsSync(join(outDir, 'unused.js.html')), 'html report writes one page per file');
+    // The binding has no syntax highlighter, so a source line is escaped text.
+    const page = readFileSync(join(outDir, 'math.js.html'), 'utf8');
+    assert(page.includes('  if (a &gt; b) { return a - b; }'), 'the detail page has the escaped source line');
+    assert(!page.includes('stok-'), 'the detail page has no token spans');
     assert.throws(
       () => writeHtmlReport(coverageJson, outDir, { greenThreshold: 101 }),
       /threshold/,
       'an out-of-range greenThreshold is rejected',
     );
     console.log('  [PASS] writeHtmlReport writes the html tree');
+
+    // The source map puts both generated lines on one original line.
+    const position = (line, column) => ({ line, column });
+    const mapped = {
+      'a.js': {
+        path: 'a.js',
+        statementMap: {
+          0: { start: position(1, 0), end: position(1, 1) },
+          1: { start: position(2, 0), end: position(2, 1) },
+        },
+        fnMap: {},
+        branchMap: {},
+        s: { 0: 0, 1: 1 },
+        f: {},
+        b: {},
+        inputSourceMap: {
+          version: 3,
+          names: [],
+          sources: ['a.ts'],
+          sourcesContent: ['a;b;'],
+          mappings: 'AAAA,CAAC;AAAC,CAAC',
+        },
+      },
+    };
+    const mappedDir = join(root, 'html-mapped');
+    const { lines } = writeHtmlReport(JSON.stringify(mapped), mappedDir);
+    assert.deepEqual([lines.covered, lines.total], [1, 1]);
+    assert.match(
+      readFileSync(join(mappedDir, 'index.html'), 'utf8'),
+      /\[ Lines \]<\/span><span class="kpi-cell__value">100\.00%/,
+    );
+    console.log('  [PASS] writeHtmlReport returns the totals that the pages show');
   }
   rmSync(root, { recursive: true, force: true });
 }

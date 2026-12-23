@@ -132,9 +132,8 @@ The native `lcovonly` writes `anonymous_0` for `(anonymous_0)`, and `-` for a
 branch in code that never ran. The native `json-summary` has no `branchesTrue`
 entry.
 
-`native-html` writes the HTML report of this package, with highlighted syntax.
-It takes much longer than `html`: about 2.6 s against less than
-0.1 s for a project of 81 files.
+`native-html` writes the HTML report of this package. Its source view has no
+syntax colors.
 
 A native report uses `@vitest/istanbul-lib-report` instead, and logs a line, in
 these cases:
@@ -488,20 +487,41 @@ import { writeHtmlReport } from 'oxc-coverage-instrument';
 writeHtmlReport(JSON.stringify(coverageMap), 'coverage/html', { rootDir: process.cwd() });
 ```
 
+`writeHtmlReport` returns the total metrics that the pages show, in the shape of
+`summarizeCoverage().total`. Use them for a threshold when the map carries an
+`inputSourceMap`.
+
+The pages show the source code without syntax colors. The html report of the
+`oxc-coverage-instrument` command line has syntax colors.
+
 The html reporter is only in the native bindings. The WebAssembly binding returns
 an error for `writeHtmlReport` and keeps the other reports.
 
 `createReport` and `summarizeCoverage` do not remap. Call `remapCoverageMap`
 first when the map carries an `inputSourceMap`.
 
+## Migration from `0.22`
+
+| Before | After |
+|:-------|:------|
+| `writeHtmlReport` writes source code with syntax colors (`stok-` classes) | `writeHtmlReport` writes source code without syntax colors. The command line writes the report with syntax colors. |
+
+The npm package does not contain the command line.
+[Install it from Git](https://github.com/fallow-rs/oxc-coverage#rust-and-the-command-line),
+then give it the coverage file. `--root` is the directory of your project:
+
+```bash
+oxc-coverage-instrument report --format html --root /repo coverage-final.json --output-dir coverage/
+```
+
 ## Architecture
 
-The package is a napi-rs binding over `oxc_coverage_instrument`,
-`oxc_coverage_report`, and `oxc_coverage_reports`; all instrumentation,
-remapping, conversion, and reporting logic lives in Rust, and the
-JavaScript layer only marshals options and JSON. Coverage maps cross the boundary
-as JSON strings rather than as object graphs, which keeps one serialization
-format between the native and WebAssembly bindings.
+The package is a napi-rs binding over `oxc_coverage_instrument` and
+`oxc_coverage_reports`. The instrumentation, remapping, conversion, and reporters
+of the binding are Rust code. The integrations for Vitest, Babel, and Karma are
+JavaScript code on top of the binding.
+Coverage maps cross the boundary as JSON strings rather than as object graphs,
+which keeps one serialization format between the native and WebAssembly bindings.
 
 ### Runtime matrix
 
@@ -509,7 +529,10 @@ The npm package ships prebuilt native bindings for seven platforms plus two
 WebAssembly fallbacks: `@oxc-coverage-instrument/binding-wasm32-wasi` for
 runtimes with `SharedArrayBuffer`, and a single-threaded `wasm32-wasip1` variant
 for runtimes without it. The WASM binding is selected when no matching native
-binary is available, or explicitly through `NAPI_RS_FORCE_WASI`.
+binary is available, or explicitly through `NAPI_RS_FORCE_WASI`. npm installs both
+WebAssembly packages on each operating system and CPU, because the `browser`
+export selects one of them at run time. Their `engines` field requires Node.js
+20.19, 22.13, or 23.5 and later.
 
 | Runtime | Binding | Notes |
 |:--------|:--------|:------|
@@ -523,8 +546,8 @@ binary is available, or explicitly through `NAPI_RS_FORCE_WASI`.
 | StackBlitz / WebContainer | partial | Newer WebContainer images load the wasm binding; older ones may fall through. Live smoke tracked in [#88](https://github.com/fallow-rs/oxc-coverage/issues/88). |
 
 `examples/wasm-node/` is an end-to-end Node smoke exercising native and WASM.
-`examples/cloudflare-workers/` compares Worker `FileCoverage` with native output
-byte for byte, without credentials.
+`examples/cloudflare-workers/` checks that the parsed `FileCoverage` of the Worker
+equals the native one, without credentials.
 
 `NAPI_RS_FORCE_WASI` opts out of the native binding even when one is available.
 Set it to `1` to prefer WASM and fall back to native if the WASM binding cannot

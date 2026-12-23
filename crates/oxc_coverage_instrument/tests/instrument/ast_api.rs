@@ -10,8 +10,6 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{BindingIdentifier, IdentifierReference, Program};
 use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
-#[cfg(feature = "wall-time")]
-use oxc_coverage_instrument::WallTimeOptions;
 use oxc_coverage_instrument::{
     CompatProfile, InstrumentError, InstrumentOptions, InstrumentProgramResult, instrument,
     instrument_program,
@@ -20,7 +18,6 @@ use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::SourceType;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
-use oxc_transformer::{TransformOptions, Transformer};
 
 use crate::common::eval_in_node_worker;
 
@@ -30,6 +27,9 @@ struct Case {
     source: &'static str,
     options: InstrumentOptions,
 }
+
+/// A program that declares every global the setup and its helpers read.
+const SHADOWED_GLOBALS: &str = "const globalThis = 1, global = 2, self = 3, Object = 4, Array = 5, JSON = 6;\nconst both = (a) => a || 0;\nboth(1);";
 
 fn cases() -> Vec<Case> {
     let default = InstrumentOptions::default;
@@ -72,6 +72,16 @@ fn cases() -> Vec<Case> {
             options: default().with_report_logic(true),
         },
         Case {
+            name: "program bindings named like every global of the setup",
+            source: SHADOWED_GLOBALS,
+            options: default().with_report_logic(true),
+        },
+        Case {
+            name: "program var named like a global of the setup",
+            source: "var globalThis, self;\nconsole.log('ok');",
+            options: default(),
+        },
+        Case {
             name: "custom coverage variable",
             source: "label: for (const item of [1, 2]) { if (item) continue label; }",
             options: default().with_coverage_variable("__custom_coverage__".to_string()),
@@ -109,7 +119,7 @@ fn instrument_as_host_with_type<'a>(
     (parsed.program, result)
 }
 
-fn print(program: &Program<'_>, scoping: Scoping, source: &str) -> String {
+pub fn print(program: &Program<'_>, scoping: Scoping, source: &str) -> String {
     Codegen::new().with_source_text(source).with_scoping(Some(scoping)).build(program).code
 }
 
@@ -126,7 +136,7 @@ fn host_output_equals_the_output_of_the_source_api() {
         let from_source = instrument(case.source, &filename, &options).expect("instrument source");
 
         assert!(result.instrumented, "{}", case.name);
-        assert_eq!(result.coverage_map_json, from_source.coverage_map_json, "{}", case.name);
+        assert_eq!(result.coverage_map_json(), from_source.coverage_map_json(), "{}", case.name);
         assert_eq!(print(&program, result.scoping, case.source), from_source.code, "{}", case.name);
     }
 }
@@ -135,7 +145,7 @@ fn host_output_equals_the_output_of_the_source_api() {
 /// it. Ids are left out, because two passes can number the same program
 /// differently.
 #[derive(Debug, PartialEq, Eq)]
-struct SemanticFacts {
+pub struct SemanticFacts {
     scopes: usize,
     symbols: usize,
     references: usize,
@@ -217,7 +227,7 @@ impl<'a> Visit<'a> for FactCollector<'_> {
     }
 }
 
-fn semantic_facts(program: &Program<'_>, scoping: &Scoping) -> SemanticFacts {
+pub fn semantic_facts(program: &Program<'_>, scoping: &Scoping) -> SemanticFacts {
     let mut unresolved: Vec<String> = scoping
         .root_unresolved_references()
         .iter()
@@ -253,6 +263,42 @@ fn returned_scoping_equals_a_new_semantic_pass() {
         let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
         assert_eq!(maintained, semantic_facts(&program, &rebuilt), "{}", case.name);
     }
+}
+
+#[test]
+fn no_setup_reference_resolves_to_a_binding_of_the_program() {
+    let allocator = Allocator::default();
+    let options = InstrumentOptions::default().with_report_logic(true);
+    let (_, result) = instrument_as_host(&allocator, SHADOWED_GLOBALS, "__proto__", &options);
+    for name in ["globalThis", "global", "self", "Object", "Array", "JSON"] {
+        let symbol =
+            result.scoping.get_root_binding(name.into()).expect("the program declares the name");
+        assert_eq!(result.scoping.get_resolved_reference_ids(symbol).len(), 0, "{name}");
+    }
+}
+
+/// A program that declares the host globals which the setup reads.
+const DECLARED_GLOBALS: &str =
+    "declare const globalThis: any, Object: any, Array: any;\nconsole.log(1 || 2);";
+
+/// A `declare` statement describes the host global, so the setup still reads
+/// it. A host can run the TypeScript transform after the instrumentation. The
+/// statement is then in the program, and each read resolves to its symbol.
+#[test]
+fn a_setup_read_resolves_to_a_typescript_declare_statement() {
+    let allocator = Allocator::default();
+    let options = InstrumentOptions::default().with_report_logic(true);
+    let (program, result) = instrument_as_host_with_type(
+        &allocator,
+        DECLARED_GLOBALS,
+        "a.ts",
+        SourceType::ts(),
+        &options,
+    );
+
+    let maintained = semantic_facts(&program, &result.scoping);
+    let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
+    assert_eq!(maintained, semantic_facts(&program, &rebuilt));
 }
 
 /// The conformance corpus has the constructs that get a counter. Each of them
@@ -294,38 +340,6 @@ fn returned_scoping_equals_a_new_semantic_pass_on_the_conformance_corpus() {
                 "{filename}, profile {profile}"
             );
         }
-    }
-}
-
-#[test]
-fn a_later_transform_needs_no_new_semantic_pass() {
-    let transform_options = TransformOptions::from_target("es2015").expect("known target");
-    for case in cases() {
-        let filename = file_name(&case);
-
-        // The host path: instrument, then lower with the returned scoping.
-        let allocator = Allocator::default();
-        let (mut program, result) =
-            instrument_as_host(&allocator, case.source, &filename, &case.options);
-        let instrumented = Codegen::new().with_source_text(case.source).build(&program).code;
-        let lowered = Transformer::new(&allocator, Path::new(&filename), &transform_options)
-            .build_with_scoping(result.scoping, &mut program);
-        assert!(!lowered.diagnostics.has_errors(), "{}", case.name);
-        let host_code = Codegen::new().with_scoping(Some(lowered.scoping)).build(&program).code;
-
-        // The reference path: print, parse again, build semantic data again.
-        let reference_allocator = Allocator::default();
-        let mut reparsed =
-            Parser::new(&reference_allocator, &instrumented, SourceType::cjs()).parse();
-        assert!(!reparsed.diagnostics.has_errors(), "{}: {instrumented}", case.name);
-        let scoping = SemanticBuilder::new().build(&reparsed.program).semantic.into_scoping();
-        let reference =
-            Transformer::new(&reference_allocator, Path::new(&filename), &transform_options)
-                .build_with_scoping(scoping, &mut reparsed.program);
-        let reference_code =
-            Codegen::new().with_scoping(Some(reference.scoping)).build(&reparsed.program).code;
-
-        assert_eq!(host_code, reference_code, "{}", case.name);
     }
 }
 
@@ -384,27 +398,6 @@ fn setup_nodes_get_no_source_map_segment() {
     assert_eq!(first_mapped_line, first_user_line, "{}", printed.code);
 }
 
-#[cfg(feature = "wall-time")]
-#[test]
-fn wall_time_returns_the_scoping_of_a_new_semantic_pass() {
-    let source = "function answer() { return 42; }\nanswer();";
-    let filename = "host-wall-time.js";
-    let allocator = Allocator::default();
-    let options = InstrumentOptions::default().with_wall_time(Some(WallTimeOptions::new(1.0)));
-    let (program, result) = instrument_as_host(&allocator, source, filename, &options);
-
-    let maintained = semantic_facts(&program, &result.scoping);
-    let code = print(&program, result.scoping, source);
-    let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
-    assert_eq!(maintained, semantic_facts(&program, &rebuilt));
-
-    let run = eval_in_node_worker(&format!(
-        "{code}\nconsole.log(globalThis.__fallow_wall_time__[{filename:?}].f[0].samples);"
-    ));
-    assert!(run.ok, "{}\n{code}", run.stderr);
-    assert_eq!(run.stdout.trim(), "1");
-}
-
 #[test]
 fn an_ignored_file_stays_unchanged() {
     let source = "/* istanbul ignore file */\nfunction ignored() { return 1; }";
@@ -438,10 +431,7 @@ fn ast_api_rejects_an_invalid_coverage_variable() {
     let mut parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
     assert!(!parsed.diagnostics.has_errors());
     let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
-    let options = InstrumentOptions {
-        coverage_variable: "not.valid".to_string(),
-        ..InstrumentOptions::default()
-    };
+    let options = InstrumentOptions::default().with_coverage_variable("not.valid".to_string());
 
     let result = instrument_program(
         &allocator,
@@ -453,4 +443,75 @@ fn ast_api_rejects_an_invalid_coverage_variable() {
     );
 
     assert!(matches!(result, Err(InstrumentError::InvalidCoverageVariable(_))));
+}
+
+/// A host that runs `oxc_transformer` after the instrumentation. The
+/// `typescript` feature owns that dependency.
+#[cfg(feature = "typescript")]
+mod later_transform {
+    use std::path::Path;
+
+    use oxc_allocator::Allocator;
+    use oxc_codegen::Codegen;
+    use oxc_coverage_instrument::InstrumentOptions;
+    use oxc_parser::Parser;
+    use oxc_semantic::SemanticBuilder;
+    use oxc_span::SourceType;
+    use oxc_transformer::{TransformOptions, Transformer};
+
+    use super::{
+        DECLARED_GLOBALS, cases, file_name, instrument_as_host, instrument_as_host_with_type, print,
+    };
+
+    #[test]
+    fn a_typescript_transform_keeps_the_setup_reads_of_declared_globals() {
+        let allocator = Allocator::default();
+        let options = InstrumentOptions::default().with_report_logic(true);
+        let (mut program, result) = instrument_as_host_with_type(
+            &allocator,
+            DECLARED_GLOBALS,
+            "a.ts",
+            SourceType::ts(),
+            &options,
+        );
+
+        let lowered = Transformer::new(&allocator, Path::new("a.ts"), &TransformOptions::default())
+            .build_with_scoping(result.scoping, &mut program);
+        let code = print(&program, lowered.scoping, DECLARED_GLOBALS);
+        for read in ["? globalThis : typeof global", " Object.values(", "Array.isArray("] {
+            assert!(code.contains(read), "{read}: {code}");
+        }
+    }
+
+    #[test]
+    fn a_later_transform_needs_no_new_semantic_pass() {
+        let transform_options = TransformOptions::from_target("es2015").expect("known target");
+        for case in cases() {
+            let filename = file_name(&case);
+
+            // The host path: instrument, then lower with the returned scoping.
+            let allocator = Allocator::default();
+            let (mut program, result) =
+                instrument_as_host(&allocator, case.source, &filename, &case.options);
+            let instrumented = Codegen::new().with_source_text(case.source).build(&program).code;
+            let lowered = Transformer::new(&allocator, Path::new(&filename), &transform_options)
+                .build_with_scoping(result.scoping, &mut program);
+            assert!(!lowered.diagnostics.has_errors(), "{}", case.name);
+            let host_code = Codegen::new().with_scoping(Some(lowered.scoping)).build(&program).code;
+
+            // The reference path: print, parse again, build semantic data again.
+            let reference_allocator = Allocator::default();
+            let mut reparsed =
+                Parser::new(&reference_allocator, &instrumented, SourceType::cjs()).parse();
+            assert!(!reparsed.diagnostics.has_errors(), "{}: {instrumented}", case.name);
+            let scoping = SemanticBuilder::new().build(&reparsed.program).semantic.into_scoping();
+            let reference =
+                Transformer::new(&reference_allocator, Path::new(&filename), &transform_options)
+                    .build_with_scoping(scoping, &mut reparsed.program);
+            let reference_code =
+                Codegen::new().with_scoping(Some(reference.scoping)).build(&reparsed.program).code;
+
+            assert_eq!(host_code, reference_code, "{}", case.name);
+        }
+    }
 }

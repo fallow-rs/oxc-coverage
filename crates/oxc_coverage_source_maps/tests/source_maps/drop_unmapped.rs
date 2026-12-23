@@ -4,8 +4,7 @@
 use std::collections::BTreeMap;
 
 use oxc_coverage_source_maps::{
-    RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map_with_options,
-    remap_coverage_with_options,
+    RemapOptions, SourceMapStore, SourceMaps, remap_coverage, remap_coverage_map,
 };
 use oxc_coverage_types::{BranchEntry, FunctionIdentity, Location, Position};
 
@@ -16,8 +15,8 @@ fn drop_unmapped_default_keeps_generated_positions() {
     // Without `drop_unmapped`, unmapped positions keep their generated-output
     // coordinates and nothing is pruned.
     let fc = mixed_mapped_file_coverage();
-    let remapped =
-        remap_coverage(&fc).expect("remap with embedded map and default options succeeds");
+    let remapped = remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new())
+        .expect("remap with embedded map and default options succeeds");
 
     assert_eq!(remapped.statement_map.len(), 2, "default keeps both statements");
     assert_eq!(remapped.fn_map.len(), 2, "default keeps both functions");
@@ -28,8 +27,9 @@ fn drop_unmapped_default_keeps_generated_positions() {
 #[test]
 fn drop_unmapped_prunes_statements_and_aligned_counters() {
     let fc = mixed_mapped_file_coverage();
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
 
     assert!(remapped.statement_map.contains_key("keep"));
     assert!(!remapped.statement_map.contains_key("drop"));
@@ -41,8 +41,9 @@ fn drop_unmapped_prunes_statements_and_aligned_counters() {
 #[test]
 fn drop_unmapped_prunes_functions_when_decl_or_loc_fails() {
     let fc = mixed_mapped_file_coverage();
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
 
     assert!(remapped.fn_map.contains_key("keep"));
     assert!(!remapped.fn_map.contains_key("drop"), "function with unmapped loc drops");
@@ -71,8 +72,9 @@ fn drop_unmapped_prunes_function_identity_overlay_with_its_function() {
     overlay.insert("drop".to_string(), identity("fallow:fn:drop", "d", 1));
     fc.x_fallow_function_map = Some(overlay);
 
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
 
     let overlay = remapped.x_fallow_function_map.expect("overlay survives drop_unmapped");
     assert!(overlay.contains_key("keep"), "kept function retains its overlay entry");
@@ -87,8 +89,9 @@ fn drop_unmapped_prunes_function_identity_overlay_with_its_function() {
 #[test]
 fn drop_unmapped_prunes_branch_arms_and_realigns_counters() {
     let fc = mixed_mapped_file_coverage();
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
 
     // Per-arm prune: arm 0 (line 1) survives, arm 1 (line 2) drops.
     let kept =
@@ -105,8 +108,9 @@ fn drop_unmapped_prunes_branch_arms_and_realigns_counters() {
 #[test]
 fn drop_unmapped_drops_whole_branch_when_no_arms_survive() {
     let fc = mixed_mapped_file_coverage();
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
 
     assert!(
         !remapped.branch_map.contains_key("drop_no_arms"),
@@ -133,8 +137,9 @@ fn drop_unmapped_drops_an_if_with_only_an_implicit_else_left() {
         fc.b.insert(id.to_string(), vec![1, 2]);
     }
 
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
 
     assert_eq!(remapped.b.get("mapped"), Some(&vec![1, 2]));
     assert!(!remapped.branch_map.contains_key("unmapped"));
@@ -144,15 +149,16 @@ fn drop_unmapped_drops_an_if_with_only_an_implicit_else_left() {
 #[test]
 fn drop_unmapped_falls_back_to_first_mapped_arm_when_outer_loc_fails() {
     let fc = mixed_mapped_file_coverage();
-    let opts = RemapOptions { drop_unmapped: true };
-    let embedded = remap_coverage_with_options(&fc, opts).expect("embedded remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let embedded =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("embedded remap succeeds");
 
     let mut stored_fc = fc;
     let map = stored_fc.input_source_map.take().expect("fixture has an embedded map");
     let mut store = SourceMapStore::new();
     store.add_map(stored_fc.path.clone(), &map);
     let stored =
-        store.transform_coverage_with_options(&stored_fc, opts).expect("stored remap succeeds");
+        remap_coverage(&stored_fc, SourceMaps::Store(&store), opts).expect("stored remap succeeds");
 
     for remapped in [&embedded, &stored] {
         let branch =
@@ -179,8 +185,9 @@ fn drop_unmapped_keeps_unknown_line_zero_positions() {
     );
     fc.s.insert("blank".to_string(), 0);
 
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_with_options(&fc, opts).expect("drop_unmapped remap succeeds");
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, opts).expect("drop_unmapped remap succeeds");
     assert!(
         remapped.statement_map.contains_key("blank"),
         "`line: 0` sentinel positions survive `drop_unmapped`",
@@ -193,8 +200,8 @@ fn drop_unmapped_applies_to_coverage_map_helper() {
     let mut coverage_map = BTreeMap::new();
     coverage_map.insert("intermediate.js".to_string(), fc);
 
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = remap_coverage_map_with_options(&coverage_map, opts);
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped = remap_coverage_map(&coverage_map, SourceMaps::Embedded, opts);
     let entry = remapped.get(SRC_PATH).expect("entry is rekeyed by source path");
     assert_eq!(entry.statement_map.len(), 1, "drop_unmapped flows through coverage-map helper");
     assert_eq!(entry.fn_map.keys().collect::<Vec<_>>(), vec!["0"]);
@@ -207,15 +214,14 @@ fn drop_unmapped_applies_through_store() {
     let mut store = SourceMapStore::new();
     store.add_map("intermediate.js", &one_line_identity_map());
 
-    let opts = RemapOptions { drop_unmapped: true };
-    let remapped = store
-        .transform_coverage_with_options(&fc, opts)
+    let opts = RemapOptions::new().with_drop_unmapped(true);
+    let remapped = remap_coverage(&fc, SourceMaps::Store(&store), opts)
         .expect("store-driven drop_unmapped remap succeeds");
     assert_eq!(remapped.statement_map.len(), 1);
 
     let mut coverage_map = BTreeMap::new();
     coverage_map.insert("intermediate.js".to_string(), fc);
-    let remapped_map = store.transform_coverage_map_with_options(&coverage_map, opts);
+    let remapped_map = remap_coverage_map(&coverage_map, SourceMaps::Store(&store), opts);
     let entry = remapped_map.get(SRC_PATH).expect("store map-level helper rekeys by source path");
     assert_eq!(entry.statement_map.len(), 1);
 }

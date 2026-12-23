@@ -74,32 +74,31 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # The CLI enables the wall-time extension and the html reporter, so its
-      # size does not show what core coverage costs. The example links the
-      # instrumenter alone: one build without a feature, one with the Fallow
-      # extensions. Both builds write the same path, so copy each result.
+      # The CLI has the Fallow extensions and the html reporter, so its size
+      # does not show what core coverage costs. The first example links the
+      # instrumenter alone. The second one links the extensions too. Neither
+      # has the default `typescript` feature, so the difference is the cost of
+      # the extensions.
       - name: Build the instrumenter example without and with the extensions
         run: |
           set -euo pipefail
-          cargo build --release -p oxc_coverage_instrument --example instrument
-          cp target/release/examples/instrument instrument-core
-          cargo build --release -p oxc_coverage_instrument --example instrument --features fallow
-          cp target/release/examples/instrument instrument-fallow
+          cargo build --release -p oxc_coverage_instrument --example instrument --no-default-features
+          cargo build --release -p fallow_coverage_extensions --example extensions --no-default-features
 
       - name: Track binary sizes
         run: |
           set -euo pipefail
 
           CLI_SIZE=$(stat -c%s target/release/oxc-coverage-instrument)
-          CORE_SIZE=$(stat -c%s instrument-core)
-          FALLOW_SIZE=$(stat -c%s instrument-fallow)
+          CORE_SIZE=$(stat -c%s target/release/examples/instrument)
+          FALLOW_SIZE=$(stat -c%s target/release/examples/extensions)
 
           {
             echo "## Instrumenter example size"
             echo "| Build | Bytes |"
             echo "|:------|------:|"
-            echo "| Core coverage | $CORE_SIZE |"
-            echo "| With the Fallow extensions | $FALLOW_SIZE |"
+            echo "| Core coverage, no TypeScript pass | $CORE_SIZE |"
+            echo "| Fallow extensions, no TypeScript pass | $FALLOW_SIZE |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           CLI_SIZE="$CLI_SIZE" CORE_SIZE="$CORE_SIZE" FALLOW_SIZE="$FALLOW_SIZE" python3 - <<'PY' > bloat-bench.json
@@ -113,12 +112,12 @@ jobs:
                   "value": int(os.environ["CLI_SIZE"]),
               },
               {
-                  "name": "Binary Size (instrumenter example, core coverage)",
+                  "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
                   "unit": "bytes",
                   "value": int(os.environ["CORE_SIZE"]),
               },
               {
-                  "name": "Binary Size (instrumenter example, Fallow extensions)",
+                  "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
                   "unit": "bytes",
                   "value": int(os.environ["FALLOW_SIZE"]),
               },

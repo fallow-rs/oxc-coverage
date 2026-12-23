@@ -61,8 +61,8 @@ function writeHtml(run, options) {
  * support the options. All other reporters, and the terminal reporters with
  * their colors and column widths, come from `@vitest/istanbul-lib-report`.
  *
- * `html` is one of them: the native report highlights the syntax of each file
- * while it writes, which takes much longer. `native-html` selects it.
+ * `html` is one of them: the native report has other pages, without syntax
+ * colors. `native-html` selects it.
  */
 const NATIVE_REPORTERS = {
   json(run, options) {

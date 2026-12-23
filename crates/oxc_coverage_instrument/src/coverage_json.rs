@@ -32,149 +32,171 @@ pub fn coverage_json(coverage: &FileCoverage) -> String {
         .saturating_add(statement_map.len().saturating_mul(96))
         .saturating_add(fn_map.len().saturating_mul(224))
         .saturating_add(branch_map.len().saturating_mul(288));
-    let mut out = String::with_capacity(capacity);
+    let mut out = Vec::with_capacity(capacity);
 
-    out.push_str("{\"path\":");
+    out.extend_from_slice(b"{\"path\":");
     string(&mut out, path);
-    out.push_str(",\"statementMap\":");
+    out.extend_from_slice(b",\"statementMap\":");
     map(&mut out, statement_map, location);
-    out.push_str(",\"fnMap\":");
+    out.extend_from_slice(b",\"fnMap\":");
     map(&mut out, fn_map, |out, FnEntry { name, line, decl, loc }| {
-        out.push_str("{\"name\":");
+        out.extend_from_slice(b"{\"name\":");
         string(out, name);
-        out.push_str(",\"line\":");
+        out.extend_from_slice(b",\"line\":");
         number(out, *line);
-        out.push_str(",\"decl\":");
+        out.extend_from_slice(b",\"decl\":");
         location(out, decl);
-        out.push_str(",\"loc\":");
+        out.extend_from_slice(b",\"loc\":");
         location(out, loc);
-        out.push('}');
+        out.push(b'}');
     });
-    out.push_str(",\"branchMap\":");
+    out.extend_from_slice(b",\"branchMap\":");
     map(&mut out, branch_map, |out, BranchEntry { loc, line, branch_type, locations }| {
-        out.push_str("{\"loc\":");
+        out.extend_from_slice(b"{\"loc\":");
         location(out, loc);
-        out.push_str(",\"line\":");
+        out.extend_from_slice(b",\"line\":");
         number(out, *line);
-        out.push_str(",\"type\":");
+        out.extend_from_slice(b",\"type\":");
         string(out, branch_type);
-        out.push_str(",\"locations\":[");
+        out.extend_from_slice(b",\"locations\":[");
         for (index, arm) in locations.iter().enumerate() {
             if index > 0 {
-                out.push(',');
+                out.push(b',');
             }
             location(out, arm);
         }
-        out.push_str("]}");
+        out.extend_from_slice(b"]}");
     });
-    out.push_str(",\"s\":");
+    out.extend_from_slice(b",\"s\":");
     map(&mut out, s, |out, count| number(out, *count));
-    out.push_str(",\"f\":");
+    out.extend_from_slice(b",\"f\":");
     map(&mut out, f, |out, count| number(out, *count));
-    out.push_str(",\"b\":");
+    out.extend_from_slice(b",\"b\":");
     map(&mut out, b, |out, arms| counts(out, arms));
     if let Some(b_t) = b_t {
-        out.push_str(",\"bT\":");
+        out.extend_from_slice(b",\"bT\":");
         map(&mut out, b_t, |out, arms| counts(out, arms));
     }
     // The two optional values have no fixed shape or are rare, so the generic
     // serializer writes them.
     if let Some(input_source_map) = input_source_map {
-        out.push_str(",\"inputSourceMap\":");
-        out.push_str(
-            &serde_json::to_string(input_source_map).expect("a JSON value serializes infallibly"),
-        );
+        out.extend_from_slice(b",\"inputSourceMap\":");
+        serde_json::to_writer(&mut out, input_source_map)
+            .expect("a JSON value serializes infallibly");
     }
     if let Some(function_map) = x_fallow_function_map {
-        out.push_str(",\"x_fallow_functionMap\":");
-        out.push_str(
-            &serde_json::to_string(function_map)
-                .expect("the function identity map serializes infallibly"),
-        );
+        out.extend_from_slice(b",\"x_fallow_functionMap\":");
+        serde_json::to_writer(&mut out, function_map)
+            .expect("the function map serializes infallibly");
     }
-    out.push('}');
-    out
+    out.push(b'}');
+    String::from_utf8(out).expect("JSON text of strings and numbers is UTF-8")
 }
 
-fn map<T>(out: &mut String, entries: &BTreeMap<String, T>, value: impl Fn(&mut String, &T)) {
-    out.push('{');
+fn map<T>(out: &mut Vec<u8>, entries: &BTreeMap<String, T>, value: impl Fn(&mut Vec<u8>, &T)) {
+    out.push(b'{');
     for (index, (key, entry)) in entries.iter().enumerate() {
         if index > 0 {
-            out.push(',');
+            out.push(b',');
         }
         string(out, key);
-        out.push(':');
+        out.push(b':');
         value(out, entry);
     }
-    out.push('}');
+    out.push(b'}');
 }
 
-fn location(out: &mut String, location: &Location) {
-    out.push_str("{\"start\":");
+fn location(out: &mut Vec<u8>, location: &Location) {
+    out.extend_from_slice(b"{\"start\":");
     position(out, &location.start);
-    out.push_str(",\"end\":");
+    out.extend_from_slice(b",\"end\":");
     position(out, &location.end);
-    out.push('}');
+    out.push(b'}');
 }
 
 /// An unknown position is `{}`, as in the `Serialize` implementation of
 /// [`Position`].
-fn position(out: &mut String, position: &Position) {
+fn position(out: &mut Vec<u8>, position: &Position) {
     if position.line == 0 && position.column == 0 {
-        out.push_str("{}");
+        out.extend_from_slice(b"{}");
         return;
     }
-    out.push_str("{\"line\":");
+    out.extend_from_slice(b"{\"line\":");
     number(out, position.line);
-    out.push_str(",\"column\":");
+    out.extend_from_slice(b",\"column\":");
     number(out, position.column);
-    out.push('}');
+    out.push(b'}');
 }
 
-fn counts(out: &mut String, counts: &[u32]) {
-    out.push('[');
+fn counts(out: &mut Vec<u8>, counts: &[u32]) {
+    out.push(b'[');
     for (index, count) in counts.iter().enumerate() {
         if index > 0 {
-            out.push(',');
+            out.push(b',');
         }
         number(out, *count);
     }
-    out.push(']');
+    out.push(b']');
 }
 
-fn number(out: &mut String, mut value: u32) {
-    // `u32::MAX` has 10 decimal digits.
-    let mut digits = ['0'; 10];
-    let mut start = digits.len();
-    loop {
-        start = start.saturating_sub(1);
-        digits[start] = char::from_digit(value % 10, 10).unwrap_or('0');
-        value /= 10;
-        if value == 0 {
-            break;
+/// The two ASCII digits of each number below 100.
+const DIGIT_PAIRS: [[u8; 2]; 100] = {
+    let mut pairs = [[b'0'; 2]; 100];
+    let mut value = 1;
+    while value < pairs.len() {
+        let [tens, ones] = pairs[value - 1];
+        pairs[value] = if ones == b'9' { [tens + 1, b'0'] } else { [tens, ones + 1] };
+        value += 1;
+    }
+    pairs
+};
+
+/// Write `value` in decimal. Each append has a constant length, so it needs no
+/// call to copy the digits.
+fn number(out: &mut Vec<u8>, value: u32) {
+    let pair = |value: u32| DIGIT_PAIRS[value as usize % 100];
+    match value {
+        0..10 => out.push(pair(value)[1]),
+        10..100 => out.extend_from_slice(&pair(value)),
+        100..1_000 => {
+            let [tens, ones] = pair(value);
+            out.extend_from_slice(&[pair(value / 100)[1], tens, ones]);
+        }
+        1_000..10_000 => four_digits(out, value),
+        _ => {
+            number(out, value / 10_000);
+            four_digits(out, value % 10_000);
         }
     }
-    out.extend(&digits[start..]);
+}
+
+/// Write `value`, which is less than 10,000, with leading zeros.
+fn four_digits(out: &mut Vec<u8>, value: u32) {
+    let [thousands, hundreds] = DIGIT_PAIRS[value as usize / 100 % 100];
+    let [tens, ones] = DIGIT_PAIRS[value as usize % 100];
+    out.extend_from_slice(&[thousands, hundreds, tens, ones]);
 }
 
 /// Write `text` as a JSON string. Text with a character that JSON escapes
 /// goes through the generic serializer.
-fn string(out: &mut String, text: &str) {
+fn string(out: &mut Vec<u8>, text: &str) {
     if text.bytes().any(|byte| byte < 0x20 || byte == b'"' || byte == b'\\') {
-        out.push_str(&serde_json::to_string(text).expect("a string serializes infallibly"));
+        serde_json::to_writer(out, text).expect("a string serializes infallibly");
     } else {
-        out.push('"');
-        out.push_str(text);
-        out.push('"');
+        out.push(b'"');
+        out.extend_from_slice(text.as_bytes());
+        out.push(b'"');
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use oxc_coverage_types::FileCoverage;
+    use std::collections::BTreeMap;
+
+    use oxc_coverage_types::{FileCoverage, FunctionIdentity};
 
     use super::{coverage_json, number};
-    use crate::{InstrumentOptions, instrument};
+    use crate::{InputSourceMap, InstrumentOptions, instrument};
 
     fn assert_equals_serde(coverage: &FileCoverage) {
         assert_eq!(coverage_json(coverage), serde_json::to_string(coverage).unwrap());
@@ -187,18 +209,32 @@ mod tests {
             r#"{"version":3,"sources":["a \"quoted\"\\path.ts"],"names":[],"mappings":"AAAA"}"#;
         let cases = [
             InstrumentOptions::default(),
-            InstrumentOptions { report_logic: true, ..InstrumentOptions::default() },
-            InstrumentOptions {
-                input_source_map: Some(input_map.to_string()),
-                ..InstrumentOptions::default()
-            },
-            #[cfg(feature = "function-identity")]
-            InstrumentOptions { function_identity_overlay: true, ..InstrumentOptions::default() },
+            InstrumentOptions::default().with_report_logic(true),
+            InstrumentOptions::default()
+                .with_input_source_map(Some(InputSourceMap::new(input_map))),
         ];
         for options in cases {
             let result = instrument(source, "dir/file.js", &options).unwrap();
             assert_equals_serde(&result.coverage_map);
         }
+    }
+
+    #[test]
+    fn output_equals_serde_json_for_the_function_map() {
+        let mut coverage =
+            instrument("function f() {}", "dir/file.js", &InstrumentOptions::default())
+                .unwrap()
+                .coverage_map;
+        let function = &coverage.fn_map["0"];
+        let identity = FunctionIdentity {
+            id: "an \"id\"".to_string(),
+            name: function.name.clone(),
+            path: coverage.path.clone(),
+            decl: function.decl.clone(),
+            loc: function.loc.clone(),
+        };
+        coverage.x_fallow_function_map = Some(BTreeMap::from([("0".to_string(), identity)]));
+        assert_equals_serde(&coverage);
     }
 
     #[test]
@@ -223,11 +259,11 @@ mod tests {
     }
 
     #[test]
-    fn numbers_have_no_leading_zero() {
-        for value in [0, 7, 10, 99, 100, 4_294_967_295] {
-            let mut out = String::new();
+    fn numbers_equal_their_decimal_string() {
+        for value in (0..=10_100).chain([99_999, 100_000, 100_000_001, u32::MAX]) {
+            let mut out = Vec::new();
             number(&mut out, value);
-            assert_eq!(out, value.to_string());
+            assert_eq!(out, value.to_string().as_bytes());
         }
     }
 }

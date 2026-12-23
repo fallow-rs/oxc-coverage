@@ -6,8 +6,7 @@
 //! The `lcov` crate is a dev-dependency only; the emitter itself takes no
 //! runtime dependency on it.
 
-use oxc_coverage_report::summarize;
-use oxc_coverage_reports::lcov as emitter;
+use oxc_coverage_reports::{lcov as emitter, summarize};
 use oxc_coverage_types::parse_coverage_map;
 use std::path::Path;
 

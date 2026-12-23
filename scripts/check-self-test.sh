@@ -334,6 +334,11 @@ write_fake_surface_fixture() {
     "$napi_dir/npm/wasm32-wasi-singlethreaded/package.json"
 
   while IFS= read -r file; do
+    if [ -d "$ROOT/crates/oxc_coverage_instrument_napi/$file" ]; then
+      mkdir -p "$napi_dir/$file"
+      printf 'original-root:%s\n' "$file" >"$napi_dir/$file/source"
+      continue
+    fi
     printf 'original-root:%s\n' "$file" >"$napi_dir/$file"
   done < <(node -e 'for (const file of require(process.argv[1]).files) console.log(file)' "$napi_dir/package.json")
   printf 'original-root:%s\n' 'coverage-instrument.wasm32-wasi.wasm' \
@@ -487,16 +492,23 @@ chmod +x "$TMP/matrix-bin/node"
 FAKE_AST_CARGO_LOG="$TMP/matrix-cargo.log" PATH="$TMP/matrix-bin:/usr/bin:/bin" \
   "$CHECK" feature-matrix >"$TMP/feature-matrix.log" 2>&1
 assert_equal "$(<"$TMP/matrix-cargo.log")" "$ROOT||node scripts/check-feature-boundaries.test.mjs
+$ROOT||test -p oxc_coverage_instrument --no-default-features --all-targets
+$ROOT||test -p oxc_coverage_instrument --no-default-features --doc
+$ROOT||clippy -p oxc_coverage_instrument --no-default-features --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --no-default-features --no-deps --document-private-items
 $ROOT||test -p oxc_coverage_instrument --all-targets
 $ROOT||test -p oxc_coverage_instrument --doc
 $ROOT||clippy -p oxc_coverage_instrument --all-targets -- -D warnings
 $ROOT|-D warnings|doc -p oxc_coverage_instrument --no-deps --document-private-items
-$ROOT||clippy -p oxc_coverage_instrument --features function-identity --all-targets -- -D warnings
-$ROOT||clippy -p oxc_coverage_instrument --features wall-time --all-targets -- -D warnings
-$ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --all-targets
-$ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --doc
-$ROOT||clippy -p oxc_coverage_instrument --features fallow,ast-api --all-targets -- -D warnings
-$ROOT|-D warnings|doc -p oxc_coverage_instrument --features fallow,ast-api --no-deps --document-private-items
+$ROOT||test -p oxc_coverage_instrument --no-default-features --features ast-api --all-targets
+$ROOT||test -p oxc_coverage_instrument --no-default-features --features ast-api --doc
+$ROOT||clippy -p oxc_coverage_instrument --no-default-features --features ast-api --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --no-default-features --features ast-api --no-deps --document-private-items
+$ROOT||test -p oxc_coverage_instrument --features ast-api --all-targets
+$ROOT||test -p oxc_coverage_instrument --features ast-api --doc
+$ROOT||clippy -p oxc_coverage_instrument --features ast-api --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --features ast-api --no-deps --document-private-items
+$ROOT||clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings
 $ROOT||node scripts/check-feature-boundaries.mjs" \
   "feature-matrix commands"
 
@@ -680,6 +692,7 @@ assert_contains "$TMP/all-local-body.log" "run_feature_matrix"
 assert_contains "$TMP/all-local-body.log" "run_real_world_gates"
 
 sed -n '/^run_version_sync() {$/,/^}$/p' "$CHECK" >"$TMP/version-sync-body.log"
+assert_contains "$TMP/version-sync-body.log" "./scripts/version.py check"
 assert_contains \
   "$TMP/version-sync-body.log" \
   "node scripts/npm-pack-surface-check.mjs --metadata-only"

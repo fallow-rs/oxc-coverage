@@ -24,8 +24,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io;
 
-use oxc_coverage_report::{ReportNode, Visitor, walk};
 use oxc_coverage_types::FileCoverage;
+
+use crate::{ReportNode, Visitor, walk};
 
 const FILE_COL: usize = 50;
 const PCT_COL: usize = 8;
@@ -181,7 +182,7 @@ fn push_range(out: &mut String, start: u32, end: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxc_coverage_report::summarize;
+    use crate::summarize;
     use oxc_coverage_types::parse_coverage_map;
 
     fn render(json: &str) -> String {

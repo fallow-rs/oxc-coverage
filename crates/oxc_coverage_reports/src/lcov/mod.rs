@@ -35,10 +35,10 @@ use std::io;
 use std::path::Path;
 
 use cow_utils::CowUtils as _;
-use oxc_coverage_report::{NodeKind, ReportNode, Visitor, walk};
 use oxc_coverage_types::{FileCoverage, FnEntry};
 
 use crate::projection::relative_source_path;
+use crate::{NodeKind, ReportNode, Visitor, walk};
 
 /// Write an LCOV report to `out`. `root_dir` is used to relativize `SF:` paths.
 ///

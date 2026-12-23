@@ -29,12 +29,15 @@
 //! - **Progressive enhancement**: without JS the report still renders
 //!   correctly; JS adds sortable index tables and an explicit
 //!   auto/light/dark toggle that overrides `prefers-color-scheme`.
-//! - **Server-side syntax highlighting**: detail-page source views are
-//!   tokenized in Rust via [`syntect`] (extended with [`two_face`] for
+//! - **Server-side syntax highlighting**: with the `highlight` feature,
+//!   detail-page source views are tokenized in Rust via
+//!   [`syntect`][syntect] (extended with [`two_face`][two_face] for
 //!   TypeScript / TSX / JSX coverage) and emitted as
 //!   `<span class="stok-...">` markup. No client-side tokenizer, no
-//!   flash of unstyled source, works with JS off. Tokenization is
-//!   CPU-bound, so per-file rendering fans out across cores via [`rayon`].
+//!   flash of unstyled source, works with JS off. Without the feature the
+//!   source view is escaped text in the same table.
+//! - **Parallel pages**: per-file rendering is CPU-bound, so it fans out
+//!   across cores via [`rayon`].
 //! - **Opt-in wall time**: a store from [`HtmlOptions::with_wall_time`] adds a
 //!   hot-function table to the pages with sampled functions, plus
 //!   `wall-time.css` and `wall-time.js`. Without a matching sample, no byte
@@ -57,13 +60,14 @@ mod options;
 mod output;
 mod page;
 mod paths;
+#[cfg(feature = "highlight")]
+mod syntax;
 mod wall_time;
 
 use std::io;
 use std::path::{Component, Path};
 
-use oxc_coverage_report::{CoverageMap, NodeKind, ReportNode, summarize};
-use oxc_coverage_source_maps::remap_coverage_map;
+use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_map};
 use rayon::prelude::*;
 
 use assets::{BASE_CSS, BASE_JS, COVERAGE_TOKENS_CSS};
@@ -74,9 +78,16 @@ use paths::PhysicalPaths;
 
 pub use options::{HtmlOptions, HtmlOptionsError};
 use wall_time::WallTimeIndex;
+
+use crate::{CoverageMap, NodeKind, ReportNode, summarize};
 pub use wall_time::WallTimeStore;
 
-/// Render a complete HTML coverage report into `output_dir`.
+/// Render a complete HTML coverage report into `output_dir` and return the
+/// report tree that the pages show.
+///
+/// Read the totals for a coverage threshold from the returned tree. A separate
+/// [`summarize`] of `coverage_map` counts the generated code when an entry
+/// carries an `inputSourceMap`, so its percentages can differ from the pages.
 ///
 /// `coverage_map` may carry `inputSourceMap` entries; they are remapped
 /// through [`oxc_coverage_source_maps::remap_coverage_map`] before the
@@ -110,7 +121,7 @@ pub fn write(
     root_dir: &Path,
     output_dir: &Path,
     options: &HtmlOptions,
-) -> io::Result<()> {
+) -> io::Result<ReportNode> {
     write_report(coverage_map, root_dir, output_dir, options, || Ok(()))
 }
 
@@ -123,7 +134,7 @@ fn write_report(
     output_dir: &Path,
     options: &HtmlOptions,
     output_opened: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<ReportNode> {
     // Only pay for the remap (and its clone plus orphan-counter prune) when at
     // least one entry carries an `inputSourceMap`; a map with none renders
     // identically from the borrowed original. The skipped branch therefore does
@@ -134,7 +145,7 @@ fn write_report(
     // this function ever re-serializes a raw `FileCoverage`.
     let remapped;
     let report_map = if coverage_map.values().any(|coverage| coverage.input_source_map.is_some()) {
-        remapped = remap_coverage_map(coverage_map);
+        remapped = remap_coverage_map(coverage_map, SourceMaps::Embedded, RemapOptions::new());
         &remapped
     } else {
         coverage_map
@@ -163,7 +174,7 @@ fn write_report(
     for (name, contents) in wall_time_assets {
         output.write(Path::new(name), contents.as_bytes())?;
     }
-    Ok(())
+    Ok(root)
 }
 
 fn validate_report_paths(node: &ReportNode) -> io::Result<()> {
@@ -219,9 +230,10 @@ fn render_node(
             let html = render_folder_index(node, children, ctx, depth);
             output.write(ctx.physical_paths.output_path(node), html.as_bytes())?;
 
-            // Detail pages are CPU-bound on syntect tokenization, so fanning
-            // the children out scales with the cores a CI runner has. Folder
-            // children re-enter here and parallelize their own subtrees.
+            // Detail pages are CPU-bound, with the `highlight` feature mostly on
+            // syntax tokenization, so fanning the children out scales with the
+            // cores a CI runner has.
+            // Folder children re-enter here and parallelize their own subtrees.
             children
                 .par_iter()
                 .map(|child| {

@@ -114,7 +114,7 @@ fn pragmas_fixture_skips_only_the_pragma_marked_functions() {
 #[test]
 fn source_map_output_is_v3_shaped() {
     let source = read_fixture("typescript-advanced.ts");
-    let opts = InstrumentOptions { source_map: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_source_map(true);
     let result = instrument(&source, "typescript-advanced.ts", &opts).unwrap();
 
     let sm = result.source_map.as_ref().expect("Source map should be present");

@@ -4,9 +4,9 @@
  *   1. theme toggle (auto / light / dark, persisted to localStorage),
  *   2. sortable index tables (click or keyboard, aria-sort updates).
  *
- * Syntax highlighting of source view is done server-side in Rust via
- * syntect; the detail-page HTML arrives pre-spanned so there is no
- * client-side tokenizer or paint-time work here.
+ * This script has no tokenizer. With the `highlight` feature of the
+ * reporter crate, Rust code writes the token spans of the source view
+ * into the detail page. Without it, the source view is escaped text.
  *
  * The page is fully usable without JS: missing JS just means no sort
  * and no explicit theme toggle (prefers-color-scheme still works).
@@ -186,9 +186,9 @@
     return trimmed;
   }
 
-  // Source syntax highlighting is rendered server-side by syntect, so
-  // there is no client-side tokenizer here. The detail-page <pre> cells
-  // arrive with `<span class="stok-...">` markup already in the HTML.
+  // This script does not change the source text in the <pre> cells of a
+  // detail page. Only a report from a build with the `highlight` feature
+  // has `<span class="stok-...">` markup in them.
 
   // ---------- File filter (index pages) ---------------------------------
   // Hooks: <input id="cov-filter"> + <div id="cov-filter-count"> +

@@ -1,6 +1,8 @@
 rules:
-  # crates.io publishing uses CARGO_REGISTRY_TOKEN. Trusted publishing for
-  # multi-crate workspaces requires per-crate setup that is not yet configured.
+  # Both registries use trusted publishing. `publish-crate` gets a short-lived
+  # token from rust-lang/crates-io-auth-action through OIDC and passes it to
+  # `cargo publish` as CARGO_REGISTRY_TOKEN. `publish` runs `npm publish` with
+  # OIDC.
   use-trusted-publishing:
     ignore:
       - release-npm.yml
@@ -9,16 +11,16 @@ rules:
   superfluous-actions:
     ignore:
       - release-npm.yml
-  # release-npm.yml separates the matrix `build` job (uses actions/cache) from
-  # the privileged `publish` and `publish-crate` jobs, which use neither
-  # actions/cache nor downloaded build cache; `cargo publish` and
-  # `npm publish` operate on freshly-downloaded artifacts only.
+  # In release-npm.yml, the matrix `build` job and the `publish-crate` job use
+  # ./.github/actions/setup-rust, which restores a cargo cache through
+  # Swatinem/rust-cache. The `publish` job restores no cache and publishes the
+  # artifacts of the same run.
   cache-poisoning:
     ignore:
       - release-npm.yml
   # benchmark-action/github-action-benchmark requires `github-token` in `with:`
   # (it is not env-mappable). Coverage badge push uses GITHUB_TOKEN via the
-  # default checkout credentials.
+  # default checkout credentials. release-npm.yml reads no `secrets` value.
   secrets-outside-env:
     ignore:
       - bloat.yml
@@ -35,9 +37,8 @@ rules:
   template-injection:
     ignore:
       - ci.yml
-  # release-npm.yml installs exact npm 11.12.1 because the runner-bundled npm
-  # does not provide the trusted-publishing behavior required by this release.
-  # The exact first-party tool pin is covered by the release contract self-test.
+  # release-npm.yml installs no npm version of its own. It checks the exact
+  # version of the bundled npm and installs dependencies with `npm ci`.
   adhoc-packages:
     ignore:
       - release-npm.yml

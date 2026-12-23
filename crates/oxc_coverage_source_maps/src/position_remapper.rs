@@ -13,15 +13,6 @@ use crate::{
     sources::has_resolved_source,
 };
 
-/// Generated-line adjustment applied before output-map composition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GeneratedLineShift {
-    /// First generated line whose mappings move down.
-    pub first_following_line: u32,
-    /// Number of generated lines inserted before `first_following_line`.
-    pub line_delta: u32,
-}
-
 /// A prepared, parsed `inputSourceMap` with reusable lookup caches.
 ///
 /// Lets the instrument crate decide, at AST-transform time, whether a coverage
@@ -60,8 +51,8 @@ impl PositionRemapper {
     }
 
     /// Whether an istanbul `Location` survives `getMapping` resolution, that is
-    /// whether `remap_coverage_with_options(.., RemapOptions { drop_unmapped:
-    /// true })` would keep the entry.
+    /// whether [`crate::remap_coverage`] with
+    /// [`RemapOptions::drop_unmapped`] would keep the entry.
     ///
     /// The eager AST-level drop gate consults this so it agrees with the
     /// deferred prune by construction: both ask `get_mapping_location`, so a
@@ -115,7 +106,7 @@ impl PositionRemapper {
     }
 
     /// Remap one coverage object to every original source of this source map,
-    /// as [`crate::remap_coverage_to_map_with_options`] does.
+    /// as [`crate::remap_coverage_to_map`] does.
     #[must_use]
     pub fn remap_coverage_to_map(
         &self,
@@ -144,39 +135,12 @@ impl PositionRemapper {
 #[must_use]
 pub fn finalize_generated_source_map(
     output_json: &str,
-    shift: Option<GeneratedLineShift>,
     prepared_input: Option<&PositionRemapper>,
     input_source_map_json: Option<&str>,
 ) -> String {
-    let Ok(mut output_sm) = SourceMap::from_json(output_json) else {
+    let Ok(output_sm) = SourceMap::from_json(output_json) else {
         return output_json.to_string();
     };
-    if let Some(shift) = shift {
-        let mappings = output_sm
-            .all_mappings()
-            .iter()
-            .copied()
-            .map(|mut mapping| {
-                if mapping.generated_line >= shift.first_following_line {
-                    mapping.generated_line =
-                        mapping.generated_line.saturating_add(shift.line_delta);
-                }
-                mapping
-            })
-            .collect();
-        output_sm = SourceMap::from_parts_with_extensions(
-            output_sm.file.clone(),
-            output_sm.source_root.clone(),
-            output_sm.sources.clone(),
-            output_sm.sources_content.clone(),
-            output_sm.names.clone(),
-            mappings,
-            output_sm.ignore_list.clone(),
-            output_sm.debug_id.clone(),
-            output_sm.scopes.clone(),
-            output_sm.extensions.clone(),
-        );
-    }
 
     let parsed_input = if prepared_input.is_none() {
         input_source_map_json.and_then(|json| SourceMap::from_json(json).ok())

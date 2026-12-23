@@ -3,12 +3,13 @@
 use napi::bindgen_prelude::{Function, Uint8Array};
 use napi_derive::napi;
 use oxc_coverage_instrument::{
-    CompatProfile, InstrumentOptions, InstrumentSourceType, V8FunctionCoverage, V8ToIstanbulOptions,
+    CompatProfile, InputSourceMap, InstrumentOptions, InstrumentSourceType, V8FunctionCoverage,
+    V8ToIstanbulOptions,
 };
 use oxc_coverage_types::{MergeableCoverageMap, UnknownColumns};
 
 use crate::{
-    collector::{Collector, CollectorError, RANGE_ENDS},
+    collector::{Collector, CollectorError},
     generic_failure, invalid_coverage_json_error, parse_v8_functions,
 };
 
@@ -67,8 +68,6 @@ impl CoverageCollector {
             .with_track_optional_chain(false)
             .with_source_type(Some(InstrumentSourceType::Jsx))
             .with_source_map(true)
-            .with_compose_output_source_map(false)
-            .with_range_ends(RANGE_ENDS)
             .with_ignore_class_methods(ignored.clone());
         if let Some(variable) = variable {
             instrument = instrument.with_coverage_variable(variable);
@@ -94,7 +93,9 @@ impl CoverageCollector {
         filename: String,
         input_source_map: Option<String>,
     ) -> napi::Result<CollectedModule> {
-        self.instrument.input_source_map = input_source_map;
+        // Vite chains the source maps itself.
+        self.instrument.input_source_map =
+            input_source_map.map(|json| InputSourceMap::new(json).with_chain_output(false));
         let (result, shape) = self
             .collector
             .instrument(&source, &filename, &mut self.instrument)

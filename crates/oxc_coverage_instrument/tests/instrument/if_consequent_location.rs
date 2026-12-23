@@ -131,11 +131,9 @@ fn option_keeps_arm_zero_absent_under_an_ignore_if_pragma() {
 #[test]
 fn istanbul_profile_overrides_the_option() {
     let source = "if (a) { b(); } else { c(); }";
-    let options = InstrumentOptions {
-        compat: Some(CompatProfile::Istanbul),
-        if_consequent_location: true,
-        ..InstrumentOptions::default()
-    };
+    let options = InstrumentOptions::default()
+        .with_compat(Some(CompatProfile::Istanbul))
+        .with_if_consequent_location(true);
     let result = run(source, &options);
     let branch = if_branches(&result)[0];
 

@@ -2,11 +2,15 @@
 //!
 //! Two invocation shapes:
 //!
-//! Instrument (default, also via the explicit `instrument` subcommand):
+//! Instrument (default, also via the explicit `instrument` subcommand). Options
+//! go before or after FILE, and `--` ends them:
 //!   `oxc-coverage-instrument FILE`                  # instrument, print to stdout
 //!   `oxc-coverage-instrument FILE -o OUTPUT`        # instrument, write to file
 //!   `oxc-coverage-instrument FILE --coverage-map`   # print coverage map JSON
 //!   `oxc-coverage-instrument FILE --source-map`     # include source map
+//!   `oxc-coverage-instrument FILE --compat istanbul` # match istanbul-lib-instrument
+//!   `oxc-coverage-instrument FILE --strip-typescript` # remove TypeScript syntax
+//!   `oxc-coverage-instrument --coverage-map -- FILE` # FILE can start with `-`
 //!
 //! Report (consumes a `coverage-final.json`):
 //!   `oxc-coverage-instrument report --format text COVERAGE.json`
@@ -28,17 +32,24 @@ use std::{
     process::ExitCode,
 };
 
-use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, WallTimeOptions, instrument};
-use oxc_coverage_report::{CoverageMap, ReportNode, summarize};
+use fallow_coverage_extensions::{ExtensionOptions, WallTimeOptions, instrument};
+use oxc_coverage_instrument::{
+    CompatProfile, InstrumentOptions, InstrumentResult, TypeScriptOptions,
+};
 use oxc_coverage_reports::{
-    Format,
-    html::{HtmlOptions, WallTimeStore},
+    CoverageMap, Format, ReportNode,
+    html::{self, HtmlOptions, WallTimeStore},
+    summarize,
 };
 use oxc_coverage_types::parse_coverage_map_validated;
 
 /// Name of the global the instrumented code writes into when
 /// `--coverage-variable` is absent.
 const DEFAULT_COVERAGE_VARIABLE: &str = "__coverage__";
+
+/// Each value of `--compat` with the profile that it selects. The usage text and
+/// the error for an unknown value take the names from this table.
+const COMPAT_PROFILES: &[(&str, CompatProfile)] = &[("istanbul", CompatProfile::Istanbul)];
 
 /// `--threshold` default: percentage at or above which html cells render green.
 const DEFAULT_GREEN_THRESHOLD: f64 = 80.0;
@@ -51,21 +62,29 @@ const EXIT_EMPTY_COVERAGE: u8 = 3;
 
 struct InstrumentArgs {
     filename: String,
+    flags: InstrumentFlags,
+}
+
+/// The options of the instrument command.
+struct InstrumentFlags {
     output_file: Option<String>,
     coverage_map_only: bool,
     source_map: bool,
     coverage_variable: String,
+    compat: Option<CompatProfile>,
+    strip_typescript: bool,
     wall_time: Option<WallTimeOptions>,
 }
 
-impl InstrumentArgs {
-    fn new(filename: String) -> Self {
+impl InstrumentFlags {
+    fn new() -> Self {
         Self {
-            filename,
             output_file: None,
             coverage_map_only: false,
             source_map: false,
             coverage_variable: DEFAULT_COVERAGE_VARIABLE.to_string(),
+            compat: None,
+            strip_typescript: false,
             wall_time: None,
         }
     }
@@ -86,14 +105,38 @@ impl InstrumentArgs {
     }
 }
 
+/// The report that `--format` selects.
+#[derive(Clone, Copy)]
+enum ReportTarget {
+    /// A report that goes to stdout or to the `-o` file.
+    Stream(Format),
+    /// The directory tree of the html reporter.
+    Html,
+}
+
+impl ReportTarget {
+    fn parse(name: &str) -> Option<Self> {
+        if name == "html" { Some(Self::Html) } else { Format::parse(name).map(Self::Stream) }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Stream(format) => format.as_str(),
+            Self::Html => "html",
+        }
+    }
+
+    fn is_html(self) -> bool {
+        matches!(self, Self::Html)
+    }
+}
+
 struct ReportArgs {
     coverage_file: String,
     output_file: Option<String>,
-    /// Output directory for multi-file formats, defaulting to `coverage/`.
-    /// `Some` exactly when `format.is_multi_file()`, so it also selects the
-    /// directory renderer over the stream renderer.
-    output_dir: Option<PathBuf>,
-    format: Format,
+    /// `--output-dir` (html only). Defaults to `coverage/`.
+    output_dir: PathBuf,
+    target: ReportTarget,
     /// Root directory used to relativize `SF:` (lcov) and `<class filename>`
     /// (cobertura) paths, and to resolve relative `file.path` entries to disk
     /// when rendering the html source view. Defaults to the current working
@@ -116,7 +159,7 @@ struct ReportArgsDraft {
     coverage_file: Option<String>,
     output_file: Option<String>,
     output_dir: Option<PathBuf>,
-    format: Option<Format>,
+    target: Option<ReportTarget>,
     root_dir: Option<PathBuf>,
     green_threshold: f64,
     threshold_was_set: bool,
@@ -130,7 +173,7 @@ impl ReportArgsDraft {
             coverage_file: None,
             output_file: None,
             output_dir: None,
-            format: None,
+            target: None,
             root_dir: None,
             green_threshold: DEFAULT_GREEN_THRESHOLD,
             threshold_was_set: false,
@@ -140,7 +183,7 @@ impl ReportArgsDraft {
     }
 
     fn set_format(&mut self, value: &str) -> Result<(), ExitCode> {
-        self.format = Some(Format::parse(value).ok_or_else(|| {
+        self.target = Some(ReportTarget::parse(value).ok_or_else(|| {
             eprintln!(
                 "error: unknown format '{value}'. Supported: text, text-summary, json-summary, lcov, cobertura, html"
             );
@@ -170,20 +213,14 @@ impl ReportArgsDraft {
     }
 
     fn finish(self) -> Result<ReportArgs, ExitCode> {
-        let format = self.format.unwrap_or(Format::Text);
-        self.validate_output_options(format)?;
+        let target = self.target.unwrap_or(ReportTarget::Stream(Format::Text));
+        self.validate_output_options(target)?;
 
         let coverage_file = self.coverage_file.ok_or_else(|| {
             eprintln!("error: report requires a coverage-final.json path");
             print_report_usage();
             ExitCode::FAILURE
         })?;
-
-        let output_dir = match (format.is_multi_file(), self.output_dir) {
-            (true, Some(p)) => Some(p),
-            (true, None) => Some(PathBuf::from("coverage")),
-            (false, _) => None,
-        };
 
         let root_dir = self.root_dir.unwrap_or_else(|| {
             env::current_dir().unwrap_or_else(|e| {
@@ -197,8 +234,8 @@ impl ReportArgsDraft {
         Ok(ReportArgs {
             coverage_file,
             output_file: self.output_file,
-            output_dir,
-            format,
+            output_dir: self.output_dir.unwrap_or_else(|| PathBuf::from("coverage")),
+            target,
             root_dir,
             green_threshold: self.green_threshold,
             wall_time_file: self.wall_time_file,
@@ -206,30 +243,30 @@ impl ReportArgsDraft {
         })
     }
 
-    fn validate_output_options(&self, format: Format) -> Result<(), ExitCode> {
-        if format.is_multi_file() && self.output_file.is_some() {
+    fn validate_output_options(&self, target: ReportTarget) -> Result<(), ExitCode> {
+        if target.is_html() && self.output_file.is_some() {
             eprintln!(
                 "error: --format {} produces a directory tree; use --output-dir instead of -o",
-                format.as_str()
+                target.as_str()
             );
             return Err(ExitCode::FAILURE);
         }
-        if !format.is_multi_file() && self.output_dir.is_some() {
+        if !target.is_html() && self.output_dir.is_some() {
             eprintln!(
                 "error: --output-dir is only valid for multi-file formats (html); use -o for --format {}",
-                format.as_str()
+                target.as_str()
             );
             return Err(ExitCode::FAILURE);
         }
         // `--threshold` reaches only the html reporter, so accepting it on any
         // other format would silently do nothing.
-        if self.threshold_was_set && !format.is_multi_file() {
+        if self.threshold_was_set && !target.is_html() {
             eprintln!(
                 "error: --threshold only applies to --format html; remove it or switch formats"
             );
             return Err(ExitCode::FAILURE);
         }
-        if self.wall_time_file.is_some() && !format.is_multi_file() {
+        if self.wall_time_file.is_some() && !target.is_html() {
             eprintln!(
                 "error: --wall-time-file only applies to --format html; remove it or switch formats"
             );
@@ -260,65 +297,48 @@ fn dispatch(args: &[String]) -> Result<ExitCode, ExitCode> {
     match args[1].as_str() {
         "report" => parse_report_args(&args[2..]).map(|a| run_report(&a)),
         "instrument" => parse_instrument_args(&args[2..]).map(|a| run_instrument(&a)),
-        other if other.starts_with('-') => {
-            eprintln!("error: unknown option: {other}");
-            print_usage();
-            Err(ExitCode::FAILURE)
-        }
         _ => parse_instrument_args(&args[1..]).map(|a| run_instrument(&a)),
     }
 }
 
-/// Resolve the leading positional filename for the instrument path.
-///
-/// Returns [`Err`] carrying the exit code when the first argument is help,
-/// version, a flag, or absent, so the caller returns without parsing options.
-fn instrument_filename(args: &[String]) -> Result<String, ExitCode> {
-    let Some(first) = args.first() else {
-        eprintln!("error: instrument requires a file argument");
-        print_instrument_usage();
-        return Err(ExitCode::FAILURE);
-    };
-
-    if first == "--help" || first == "-h" {
-        print_instrument_usage();
-        return Err(ExitCode::SUCCESS);
-    }
-    if first == "--version" || first == "-V" {
-        print_version();
-        return Err(ExitCode::SUCCESS);
-    }
-    if first.starts_with('-') {
-        eprintln!("error: unknown option: {first}");
+/// Record the one positional argument of the instrument command.
+fn set_instrument_file(filename: &mut Option<String>, value: &str) -> Result<(), ExitCode> {
+    if filename.is_some() {
+        eprintln!("error: unexpected argument: {value}");
         print_instrument_usage();
         return Err(ExitCode::FAILURE);
     }
-
-    Ok(first.clone())
+    *filename = Some(value.to_owned());
+    Ok(())
 }
 
 fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
-    let filename = instrument_filename(args)?;
-    let mut cli = InstrumentArgs::new(filename);
+    let mut filename = None;
+    let mut flags = InstrumentFlags::new();
 
-    let mut i = 1;
+    let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "-o" | "--output" => cli.output_file = Some(take_value(args, &mut i, "--output")?),
-            "--coverage-map" => cli.coverage_map_only = true,
-            "--source-map" => cli.source_map = true,
+            "-o" | "--output" => flags.output_file = Some(take_value(args, &mut i, "--output")?),
+            "--coverage-map" => flags.coverage_map_only = true,
+            "--source-map" => flags.source_map = true,
             "--coverage-variable" => {
-                cli.coverage_variable = take_value(args, &mut i, "--coverage-variable")?;
+                flags.coverage_variable = take_value(args, &mut i, "--coverage-variable")?;
             }
+            "--compat" => {
+                let value = take_value(args, &mut i, "--compat")?;
+                flags.compat = Some(parse_compat_profile(&value)?);
+            }
+            "--strip-typescript" => flags.strip_typescript = true,
             "--wall-time" => {
-                if cli.wall_time.is_none() {
-                    cli.wall_time = Some(WallTimeOptions::default());
+                if flags.wall_time.is_none() {
+                    flags.wall_time = Some(WallTimeOptions::default());
                 }
             }
             "--wall-time-sample-rate" => {
                 let raw = take_value(args, &mut i, "--wall-time-sample-rate")?;
                 let rate = parse_sample_rate(&raw)?;
-                cli.wall_time = Some(WallTimeOptions::new(rate));
+                flags.wall_time = Some(WallTimeOptions::new(rate));
             }
             "--version" | "-V" => {
                 print_version();
@@ -328,17 +348,29 @@ fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
                 print_instrument_usage();
                 return Err(ExitCode::SUCCESS);
             }
-            other => {
+            "--" => {
+                for value in &args[i + 1..] {
+                    set_instrument_file(&mut filename, value)?;
+                }
+                break;
+            }
+            other if other.starts_with('-') => {
                 eprintln!("error: unknown option: {other}");
                 print_instrument_usage();
                 return Err(ExitCode::FAILURE);
             }
+            other => set_instrument_file(&mut filename, other)?,
         }
         i += 1;
     }
 
-    cli.validate_output_options()?;
-    Ok(cli)
+    let Some(filename) = filename else {
+        eprintln!("error: instrument requires a file argument");
+        print_instrument_usage();
+        return Err(ExitCode::FAILURE);
+    };
+    flags.validate_output_options()?;
+    Ok(InstrumentArgs { filename, flags })
 }
 
 fn parse_report_args(args: &[String]) -> Result<ReportArgs, ExitCode> {
@@ -421,6 +453,22 @@ fn parse_percentage(value: &str, flag: &str) -> Result<f64, ExitCode> {
     Ok(parsed)
 }
 
+fn parse_compat_profile(value: &str) -> Result<CompatProfile, ExitCode> {
+    COMPAT_PROFILES.iter().find(|(name, _)| *name == value).map(|(_, profile)| *profile).ok_or_else(
+        || {
+            eprintln!(
+                "error: unknown compat profile '{value}'. Supported: {}",
+                compat_profile_names()
+            );
+            ExitCode::FAILURE
+        },
+    )
+}
+
+fn compat_profile_names() -> String {
+    COMPAT_PROFILES.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ")
+}
+
 fn parse_sample_rate(value: &str) -> Result<f64, ExitCode> {
     let parsed = value.parse::<f64>().map_err(|_| {
         eprintln!("error: --wall-time-sample-rate must be a number in (0, 1], got '{value}'");
@@ -457,14 +505,14 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
         }
     };
 
-    let opts = InstrumentOptions {
-        coverage_variable: cli.coverage_variable.clone(),
-        source_map: cli.source_map,
-        wall_time: cli.wall_time,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_coverage_variable(cli.flags.coverage_variable.clone())
+        .with_source_map(cli.flags.source_map)
+        .with_compat(cli.flags.compat)
+        .with_typescript(cli.flags.strip_typescript.then(TypeScriptOptions::new));
+    let extensions = ExtensionOptions::default().with_wall_time(cli.flags.wall_time);
 
-    let result = match instrument(&source, &cli.filename, &opts) {
+    let result = match instrument(&source, &cli.filename, &opts, &extensions) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {e}");
@@ -472,7 +520,7 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
         }
     };
 
-    if cli.coverage_map_only {
+    if cli.flags.coverage_map_only {
         return print_coverage_map(&result);
     }
     write_outputs(cli, &result)
@@ -483,11 +531,10 @@ fn run_report(args: &ReportArgs) -> ExitCode {
         Ok(map) => map,
         Err(code) => return code,
     };
-    let root = summarize(&map);
 
-    match &args.output_dir {
-        Some(output_dir) => render_report_dir(args, &map, &root, output_dir),
-        None => render_report_stream(args, &root),
+    match args.target {
+        ReportTarget::Html => render_html_report(args, &map),
+        ReportTarget::Stream(format) => render_report_stream(args, format, &summarize(&map)),
     }
 }
 
@@ -525,12 +572,7 @@ fn read_wall_time(path: &str) -> Result<WallTimeStore, ExitCode> {
     })
 }
 
-fn render_report_dir(
-    args: &ReportArgs,
-    map: &CoverageMap,
-    root: &ReportNode,
-    output_dir: &Path,
-) -> ExitCode {
+fn render_html_report(args: &ReportArgs, map: &CoverageMap) -> ExitCode {
     let mut html_opts = match HtmlOptions::new(args.green_threshold) {
         Ok(opts) => opts,
         Err(e) => {
@@ -544,15 +586,18 @@ fn render_report_dir(
             Err(code) => return code,
         }
     }
-    if let Err(e) = args.format.write_to_dir(map, &args.root_dir, output_dir, &html_opts) {
-        eprintln!("error: failed to render report: {e}");
-        return ExitCode::FAILURE;
-    }
-    eprintln!("HTML report written to {}", output_dir.display());
-    apply_fail_under(root, args.fail_under)
+    let root = match html::write(map, &args.root_dir, &args.output_dir, &html_opts) {
+        Ok(root) => root,
+        Err(e) => {
+            eprintln!("error: failed to render report: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    eprintln!("HTML report written to {}", args.output_dir.display());
+    apply_fail_under(&root, args.fail_under)
 }
 
-fn render_report_stream(args: &ReportArgs, root: &ReportNode) -> ExitCode {
+fn render_report_stream(args: &ReportArgs, format: Format, root: &ReportNode) -> ExitCode {
     if let Some(path) = &args.output_file {
         let mut file = match fs::File::create(path) {
             Ok(f) => f,
@@ -561,14 +606,14 @@ fn render_report_stream(args: &ReportArgs, root: &ReportNode) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        if let Err(e) = args.format.write(root, &args.root_dir, &mut file) {
+        if let Err(e) = format.write(root, &args.root_dir, &mut file) {
             eprintln!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }
     } else {
         let stdout = io::stdout();
         let mut handle = stdout.lock();
-        if let Err(e) = args.format.write(root, &args.root_dir, &mut handle) {
+        if let Err(e) = format.write(root, &args.root_dir, &mut handle) {
             eprintln!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }
@@ -576,6 +621,7 @@ fn render_report_stream(args: &ReportArgs, root: &ReportNode) -> ExitCode {
     apply_fail_under(root, args.fail_under)
 }
 
+/// `root` is the tree that the report shows, so the gate and the report agree.
 fn apply_fail_under(root: &ReportNode, fail_under: Option<f64>) -> ExitCode {
     if let Some(floor) = fail_under {
         let actual = root.summary.lines.pct;
@@ -601,7 +647,7 @@ fn print_coverage_map(result: &InstrumentResult) -> ExitCode {
 }
 
 fn write_outputs(cli: &InstrumentArgs, result: &InstrumentResult) -> ExitCode {
-    if let Some(path) = &cli.output_file {
+    if let Some(path) = &cli.flags.output_file {
         if let Err(code) = write_code_and_map(path, &cli.filename, result) {
             return code;
         }
@@ -610,7 +656,7 @@ fn write_outputs(cli: &InstrumentArgs, result: &InstrumentResult) -> ExitCode {
     }
 
     if let Some(sm) = &result.source_map
-        && let Err(code) = write_or_print_source_map(cli.output_file.as_deref(), sm)
+        && let Err(code) = write_or_print_source_map(cli.flags.output_file.as_deref(), sm)
     {
         return code;
     }
@@ -666,8 +712,7 @@ fn print_usage() {
 Istanbul-compatible JS/TS coverage instrumentation and reporting using Oxc
 
 USAGE:
-    oxc-coverage-instrument <file> [options]
-    oxc-coverage-instrument instrument <file> [options]
+    oxc-coverage-instrument [instrument] [options] <file> [options]
     oxc-coverage-instrument report --format <fmt> <coverage.json> [options]
 
 INSTRUMENT OPTIONS:
@@ -676,6 +721,11 @@ INSTRUMENT OPTIONS:
     --coverage-map               Print only the coverage map JSON
     --source-map                 Generate source map
     --coverage-variable <name>   Coverage variable name (default: __coverage__)
+    --compat <profile>           Match the coverage data of another instrumenter: {compat_profiles}
+    --strip-typescript           Remove TypeScript syntax from the output (default: keep it)
+    --                           End the options, so that the file name can start with `-`
+
+INSTRUMENT OPTIONS (FALLOW EXTENSION):
     --wall-time                  Enable per-function wall-time sampling (default: 0.01)
     --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]
 
@@ -691,13 +741,19 @@ REPORT OPTIONS:
     --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
                                  globalThis.__fallow_wall_time__ from the same run as the
                                  coverage file. Rejected on non-html formats.
-    --fail-under <pct>           Render the report, then exit 2 if aggregate line coverage
-                                 falls below this percentage. Works with every format.
+    --fail-under <pct>           Render the report, then exit 2 if the aggregate line coverage
+                                 that it shows is below this percentage. Works with every format.
+
+SOURCE MAPS:
+    When the coverage file has inputSourceMap entries, html remaps them and shows
+    original source positions. The other formats do not remap: they show the paths and
+    positions of the generated code. The totals and the --fail-under result can differ.
 
 GLOBAL OPTIONS:
     -V, --version                Print version
     -h, --help                   Print help",
-        env!("CARGO_PKG_VERSION")
+        env!("CARGO_PKG_VERSION"),
+        compat_profiles = compat_profile_names()
     );
 }
 
@@ -706,8 +762,7 @@ fn print_instrument_usage() {
         "oxc-coverage-instrument instrument
 
 USAGE:
-    oxc-coverage-instrument <file> [options]
-    oxc-coverage-instrument instrument <file> [options]
+    oxc-coverage-instrument [instrument] [options] <file> [options]
 
 OPTIONS:
     -o, --output <file>          Write instrumented code to file (default: stdout)
@@ -715,10 +770,16 @@ OPTIONS:
     --coverage-map               Print only the coverage map JSON
     --source-map                 Generate source map
     --coverage-variable <name>   Coverage variable name (default: __coverage__)
-    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
-    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]
+    --compat <profile>           Match the coverage data of another instrumenter: {compat_profiles}
+    --strip-typescript           Remove TypeScript syntax from the output (default: keep it)
+    --                           End the options, so that the file name can start with `-`
     -V, --version                Print version
-    -h, --help                   Print this help"
+    -h, --help                   Print this help
+
+OPTIONS (FALLOW EXTENSION):
+    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
+    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]",
+        compat_profiles = compat_profile_names()
     );
 }
 
@@ -741,15 +802,35 @@ OPTIONS:
     --wall-time-file <file>      Wall-time samples to show in the html report: the JSON form of
                                  globalThis.__fallow_wall_time__ from the same run as the
                                  coverage file. Rejected on non-html formats.
-    --fail-under <pct>           Render the report, then exit 2 if aggregate line coverage
-                                 falls below this percentage. Works with every format.
-    -h, --help                   Print this help"
+    --fail-under <pct>           Render the report, then exit 2 if the aggregate line coverage
+                                 that it shows is below this percentage. Works with every format.
+    -h, --help                   Print this help
+
+SOURCE MAPS:
+    When the coverage file has inputSourceMap entries, html remaps them and shows
+    original source positions. The other formats do not remap: they show the paths and
+    positions of the generated code. The totals and the --fail-under result can differ."
     );
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_percentage;
+    use super::{parse_instrument_args, parse_percentage};
+
+    #[test]
+    fn instrument_option_before_the_file_consumes_a_value_that_starts_with_a_dash() {
+        let args = ["-o", "-out.js", "app.js", "--source-map"].map(str::to_owned);
+        let parsed = parse_instrument_args(&args).unwrap();
+        assert_eq!(parsed.filename, "app.js");
+        assert_eq!(parsed.flags.output_file.as_deref(), Some("-out.js"));
+        assert!(parsed.flags.source_map);
+
+        // `--` as a value does not end the options.
+        let args = ["app.js", "-o", "--", "--source-map"].map(str::to_owned);
+        let parsed = parse_instrument_args(&args).unwrap();
+        assert_eq!(parsed.flags.output_file.as_deref(), Some("--"));
+        assert!(parsed.flags.source_map);
+    }
 
     #[test]
     fn parse_percentage_accepts_bounds_and_rejects_invalid_values() {
