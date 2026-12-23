@@ -145,11 +145,14 @@ impl PragmaMap {
 
     /// As [`PragmaMap::get`], but without the pragma that only an arrow at
     /// `token_start` has. For a statement, which can start at such an arrow.
+    ///
+    /// An ignored range has priority over a hint in it: `ignore if` ignores
+    /// less than the range.
     pub(super) fn get_by_offset(&self, token_start: u32) -> Option<IgnoreType> {
-        self.ignores
-            .get(&token_start)
-            .copied()
-            .or_else(|| self.in_ignored_range(token_start).then_some(IgnoreType::Next))
+        if self.in_ignored_range(token_start) {
+            return Some(IgnoreType::Next);
+        }
+        self.ignores.get(&token_start).copied()
     }
 
     /// Get the ignore type for a function, arrow, conditional or logical
@@ -166,7 +169,10 @@ impl PragmaMap {
         self.get(node_start)
     }
 
-    fn in_ignored_range(&self, offset: u32) -> bool {
+    /// Whether `offset` is between an `ignore start` and an `ignore stop` hint.
+    /// Istanbul has no such range, so a node that Istanbul does not visit reads
+    /// this and not [`PragmaMap::get`].
+    pub(super) fn in_ignored_range(&self, offset: u32) -> bool {
         self.ignored_ranges.iter().any(|&(start, end)| offset >= start && offset < end)
     }
 

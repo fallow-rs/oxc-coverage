@@ -6,6 +6,7 @@ use oxc_span::Span;
 use super::CoverageTransform;
 use super::hooks::{Admission, TransformHooks};
 use super::metadata::{BranchKind, BranchRecord, FunctionRecord};
+use super::pragma::PragmaMap;
 
 /// One branch arm collected before the branch id is chosen. A missing
 /// `location_span` is an arm with no source location. `body_span` is the code
@@ -82,9 +83,15 @@ impl<'a, H: TransformHooks<'a>> CoverageTransform<'a, H> {
     }
 
     /// Register a statement span and return the id of its counter. `None`
-    /// when the host skips the statement: no span is pushed and the caller
-    /// must emit no counter.
-    pub(super) fn add_statement(&mut self, span: Span) -> Option<usize> {
+    /// when the host skips the statement, or when the statement starts in an
+    /// ignored range: no span is pushed and the caller must emit no counter.
+    ///
+    /// The statement of a declarator, a class field or a concise arrow body is
+    /// the value. The node that has the value can start before the range.
+    pub(super) fn add_statement(&mut self, span: Span, pragmas: &PragmaMap) -> Option<usize> {
+        if pragmas.in_ignored_range(span.start) {
+            return None;
+        }
         let next_id = self.metadata.statements.len();
         match self.hooks.statement(span, next_id) {
             Admission::New => {

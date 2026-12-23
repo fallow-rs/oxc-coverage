@@ -341,7 +341,12 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
         if let Some(init) = &mut target.init {
             let name = Some(target.binding.name.to_string());
-            self.instrument_default_value(target.span, init, name, ctx);
+            if ctx.state.pragmas.in_ignored_range(target.span.start) {
+                // The default can start after the range, and then it counts.
+                self.infer_name_for_value(init, name);
+            } else {
+                self.instrument_default_value(target.span, init, name, ctx);
+            }
         }
     }
 
@@ -380,7 +385,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         expr: &mut AssignmentExpression<'arena>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
-        if !self.options.track_logical_assignment || !is_logical_assignment_operator(expr.operator)
+        if !self.options.track_logical_assignment
+            || !is_logical_assignment_operator(expr.operator)
+            || ctx.state.pragmas.in_ignored_range(expr.span.start)
         {
             return;
         }
@@ -499,6 +506,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         link_span: Span,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
+        if ctx.state.pragmas.in_ignored_range(link_span.start) {
+            return;
+        }
         // `gate_arms: false`: the `cov_fn_oc` helper references fixed arm
         // indices 0 and 1, so either both arms are registered or the link is
         // left unwrapped. The clamp covers a host AST with an empty object span.
