@@ -337,28 +337,39 @@ Module._resolveFilename = function (request, ...rest) {
   return original.call(this, request, ...rest);
 };`,
   );
+  const decisions = [
+    ['src/a.js', {}, true],
+    ['src/a.test.js', {}, false],
+    ['src/__tests__/a.js', {}, false],
+    ['src/a.js', { include: ['lib/**'] }, false],
+    ['src/a.js', { include: ['src/'] }, true],
+    ['src/a.js', { include: ['src/**', '!src/a.js'] }, false],
+    ['src/a.js', { exclude: ['src/**', '!src/a.js'] }, true],
+    ['src/a.js', { exclude: ['!src/a.js', 'src/**'] }, true],
+    ['node_modules/x/a.js', {}, false],
+    ['node_modules/.pnpm/x@1.0.0/node_modules/x/a.js', {}, false],
+    ['coverage/.cache/a.js', {}, false],
+    ['src/.hidden/a.js', { include: ['src/**'] }, true],
+    ['src/f2.js', { exclude: ['src/f{1..3}.js'] }, false],
+    ['src/a.es6', {}, false],
+  ];
   const script = `
 const babel = require(${JSON.stringify(require.resolve('@babel/core'))});
 const plugin = require(${JSON.stringify(join(__dirname, 'babel.js'))});
-const decide = (file, options) => {
+const cwd = ${JSON.stringify(project)};
+const decide = ([file, options]) => {
   let covered = false;
-  babel.transformSync('const a = 1;', { filename: file, cwd: ${JSON.stringify(project)}, babelrc: false, configFile: false,
-    plugins: [[plugin, { cwd: ${JSON.stringify(project)}, ...options, onCover: () => { covered = true; } }]] });
+  babel.transformSync('const a = 1;', { filename: cwd + '/' + file, cwd, babelrc: false, configFile: false,
+    plugins: [[plugin, { cwd, ...options, onCover: () => { covered = true; } }]] });
   return covered;
 };
-const p = (f) => ${JSON.stringify(project)} + '/' + f;
-console.log(JSON.stringify([
-  decide(p('src/a.js'), {}),
-  decide(p('src/a.test.js'), {}),
-  decide(p('src/__tests__/a.js'), {}),
-  decide(p('src/a.js'), { include: ['lib/**'] }),
-  decide(p('src/a.js'), { exclude: ['src/**', '!src/a.js'] }),
-  decide(p('node_modules/x/a.js'), {}),
-  decide(p('src/a.es6'), {}),
-]));`;
-  const run = spawnSync(process.execPath, ['-r', blocker, '-e', script], { encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(JSON.parse(run.stdout), [true, false, false, false, true, false, false]);
+console.log(JSON.stringify(${JSON.stringify(decisions)}.map(decide)));`;
+  const expected = decisions.map(([, , covered]) => covered);
+  for (const preload of [[], ['-r', blocker]]) {
+    const run = spawnSync(process.execPath, [...preload, '-e', script], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), expected);
+  }
 });
 
 // ---------------------------------------------------------------------------
