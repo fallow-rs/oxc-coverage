@@ -503,8 +503,8 @@ function default of a parameter or a destructuring target
 same.
 
 The right side of a logical assignment (`a ??= () => 1`) also has a counter in
-the default profile, and an anonymous function there keeps an empty runtime
-`name`. The strict Istanbul profile does not wrap it.
+the default profile. An anonymous function there keeps the runtime `name` that
+JavaScript gives it. The strict Istanbul profile does not wrap it.
 
 ### 8. Ignore pragmas that reach further than in Istanbul
 
