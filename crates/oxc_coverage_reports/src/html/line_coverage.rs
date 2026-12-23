@@ -65,9 +65,19 @@ impl BranchSummary {
 
 /// The shared per-line arm totals, labelled with the arm names the detail
 /// page renders beside the source.
+///
+/// A label such as `consequent` does not name its branch, so the arms of a line
+/// follow the order of the branches in the source. The keys of `branchMap` are
+/// strings, and `"10"` sorts before `"9"`. The numeric id only orders branches
+/// with one start, such as a ternary and the `a || b` in its condition.
 pub(super) fn compute_branched_lines(file: &FileCoverage) -> BTreeMap<u32, BranchSummary> {
     let mut arms_by_line: BTreeMap<u32, Vec<BranchArm>> = BTreeMap::new();
-    for (id, entry) in &file.branch_map {
+    let mut branches: Vec<(&String, &BranchEntry)> = file.branch_map.iter().collect();
+    branches.sort_by_key(|(id, entry)| {
+        let start = &entry.loc.start;
+        (start.line, start.column, id.parse::<u32>().unwrap_or(u32::MAX))
+    });
+    for (id, entry) in branches {
         let line = branch_line(entry);
         if line == 0 {
             continue;
@@ -122,4 +132,26 @@ pub(super) fn compute_fn_lines(file: &FileCoverage) -> BTreeMap<u32, u32> {
         out.entry(line).and_modify(|v| *v = (*v).max(hits)).or_insert(hits);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use oxc_coverage_types::parse_coverage_map;
+
+    use super::*;
+
+    #[test]
+    fn arms_of_one_line_follow_the_source_order() {
+        // `a || b ? 1 : 2, c ? 1 : 2` where the ids follow neither the source order nor the string order.
+        let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{
+            "9":{"loc":{"start":{"line":1,"column":0},"end":{"line":1,"column":14}},"line":1,"type":"cond-expr","locations":[{"start":{},"end":{}}]},
+            "10":{"loc":{"start":{"line":1,"column":0},"end":{"line":1,"column":6}},"line":1,"type":"binary-expr","locations":[{"start":{},"end":{}}]},
+            "1":{"loc":{"start":{"line":1,"column":16},"end":{"line":1,"column":25}},"line":1,"type":"if","locations":[{"start":{},"end":{}}]}
+        },"s":{},"f":{},"b":{"9":[1],"10":[2],"1":[0]}}}"#;
+        let map = parse_coverage_map(json).unwrap();
+        assert_eq!(
+            compute_branched_lines(&map["a.js"])[&1].detail_aria().unwrap(),
+            "consequent arm hit 1 times, operand 1 arm hit 2 times, true arm missed 0 times"
+        );
+    }
 }
