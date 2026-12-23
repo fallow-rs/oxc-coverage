@@ -511,6 +511,34 @@ mod markup {
     }
 
     #[test]
+    fn missing_source_detail_keeps_the_branch_and_function_data() {
+        // `f` on line 1 never ran. Line 3 has a statement and a branch with a
+        // missed arm, and line 5 has only such a branch.
+        let branch = |id: u32, line: u32| {
+            let span = format!(
+                r#"{{"start":{{"line":{line},"column":0}},"end":{{"line":{line},"column":9}}}}"#
+            );
+            format!(
+                r#""{id}":{{"loc":{span},"line":{line},"type":"if","locations":[{span},{span}]}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"missing.js":{{"path":"missing.js","statementMap":{{"0":{{"start":{{"line":3,"column":0}},"end":{{"line":3,"column":9}}}}}},"fnMap":{{"0":{{"name":"f","line":1,"decl":{{"start":{{"line":1,"column":0}},"end":{{"line":1,"column":10}}}},"loc":{{"start":{{"line":1,"column":13}},"end":{{"line":1,"column":15}}}}}}}},"branchMap":{{{},{}}},"s":{{"0":1}},"f":{{"0":0}},"b":{{"0":[1,0],"1":[7,0]}}}}}}"#,
+            branch(0, 3),
+            branch(1, 5),
+        );
+        let dir = tempfile::TempDir::new().unwrap();
+        let map = parse_coverage_map(&json).unwrap();
+        let out_dir = dir.path().join("html");
+        write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
+        let detail = fs::read_to_string(out_dir.join("missing.js.html")).unwrap();
+        assert!(detail.contains("Source file unavailable at"), "got:\n{detail}");
+        assert!(detail.contains("Line 1, no statement: function not called"), "got:\n{detail}");
+        assert!(detail.contains("<tr class=\"line partial\" id=\"L3\""), "got:\n{detail}");
+        assert!(detail.contains("id=\"L5\"") && detail.contains("true=7"), "got:\n{detail}");
+    }
+
+    #[test]
     fn missing_source_detail_shows_path_and_search_root_notice() {
         let dir = tempfile::TempDir::new().unwrap();
         let json = r#"{"missing.js":{"path":"missing.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":12}}},"fnMap":{},"branchMap":{},"s":{"0":0},"f":{},"b":{}}}"#;
