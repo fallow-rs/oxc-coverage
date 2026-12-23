@@ -431,3 +431,41 @@ fn instrument_version_flag_mid_args_short_circuits() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("oxc-coverage-instrument"), "got: {stdout}");
 }
+
+/// The reader of the pipe is closed, so each write to the stream fails. The
+/// exit code is that of an I/O failure and not that of a panic.
+#[test]
+fn a_failed_write_to_stdout_or_stderr_exits_with_the_io_failure_code() {
+    let source = write_temp("closed_pipe.js", "function f() { return 1; }");
+    let coverage = write_temp(
+        "closed_pipe.json",
+        r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#,
+    );
+    let source = source.to_str().unwrap();
+    let coverage = coverage.to_str().unwrap();
+    let closed_pipe = || {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        writer
+    };
+
+    for args in [
+        vec!["--version"],
+        vec![source],
+        vec![source, "--coverage-map"],
+        vec!["report", "--format", "text", coverage],
+        vec!["report", "--format", "json-summary", coverage],
+    ] {
+        let output = cli().args(&args).stdout(closed_pipe()).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.starts_with("error: "), "{args:?}: {stderr}");
+    }
+
+    // The source map goes to stderr. A diagnostic does too, but its loss does
+    // not change the exit code.
+    for (args, code) in [(vec![source, "--source-map"], 1), (vec!["--help"], 0)] {
+        let output = cli().args(&args).stderr(closed_pipe()).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+    }
+}
