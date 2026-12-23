@@ -30,7 +30,8 @@ struct MultiByteChar {
 /// Istanbul and Babel report columns as UTF-16 code units (JavaScript string
 /// indices), not UTF-8 bytes. The two differ only after a multi-byte
 /// character, so the index records these characters and no conversion reads
-/// the source again.
+/// the source again. The index uses 8 bytes for each multi-byte character, so
+/// for text of two-byte characters it is four times the size of the source.
 pub struct LineIndex {
     source_len: usize,
     lines: Vec<Line>,
@@ -188,16 +189,18 @@ mod tests {
         let text =
             "a\r\nb\rc\nd\u{2028}\u{1F600}x\u{2029}\u{e9}\u{65e5}y\u{2027}\r\n\r\r\n\n\u{1F600}";
         // Each shift puts the characters at other places in the words and
-        // the blocks of the index.
-        for shift in 0..=BLOCK_SIZE {
-            let source = format!("{}{text}{}{text}", "-".repeat(shift), "-".repeat(3 * BLOCK_SIZE));
+        // the blocks of the index. The two line ends are the last bytes of
+        // the source.
+        for (shift, end) in (0..=BLOCK_SIZE).flat_map(|shift| [(shift, "\r"), (shift, "\r\n")]) {
+            let (before, between) = ("-".repeat(shift), "-".repeat(3 * BLOCK_SIZE));
+            let source = format!("{before}{text}{between}{text}{end}");
             let index = LineIndex::new(&source);
             for offset in (0..=source.len()).filter(|&offset| source.is_char_boundary(offset)) {
                 let Position { line, column } = index.position(u32::try_from(offset).unwrap());
                 assert_eq!(
                     (line, column),
                     position_by_walk(&source, offset),
-                    "shift {shift}, offset {offset}"
+                    "shift {shift}, end {end:?}, offset {offset}"
                 );
             }
         }
