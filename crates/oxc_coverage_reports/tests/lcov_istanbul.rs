@@ -52,3 +52,18 @@ fn documented_differences_from_lcovonly() {
          LF:0\nLH:0\nBRDA:0,0,0,1\nBRF:1\nBRH:1\nend_of_record\n"
     );
 }
+
+#[test]
+fn a_relative_root_dir_starts_at_the_working_directory() {
+    let path = std::env::current_dir().unwrap().join("src").join("a.js");
+    let file = serde_json::json!({
+        "path": path, "statementMap": {}, "fnMap": {}, "branchMap": {}, "s": {}, "f": {}, "b": {}
+    });
+    let map: CoverageMap = serde_json::from_value(serde_json::json!({ "a.js": file })).unwrap();
+    for (root, expected) in
+        [(".", "SF:src/a.js\n"), ("src/..", "SF:src/a.js\n"), ("src", "SF:a.js\n")]
+    {
+        let out = render(&map, root);
+        assert!(out.contains(expected), "root {root}, got:\n{out}");
+    }
+}

@@ -43,6 +43,7 @@ use crate::{NodeKind, ReportNode, Visitor, walk};
 
 /// Which LCOV dialect [`write_dialect`] writes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LcovDialect {
     /// The dialect of [`write()`], described in the [module documentation](self).
     #[default]
@@ -57,13 +58,21 @@ pub enum LcovDialect {
     ///
     /// - `SF:` always uses `/`, and a file outside `root_dir` keeps its path
     ///   instead of becoming `../`.
+    /// - A relative `path` is not resolved against the working directory. A
+    ///   relative `root_dir` is, unless it names the file system root.
+    /// - A line break in a `path` becomes `_`.
+    /// - A count above [`u32::MAX`] is stored as `u32::MAX`, because the parser
+    ///   clamps it.
+    /// - The order of the records can differ when two map keys normalize to one
+    ///   path (`/project//a.js` and `/project/a.js`), when a map key has a `.`
+    ///   segment, or when a POSIX file name contains `\`.
     /// - A `null` counter is stored as `0`. `DA:`, `FNDA:` and `BRDA:` print
     ///   `0` where `lcovonly` leaves the count empty.
     /// - An unknown line is stored as `0`. `FN:` and `BRDA:` print `0`, and a
     ///   statement on line `0` has no `DA:` record.
     /// - Ids that are not canonical 32-bit integers (`01`, `+1`, `x`) come
-    ///   after the integers in string order,
-    ///   because a coverage map does not keep their insertion order.
+    ///   after the integers in string order, because a coverage map does not keep
+    ///   their insertion order.
     /// - A `b` counter without `branchMap` entry is skipped without a warning.
     Istanbul,
 }
