@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798027335552,
+  "lastUpdate": 1798027784217,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "a79e654126aa4f30e63965208665250a8cfa4426",
-          "message": "fix: resolve coverage correctness edge cases (#191)\n\nResolve instrumentation, reporting, source-map, CLI, V8, N-API, and benchmark issues #171 through #185. The next release containing the InstrumentError variant removal must be explicitly breaking.",
-          "timestamp": "2026-07-21T01:02:38+02:00",
-          "tree_id": "7292c6dbf28823ebfff7856f7c74c888658dbbc4",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/a79e654126aa4f30e63965208665250a8cfa4426"
-        },
-        "date": 1784588693977,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 91195608,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3109,6 +3080,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 48987376,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "23039f69ff6a7a8c7fc35b5c551e21a3efbcdcdb",
+          "message": "fix(instrument): keep source locations through the TypeScript strip pass (#441)\n\n* fix(instrument): keep source locations through the TypeScript strip pass\n\nThe strip pass replaces a type wrapper such as `x as T` by the expression in\nit. Istanbul records the wrapper as the location, and does not flatten a\nlogical chain in a wrapper. The pass before the strip now records the\nwrappers, and the counters use their locations.\n\nThe strip pass also lowers an enum and a namespace to a function call. The\ngenerated function and the generated `A || {}` are no longer in the coverage\nmap. An exported variable of a namespace has its statement again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(instrument): handle enum operands, wrapped pragmas, and namespace exports\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T13:05:45+01:00",
+          "tree_id": "b180cddc55c9e70e5170bab4b09112a7050b2563",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/23039f69ff6a7a8c7fc35b5c551e21a3efbcdcdb"
+        },
+        "date": 1798027783176,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112421944,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43642272,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49163080,
             "unit": "bytes"
           }
         ]
