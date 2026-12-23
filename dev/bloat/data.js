@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798008347580,
+  "lastUpdate": 1798008552699,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "61aac68cba874eedfcdb6c5e29b7523dcc555efb",
-          "message": "docs(source-maps): fix lookup rustdoc typo",
-          "timestamp": "2026-07-13T23:09:42+02:00",
-          "tree_id": "1b9b22c9ae4483079798c55661ace6aa40e86be7",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/61aac68cba874eedfcdb6c5e29b7523dcc555efb"
-        },
-        "date": 1783977230744,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 90292792,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3029,6 +3000,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 110867704,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43218648,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49263768,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c444c6e278c18f51ce000c886bee85501e4942d7",
+          "message": "feat(napi)!: write the html report without the syntax highlighter (#433)\n\n* feat(napi)!: write the html report without the syntax highlighter\n\nThe native bindings of the npm package use the `html` feature of\n`oxc_coverage_reports` without `highlight`. The binary does not contain\n`syntect` or `two-face`. The source view shows escaped text without token\nspans. The CLI keeps both features.\n\n`check-feature-boundaries.mjs` checks the dependencies of the npm binding\nand of the CLI.\n\nBREAKING CHANGE: `writeHtmlReport` and `native-html` write source code\nwithout syntax colors. The CLI writes the report with syntax colors.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs(napi): give a complete command for the report with syntax colors\n\nThe migration table of the npm README lists only `writeHtmlReport`, the\nAPI of version 0.22. The README gives a complete command, and says that\nthe npm package does not contain the command line.\n\nThe comments of the HTML reporter say which text depends on the\n`highlight` feature.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T06:46:06Z",
+          "tree_id": "215b592d31204f54b180f9e7f977df6370c385a9",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/c444c6e278c18f51ce000c886bee85501e4942d7"
+        },
+        "date": 1798008551913,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110867832,
             "unit": "bytes"
           },
           {
