@@ -31,7 +31,7 @@ use std::{
 use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, WallTimeOptions, instrument};
 use oxc_coverage_reports::{
     CoverageMap, Format, ReportNode,
-    html::{HtmlOptions, WallTimeStore},
+    html::{self, HtmlOptions, WallTimeStore},
     summarize,
 };
 use oxc_coverage_types::parse_coverage_map_validated;
@@ -86,14 +86,38 @@ impl InstrumentArgs {
     }
 }
 
+/// The report that `--format` selects.
+#[derive(Clone, Copy)]
+enum ReportTarget {
+    /// A report that goes to stdout or to the `-o` file.
+    Stream(Format),
+    /// The directory tree of the html reporter.
+    Html,
+}
+
+impl ReportTarget {
+    fn parse(name: &str) -> Option<Self> {
+        if name == "html" { Some(Self::Html) } else { Format::parse(name).map(Self::Stream) }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Stream(format) => format.as_str(),
+            Self::Html => "html",
+        }
+    }
+
+    fn is_html(self) -> bool {
+        matches!(self, Self::Html)
+    }
+}
+
 struct ReportArgs {
     coverage_file: String,
     output_file: Option<String>,
-    /// Output directory for multi-file formats, defaulting to `coverage/`.
-    /// `Some` exactly when `format.is_multi_file()`, so it also selects the
-    /// directory renderer over the stream renderer.
-    output_dir: Option<PathBuf>,
-    format: Format,
+    /// `--output-dir` (html only). Defaults to `coverage/`.
+    output_dir: PathBuf,
+    target: ReportTarget,
     /// Root directory used to relativize `SF:` (lcov) and `<class filename>`
     /// (cobertura) paths, and to resolve relative `file.path` entries to disk
     /// when rendering the html source view. Defaults to the current working
@@ -116,7 +140,7 @@ struct ReportArgsDraft {
     coverage_file: Option<String>,
     output_file: Option<String>,
     output_dir: Option<PathBuf>,
-    format: Option<Format>,
+    target: Option<ReportTarget>,
     root_dir: Option<PathBuf>,
     green_threshold: f64,
     threshold_was_set: bool,
@@ -130,7 +154,7 @@ impl ReportArgsDraft {
             coverage_file: None,
             output_file: None,
             output_dir: None,
-            format: None,
+            target: None,
             root_dir: None,
             green_threshold: DEFAULT_GREEN_THRESHOLD,
             threshold_was_set: false,
@@ -140,7 +164,7 @@ impl ReportArgsDraft {
     }
 
     fn set_format(&mut self, value: &str) -> Result<(), ExitCode> {
-        self.format = Some(Format::parse(value).ok_or_else(|| {
+        self.target = Some(ReportTarget::parse(value).ok_or_else(|| {
             eprintln!(
                 "error: unknown format '{value}'. Supported: text, text-summary, json-summary, lcov, cobertura, html"
             );
@@ -170,20 +194,14 @@ impl ReportArgsDraft {
     }
 
     fn finish(self) -> Result<ReportArgs, ExitCode> {
-        let format = self.format.unwrap_or(Format::Text);
-        self.validate_output_options(format)?;
+        let target = self.target.unwrap_or(ReportTarget::Stream(Format::Text));
+        self.validate_output_options(target)?;
 
         let coverage_file = self.coverage_file.ok_or_else(|| {
             eprintln!("error: report requires a coverage-final.json path");
             print_report_usage();
             ExitCode::FAILURE
         })?;
-
-        let output_dir = match (format.is_multi_file(), self.output_dir) {
-            (true, Some(p)) => Some(p),
-            (true, None) => Some(PathBuf::from("coverage")),
-            (false, _) => None,
-        };
 
         let root_dir = self.root_dir.unwrap_or_else(|| {
             env::current_dir().unwrap_or_else(|e| {
@@ -197,8 +215,8 @@ impl ReportArgsDraft {
         Ok(ReportArgs {
             coverage_file,
             output_file: self.output_file,
-            output_dir,
-            format,
+            output_dir: self.output_dir.unwrap_or_else(|| PathBuf::from("coverage")),
+            target,
             root_dir,
             green_threshold: self.green_threshold,
             wall_time_file: self.wall_time_file,
@@ -206,30 +224,30 @@ impl ReportArgsDraft {
         })
     }
 
-    fn validate_output_options(&self, format: Format) -> Result<(), ExitCode> {
-        if format.is_multi_file() && self.output_file.is_some() {
+    fn validate_output_options(&self, target: ReportTarget) -> Result<(), ExitCode> {
+        if target.is_html() && self.output_file.is_some() {
             eprintln!(
                 "error: --format {} produces a directory tree; use --output-dir instead of -o",
-                format.as_str()
+                target.as_str()
             );
             return Err(ExitCode::FAILURE);
         }
-        if !format.is_multi_file() && self.output_dir.is_some() {
+        if !target.is_html() && self.output_dir.is_some() {
             eprintln!(
                 "error: --output-dir is only valid for multi-file formats (html); use -o for --format {}",
-                format.as_str()
+                target.as_str()
             );
             return Err(ExitCode::FAILURE);
         }
         // `--threshold` reaches only the html reporter, so accepting it on any
         // other format would silently do nothing.
-        if self.threshold_was_set && !format.is_multi_file() {
+        if self.threshold_was_set && !target.is_html() {
             eprintln!(
                 "error: --threshold only applies to --format html; remove it or switch formats"
             );
             return Err(ExitCode::FAILURE);
         }
-        if self.wall_time_file.is_some() && !format.is_multi_file() {
+        if self.wall_time_file.is_some() && !target.is_html() {
             eprintln!(
                 "error: --wall-time-file only applies to --format html; remove it or switch formats"
             );
@@ -484,9 +502,9 @@ fn run_report(args: &ReportArgs) -> ExitCode {
         Err(code) => return code,
     };
 
-    match &args.output_dir {
-        Some(output_dir) => render_report_dir(args, &map, output_dir),
-        None => render_report_stream(args, &summarize(&map)),
+    match args.target {
+        ReportTarget::Html => render_html_report(args, &map),
+        ReportTarget::Stream(format) => render_report_stream(args, format, &summarize(&map)),
     }
 }
 
@@ -524,7 +542,7 @@ fn read_wall_time(path: &str) -> Result<WallTimeStore, ExitCode> {
     })
 }
 
-fn render_report_dir(args: &ReportArgs, map: &CoverageMap, output_dir: &Path) -> ExitCode {
+fn render_html_report(args: &ReportArgs, map: &CoverageMap) -> ExitCode {
     let mut html_opts = match HtmlOptions::new(args.green_threshold) {
         Ok(opts) => opts,
         Err(e) => {
@@ -538,18 +556,18 @@ fn render_report_dir(args: &ReportArgs, map: &CoverageMap, output_dir: &Path) ->
             Err(code) => return code,
         }
     }
-    let root = match args.format.write_to_dir(map, &args.root_dir, output_dir, &html_opts) {
+    let root = match html::write(map, &args.root_dir, &args.output_dir, &html_opts) {
         Ok(root) => root,
         Err(e) => {
             eprintln!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("HTML report written to {}", output_dir.display());
+    eprintln!("HTML report written to {}", args.output_dir.display());
     apply_fail_under(&root, args.fail_under)
 }
 
-fn render_report_stream(args: &ReportArgs, root: &ReportNode) -> ExitCode {
+fn render_report_stream(args: &ReportArgs, format: Format, root: &ReportNode) -> ExitCode {
     if let Some(path) = &args.output_file {
         let mut file = match fs::File::create(path) {
             Ok(f) => f,
@@ -558,14 +576,14 @@ fn render_report_stream(args: &ReportArgs, root: &ReportNode) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        if let Err(e) = args.format.write(root, &args.root_dir, &mut file) {
+        if let Err(e) = format.write(root, &args.root_dir, &mut file) {
             eprintln!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }
     } else {
         let stdout = io::stdout();
         let mut handle = stdout.lock();
-        if let Err(e) = args.format.write(root, &args.root_dir, &mut handle) {
+        if let Err(e) = format.write(root, &args.root_dir, &mut handle) {
             eprintln!("error: failed to render report: {e}");
             return ExitCode::FAILURE;
         }

@@ -9,7 +9,7 @@ a Rust port of `istanbul-lib-report` and `istanbul-reports`.
 node carries a `CoverageSummary` with the covered, total, skipped, and percentage
 values for statements, branches, functions, and lines. Each reporter module
 writes that tree in one of the Istanbul-compatible output formats. `Format`
-selects a reporter at runtime, typically from a CLI flag.
+selects a reporter that writes one stream, typically from a CLI flag.
 
 ## Reporters
 
@@ -109,13 +109,11 @@ each `FileCoverage` stays as recorded.
 
 Single-file reporters implement `Visitor` and write into any
 `io::Write`, so the caller decides between a file, stdout, and an in-memory
-buffer. The `html` reporter is the exception: it emits a directory tree rather
-than a stream, so it is driven through `Format::write_to_dir`, and calling
-`Format::write` on that variant returns an error instead of producing a
-half-formed report. `Format::write_to_dir` returns the `ReportNode` tree that the
-pages show. Use that tree for a coverage threshold: the `html` reporter applies
-each `inputSourceMap` before it summarizes, so its totals can differ from
-`summarize` of the same coverage map.
+buffer. The `html` reporter writes a directory tree, so it is not a `Format`. Its
+entry point is `html::write`, which returns the `ReportNode` tree that the pages
+show. Use that tree for a coverage threshold: the `html` reporter applies each
+`inputSourceMap` before it summarizes, so its totals can differ from `summarize`
+of the same coverage map.
 
 The `html` feature is on by default. It adds the syntect grammar and theme data,
 which is the largest part of a build that renders no HTML. It also adds
@@ -134,3 +132,8 @@ dependency and use the paths of this crate.
 | `oxc_coverage_report::{ReportNode, NodeKind, Visitor}` | `oxc_coverage_reports::{ReportNode, NodeKind, Visitor}` |
 | `oxc_coverage_report::{CoverageSummary, Metric}` | `oxc_coverage_reports::{CoverageSummary, Metric}` |
 | `oxc_coverage_report::CoverageMap` | `oxc_coverage_types::CoverageMap`, also re-exported as `oxc_coverage_reports::CoverageMap` |
+| `Format::Html.write_to_dir(&map, root_dir, output_dir, &options)` | `html::write(&map, root_dir, output_dir, &options)` |
+| `Format::parse("html")` | `None`; compare the name with `"html"` before the call |
+| `Format::is_multi_file` | none: each `Format` writes one stream |
+| a `match` on `Format` without a wildcard arm | add a wildcard arm: `Format` is `#[non_exhaustive]` |
+| `html::HtmlOptions` without the `html` feature | enable the `html` feature |

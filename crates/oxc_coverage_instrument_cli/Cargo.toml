@@ -26,8 +26,7 @@ doc = false
 [dependencies]
 # `--wall-time` is an unconditional flag of the binary.
 oxc_coverage_instrument = { workspace = true, features = ["wall-time"] }
-# `Format::Html` and `html::HtmlOptions` are used unconditionally, so the
-# reporter crate's optional `html` feature is a hard requirement here.
+# `--format html` is an unconditional value of the binary.
 oxc_coverage_reports = { workspace = true, features = ["html"] }
 oxc_coverage_types = { workspace = true }
 

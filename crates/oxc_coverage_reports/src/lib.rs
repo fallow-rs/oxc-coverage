@@ -47,19 +47,6 @@ pub mod cobertura;
 mod escape;
 #[cfg(feature = "html")]
 pub mod html;
-
-/// Configuration for the html reporter.
-///
-/// The reporter itself needs the `html` Cargo feature, but its options type
-/// stays available without it so [`Format::write_to_dir`] keeps one
-/// signature in every feature configuration.
-#[cfg(not(feature = "html"))]
-pub mod html {
-    mod options;
-
-    pub use options::{HtmlOptions, HtmlOptionsError};
-}
-
 pub mod json_summary;
 pub mod lcov;
 mod projection;
@@ -78,8 +65,13 @@ pub use summary::{CoverageSummary, Metric};
 pub use tree::{NodeKind, ReportNode};
 pub use visitor::{Visitor, walk};
 
-/// Reporter selected at runtime, typically from a CLI flag.
+/// A reporter that writes one stream, selected at runtime, typically from a CLI
+/// flag.
+///
+/// The html reporter writes a directory tree, so it is not a `Format`. Call
+/// `html::write`, which the `html` Cargo feature adds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Format {
     /// Fixed-width console table, one row per folder and file. See [`text`].
     Text,
@@ -91,21 +83,14 @@ pub enum Format {
     Lcov,
     /// Cobertura XML. See [`cobertura`].
     Cobertura,
-    /// Multi-file directory output. Use [`Format::write_to_dir`]; calling
-    /// [`Format::write`] on this variant returns an error because there is
-    /// no single stream to write to. Available only when the `html`
-    /// Cargo feature is enabled.
-    #[cfg(feature = "html")]
-    Html,
 }
 
 impl Format {
     /// Parse a CLI-style format name: `text`, `text-summary`,
-    /// `json-summary`, `lcov`, `cobertura`, and `html` when the `html`
-    /// feature is enabled.
+    /// `json-summary`, `lcov`, or `cobertura`.
     ///
-    /// Returns `None` for anything else, including a name that differs only
-    /// in case; the caller owns the user-facing error.
+    /// Returns `None` for anything else, including `html` and a name that
+    /// differs only in case; the caller owns the user-facing error.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "text" => Some(Self::Text),
@@ -113,8 +98,6 @@ impl Format {
             "json-summary" => Some(Self::JsonSummary),
             "lcov" => Some(Self::Lcov),
             "cobertura" => Some(Self::Cobertura),
-            #[cfg(feature = "html")]
-            "html" => Some(Self::Html),
             _ => None,
         }
     }
@@ -127,29 +110,6 @@ impl Format {
             Self::JsonSummary => "json-summary",
             Self::Lcov => "lcov",
             Self::Cobertura => "cobertura",
-            #[cfg(feature = "html")]
-            Self::Html => "html",
-        }
-    }
-
-    /// `true` when the format writes a directory tree instead of a single
-    /// stream. The CLI dispatches such formats through [`Format::write_to_dir`]
-    /// and rejects `-o <file>` for them.
-    #[cfg_attr(
-        not(feature = "html"),
-        expect(
-            clippy::unused_self,
-            reason = "self is only inspected when the `html` feature adds a multi-file variant",
-        )
-    )]
-    pub fn is_multi_file(self) -> bool {
-        #[cfg(feature = "html")]
-        {
-            matches!(self, Self::Html)
-        }
-        #[cfg(not(feature = "html"))]
-        {
-            false
         }
     }
 
@@ -160,10 +120,7 @@ impl Format {
     /// ignore it. Pass `Path::new("")` if path relativization is not needed.
     ///
     /// # Errors
-    /// Returns [`std::io::Error`] if:
-    ///   * `out` fails to accept a write
-    ///   * `self` is a multi-file format, with kind `InvalidInput`; those
-    ///     cannot stream into a single sink, so use [`Format::write_to_dir`]
+    /// Returns [`std::io::Error`] if `out` fails to accept a write.
     pub fn write<W: std::io::Write>(
         self,
         root: &ReportNode,
@@ -176,56 +133,6 @@ impl Format {
             Self::JsonSummary => json_summary::write(root, out),
             Self::Lcov => lcov::write(root, root_dir, out),
             Self::Cobertura => cobertura::write(root, root_dir, out),
-            #[cfg(feature = "html")]
-            Self::Html => Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "html format produces a directory tree; use Format::write_to_dir",
-            )),
-        }
-    }
-
-    /// Render this format into `output_dir` and return the report tree that the
-    /// output shows. The full coverage map is required (rather than a
-    /// pre-summarized [`ReportNode`]) so that multi-file
-    /// formats can apply source-map remapping internally and reflect original
-    /// TS/JSX source in their output. A coverage threshold must use the returned
-    /// tree, because the remap can change the totals.
-    ///
-    /// `html_options` is consumed by the `Html` variant and ignored by every
-    /// other one. The parameter is present in every feature configuration so
-    /// that turning the `html` feature on elsewhere in a dependency graph
-    /// cannot change this function's arity.
-    ///
-    /// # Errors
-    /// Returns [`std::io::Error`] if:
-    ///   * writing the report tree under `output_dir` fails
-    ///   * a coverage path escapes `output_dir` or maps onto a symlinked
-    ///     component, with kind `InvalidInput`
-    ///   * `self` is a single-file format, with kind `InvalidInput`; those
-    ///     are dispatched through [`Format::write`] instead. Without the
-    ///     `html` feature every variant is single-file, so every call
-    ///     returns this error
-    #[cfg_attr(
-        not(feature = "html"),
-        expect(
-            unused_variables,
-            reason = "only the `html` feature adds a multi-file variant that consumes them",
-        )
-    )]
-    pub fn write_to_dir(
-        self,
-        coverage_map: &CoverageMap,
-        root_dir: &Path,
-        output_dir: &Path,
-        html_options: &html::HtmlOptions,
-    ) -> std::io::Result<ReportNode> {
-        match self {
-            #[cfg(feature = "html")]
-            Self::Html => html::write(coverage_map, root_dir, output_dir, html_options),
-            _ => Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "single-file format; use Format::write",
-            )),
         }
     }
 }
