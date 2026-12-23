@@ -57,6 +57,10 @@ assert_eq!(result.coverage_map.fn_map["0"].name, "add");
 println!("{}", result.code);
 ```
 
+`result.coverage_map_json()` is the JSON text of the coverage map. It is the
+exact text that the instrumented code embeds, and its hash is
+`result.coverage_hash`.
+
 Existing coverage data parses back into the same model:
 
 ```rust
@@ -134,6 +138,11 @@ let typescript = InstrumentOptions::default().with_typescript(Some(
 | `strip_typescript: true` | `typescript: Some(TypeScriptOptions::new())` |
 | `decorator_mode` | `TypeScriptOptions::decorators` |
 | `strict_null_checks` (default `true`) | `DecoratorMode::ExperimentalWithMetadata { strict_null_checks }`, without a default |
+
+The `coverage_map_json` field of `InstrumentResult` and
+`InstrumentProgramResult` is a method now: `result.coverage_map_json()`. Use
+`result.into_coverage_map_json()` for an owned `String` of an
+`InstrumentResult`.
 
 ### Experimental AST API
 

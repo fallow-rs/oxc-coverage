@@ -175,7 +175,7 @@ fn bench_napi_path(c: &mut Criterion) {
             |b, source| {
                 b.iter(|| {
                     let result = instrument(source, filename, &opts).unwrap();
-                    std::hint::black_box(result.coverage_map_json);
+                    std::hint::black_box(result.into_coverage_map_json());
                 });
             },
         );

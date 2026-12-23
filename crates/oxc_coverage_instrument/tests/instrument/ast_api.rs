@@ -139,7 +139,7 @@ fn host_output_equals_the_output_of_the_source_api() {
         let from_source = instrument(case.source, &filename, &options).expect("instrument source");
 
         assert!(result.instrumented, "{}", case.name);
-        assert_eq!(result.coverage_map_json, from_source.coverage_map_json, "{}", case.name);
+        assert_eq!(result.coverage_map_json(), from_source.coverage_map_json(), "{}", case.name);
         assert_eq!(print(&program, result.scoping, case.source), from_source.code, "{}", case.name);
     }
 }

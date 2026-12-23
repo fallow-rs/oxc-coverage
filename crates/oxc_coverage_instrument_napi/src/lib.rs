@@ -377,20 +377,19 @@ pub fn instrument(
             )
         })?;
     let opts = core_instrument_options_from(options)?;
-    let result =
+    let mut result =
         oxc_coverage_instrument::instrument(&source, &filename, &opts).map_err(generic_failure)?;
 
-    let unhandled_pragmas = result
-        .unhandled_pragmas
+    let unhandled_pragmas = std::mem::take(&mut result.unhandled_pragmas)
         .into_iter()
         .map(|p| UnhandledPragma { comment: p.comment, line: p.line, column: p.column })
         .collect();
 
     Ok(InstrumentResult {
-        code: result.code,
-        coverage_map: result.coverage_map_json,
-        source_map: result.source_map,
+        code: std::mem::take(&mut result.code),
+        source_map: result.source_map.take(),
         unhandled_pragmas,
+        coverage_map: result.into_coverage_map_json(),
     })
 }
 

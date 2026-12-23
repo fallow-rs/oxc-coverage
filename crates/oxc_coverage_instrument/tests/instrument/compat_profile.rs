@@ -80,7 +80,7 @@ fn istanbul_profile_leaves_optional_chains_native() {
 fn istanbul_profile_emits_empty_coordinates_for_synthetic_else() {
     let result = istanbul("if (value) work();");
     let value: serde_json::Value =
-        serde_json::from_str(&result.coverage_map_json).expect("coverage JSON");
+        serde_json::from_str(result.coverage_map_json()).expect("coverage JSON");
     let alternate = &value["branchMap"]["0"]["locations"][1];
 
     assert_eq!(alternate["start"], serde_json::json!({}));

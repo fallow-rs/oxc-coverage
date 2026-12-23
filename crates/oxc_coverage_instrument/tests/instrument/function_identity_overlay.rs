@@ -19,7 +19,7 @@ fn overlay_absent_by_default() {
         "default output must not carry the overlay; Istanbul consumers see byte-identical shape"
     );
     assert!(
-        !result.coverage_map_json.contains("x_fallow_functionMap"),
+        !result.coverage_map_json().contains("x_fallow_functionMap"),
         "the JSON form must also omit the overlay key by default"
     );
 }
@@ -175,11 +175,11 @@ fn overlay_serializes_under_x_fallow_key() {
     let src = "function handler() { return 1; }\n";
     let result = instrument(src, "app.js", &opts_with_overlay()).expect("instrument");
     assert!(
-        result.coverage_map_json.contains("\"x_fallow_functionMap\""),
+        result.coverage_map_json().contains("\"x_fallow_functionMap\""),
         "serialized JSON must use the x_fallow_functionMap key so Istanbul consumers ignore it"
     );
     assert!(
-        result.coverage_map_json.contains("fallow:fn:"),
+        result.coverage_map_json().contains("fallow:fn:"),
         "serialized JSON must carry the fallow:fn: id prefix"
     );
 }

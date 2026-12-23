@@ -321,14 +321,12 @@ pub struct InstrumentResult {
     pub code: String,
     /// Istanbul-compatible coverage map for this file.
     pub coverage_map: FileCoverage,
-    /// Pre-serialized JSON of `coverage_map`. Produced once internally for the
-    /// coverage data of the setup and the hash guard, then exposed here
-    /// so language bindings (napi-rs, etc.) and downstream JSON sinks can avoid
-    /// a second serialization of the same `BTreeMap` tree.
-    pub coverage_map_json: String,
-    /// The hash of `coverage_map_json` that the instrumented code stores as
-    /// `hash` on the runtime coverage object. The pair of path and hash
-    /// identifies the coverage map that a set of runtime counters belongs to.
+    /// The text of [`InstrumentResult::coverage_map_json`].
+    coverage_map_json: String,
+    /// The hash of [`InstrumentResult::coverage_map_json`] that the
+    /// instrumented code stores as `hash` on the runtime coverage object. The
+    /// pair of path and hash identifies the coverage map that a set of runtime
+    /// counters belongs to.
     pub coverage_hash: String,
     /// Output source map JSON string (only present if `InstrumentOptions::source_map` is true).
     pub source_map: Option<String>,
@@ -336,6 +334,36 @@ pub struct InstrumentResult {
     /// Contains `/* istanbul ignore ... */` and `/* v8 ignore ... */` comments
     /// that were not processed. Callers should decide whether to warn or error.
     pub unhandled_pragmas: Vec<UnhandledPragma>,
+}
+
+impl InstrumentResult {
+    /// The JSON text of the coverage map: the exact text that the instrumented
+    /// code embeds as its coverage data, whose hash is
+    /// [`InstrumentResult::coverage_hash`].
+    ///
+    /// The instrumenter serializes the map one time. A caller that needs JSON
+    /// can use this text and does not serialize `coverage_map` again. A later
+    /// change of the public `coverage_map` field does not change this text.
+    ///
+    /// ```
+    /// use oxc_coverage_instrument::{InstrumentOptions, instrument, parse_coverage_map};
+    ///
+    /// let result = instrument("run();", "run.js", &InstrumentOptions::default())?;
+    /// let map = parse_coverage_map(&format!(r#"{{"run.js":{}}}"#, result.coverage_map_json()))?;
+    ///
+    /// assert_eq!(map["run.js"].s.len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn coverage_map_json(&self) -> &str {
+        &self.coverage_map_json
+    }
+
+    /// The text of [`InstrumentResult::coverage_map_json`], without a copy.
+    #[must_use]
+    pub fn into_coverage_map_json(self) -> String {
+        self.coverage_map_json
+    }
 }
 
 /// Result of the experimental AST-level instrumentation entry point.
@@ -356,9 +384,9 @@ pub struct InstrumentProgramResult {
     pub scoping: Scoping,
     /// Istanbul-compatible coverage metadata for the mutated program.
     pub coverage_map: FileCoverage,
-    /// Pre-serialized form of `coverage_map`, as embedded in the setup.
-    pub coverage_map_json: String,
-    /// The hash of `coverage_map_json` that the setup stores as `hash` on the
+    /// The JSON text of `coverage_map`, as embedded in the setup.
+    coverage_map_json: String,
+    /// The hash of the coverage map JSON that the setup stores as `hash` on the
     /// runtime coverage object.
     pub coverage_hash: String,
     /// `false` when an ignore-file pragma suppresses the whole program. The
@@ -366,6 +394,20 @@ pub struct InstrumentProgramResult {
     pub instrumented: bool,
     /// Coverage pragma comments that were found but not handled.
     pub unhandled_pragmas: Vec<UnhandledPragma>,
+}
+
+#[cfg(feature = "ast-api")]
+impl InstrumentProgramResult {
+    /// The JSON text of the coverage map: the exact text that the setup embeds
+    /// as its coverage data, whose hash is
+    /// [`InstrumentProgramResult::coverage_hash`].
+    ///
+    /// A later change of the public `coverage_map` field does not change this
+    /// text.
+    #[must_use]
+    pub fn coverage_map_json(&self) -> &str {
+        &self.coverage_map_json
+    }
 }
 
 /// Check whether a string is a valid JavaScript identifier (ASCII subset).

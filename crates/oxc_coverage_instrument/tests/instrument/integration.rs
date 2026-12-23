@@ -1110,7 +1110,7 @@ fn setup_needs_no_json_object_when_the_program_declares_json() {
             .map(|(id, _)| fields["f"][id.as_str()].clone());
         assert_eq!(ran, Some(serde_json::json!(1)), "{declaration}");
         let mut expected: serde_json::Value =
-            serde_json::from_str(&result.coverage_map_json).unwrap();
+            serde_json::from_str(result.coverage_map_json()).unwrap();
         for counts in ["s", "f", "b"] {
             expected[counts] = installed[counts].clone();
         }
