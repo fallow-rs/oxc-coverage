@@ -179,6 +179,42 @@ pub fn prepend_counter<'a>(
     *target = Expression::new_sequence_expression(SPAN, items, ctx);
 }
 
+/// Replace an anonymous function or class expression `target` with
+/// `({ [(counter, name)]: target })[name]`.
+///
+/// A computed property definition runs `NamedEvaluation` with `name` (also for
+/// `"__proto__"`) before class static fields evaluate, and does not change
+/// `this`, `super`, `arguments`, `new.target`, `await`, or `yield`.
+pub fn prepend_named_counter<'a>(
+    target: &mut Expression<'a>,
+    kind: CounterKind<'a>,
+    name: Ident<'a>,
+    ctx: &mut TraverseCtx<'a, CoverageState>,
+) {
+    let counter = build_counter_expr(kind, None, ctx);
+    let orig = mem::replace(target, dummy_expr(ctx));
+    let mut key_items = ArenaVec::with_capacity_in(2, ctx);
+    key_items.push(counter);
+    key_items.push(Expression::new_string_literal(SPAN, name.as_str(), None, ctx));
+    let key = PropertyKey::from(Expression::new_sequence_expression(SPAN, key_items, ctx));
+    let prop = ObjectPropertyKind::new_object_property(
+        SPAN,
+        PropertyKind::Init,
+        key,
+        orig,
+        false,
+        false,
+        true,
+        ctx,
+    );
+    let mut props = ArenaVec::with_capacity_in(1, ctx);
+    props.push(prop);
+    let object = Expression::new_object_expression(SPAN, props, ctx);
+    let index = Expression::new_string_literal(SPAN, name.as_str(), None, ctx);
+    let member = MemberExpression::new_computed_member_expression(SPAN, object, index, false, ctx);
+    *target = Expression::from(member);
+}
+
 /// Numeric literal for a coverage-map index. Ids are bounded by the number of
 /// AST nodes in one file, so the saturating narrowing is unreachable.
 pub fn index_literal<'a>(ctx: &TraverseCtx<'a, CoverageState>, index: usize) -> Expression<'a> {

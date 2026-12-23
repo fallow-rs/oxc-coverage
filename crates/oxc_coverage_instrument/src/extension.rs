@@ -59,7 +59,7 @@ pub trait InstrumentExtension<'a> {
     /// of the resulting names. The extension can then declare them at any
     /// place in the program.
     ///
-    /// The empty suffix, `_bt`, `_oc` and `_temp` belong to the coverage setup.
+    /// The empty suffix, `_bt` and `_oc` belong to the coverage setup.
     /// The extension must not return one of these four. The host panics for the
     /// empty suffix, because it gives the name of the coverage function itself.
     #[inline]

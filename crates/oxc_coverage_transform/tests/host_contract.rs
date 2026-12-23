@@ -136,7 +136,6 @@ fn setup_declares_only_the_helpers_the_program_calls() {
     };
     let with_chain = run(&allocator, "x = a?.b || c;", options.clone(), "{}", ());
     let name = &with_chain.coverage_function;
-    assert!(with_chain.code.contains(&format!("var {name}_temp;")), "{}", with_chain.code);
     assert!(with_chain.code.contains(&format!("function {name}_bt(val, id, idx)")));
     assert!(with_chain.code.contains(&format!("function {name}_oc(val, id)")));
     assert!(with_chain.code.contains(&format!("{name}_oc(a, 1)?.b")), "{}", with_chain.code);
