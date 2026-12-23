@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798048901453,
+  "lastUpdate": 1798049644792,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "ad6f809f367a6f003982e6e8c7725384920a8ff0",
-          "message": "chore: pin Ubuntu CI runners to 26.04\n\n* chore: pin Ubuntu CI runners to 26.04\n\n* fix: keep CodSpeed simulation on supported Ubuntu",
-          "timestamp": "2026-10-05T11:39:01+02:00",
-          "tree_id": "08c755fbffe3930ebe54a8142544d86d5d446b0f",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/ad6f809f367a6f003982e6e8c7725384920a8ff0"
-        },
-        "date": 1791193396847,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92419592,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3274,6 +3245,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/44f0216b583287862a7b3f9b6ed87a4e8ca2dabc"
         },
         "date": 1798048900549,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 115167496,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45094256,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 50668392,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4dbbfa45d34db6699bab72b45d3357fa09f71790",
+          "message": "fix(napi): use the source map of a build output that a child process runs (#485)\n\nWith `autoAttachSubprocess`, a test can start a build output such as\n`dist/cli.mjs`. Vite does not transform that file, so it has no source map for\nit. `@vitest/coverage-v8` reads the map that the `sourceMappingURL` comment of\nthe file names. The V8 provider did not, and it reported the build output in\nplace of the original files.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T18:09:50Z",
+          "tree_id": "e4a11c0facb3fd85d4fdd45408ac4298d111291f",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/4dbbfa45d34db6699bab72b45d3357fa09f71790"
+        },
+        "date": 1798049643746,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
