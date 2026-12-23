@@ -109,13 +109,15 @@ const unmatched = () => {
   return entry;
 };
 
-// `arms` has a different length than `branchMap[id].locations`.
+// `arms` has a different length than `branchMap[id].locations`, and `line` is not
+// the start of `loc`, which `BRDA:` uses.
 const unevenArms = () => {
   const entry = file('/project/src/arms.js', {
     branches: [[1, [1, 0]], [5, [0, 0]]],
   });
   entry.branchMap['0'].locations.pop();
   entry.branchMap['1'].locations.push(loc(9));
+  entry.branchMap['1'].line = 8;
   return entry;
 };
 

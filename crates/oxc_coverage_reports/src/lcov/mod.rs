@@ -60,12 +60,15 @@ pub enum LcovDialect {
     ///   instead of becoming `../`.
     /// - A relative `path` is not resolved against the working directory. A
     ///   relative `root_dir` is, unless it names the file system root.
+    /// - The comparison of `path` with `root_dir` is case-sensitive, also on
+    ///   Windows. Only the drive letter ignores case there.
     /// - A line break in a `path` becomes `_`.
-    /// - A count above [`u32::MAX`] is stored as `u32::MAX`, because the parser
-    ///   clamps it.
+    /// - The parser clamps a count to the range of [`u32`], so a negative count is
+    ///   `0` and a count above [`u32::MAX`] is `u32::MAX`.
     /// - The order of the records can differ when two map keys normalize to one
     ///   path (`/project//a.js` and `/project/a.js`), when a map key has a `.`
-    ///   segment, or when a POSIX file name contains `\`.
+    ///   segment, when a POSIX file name contains `\`, or when the map keys are
+    ///   on more than one Windows drive.
     /// - A `null` counter is stored as `0`. `DA:`, `FNDA:` and `BRDA:` print
     ///   `0` where `lcovonly` leaves the count empty.
     /// - An unknown line is stored as `0`. `FN:` and `BRDA:` print `0`, and a
