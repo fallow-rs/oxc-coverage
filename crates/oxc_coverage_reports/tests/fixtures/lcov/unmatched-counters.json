@@ -1,0 +1,128 @@
+{
+  "root": "/project",
+  "map": {
+    "/project/src/unmatched.js": {
+      "path": "/project/src/unmatched.js",
+      "statementMap": {
+        "0": {
+          "start": {
+            "line": 1,
+            "column": 0
+          },
+          "end": {
+            "line": 1,
+            "column": 1
+          }
+        }
+      },
+      "fnMap": {
+        "0": {
+          "name": "kept",
+          "decl": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 1,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "line": 1
+        },
+        "1": {
+          "name": "uncounted",
+          "decl": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "line": 2
+        }
+      },
+      "branchMap": {
+        "0": {
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 1,
+                "column": 0
+              },
+              "end": {
+                "line": 1,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 2,
+                "column": 0
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            }
+          ],
+          "line": 1
+        }
+      },
+      "s": {
+        "0": 1,
+        "1": 0
+      },
+      "f": {
+        "0": 1,
+        "7": 4
+      },
+      "b": {
+        "0": [
+          1,
+          0
+        ],
+        "1": [
+          2,
+          0,
+          3
+        ]
+      }
+    }
+  },
+  "lcov": "TN:\nSF:src/unmatched.js\nFN:1,kept\nFN:2,uncounted\nFNF:2\nFNH:2\nFNDA:1,kept\nFNDA:,uncounted\nDA:1,1\nLF:1\nLH:1\nBRDA:1,0,0,1\nBRDA:1,0,1,0\nBRF:5\nBRH:3\nend_of_record\n"
+}

@@ -20,6 +20,7 @@ This table lists the helper scripts in this folder, their tests, and their data.
 | `scripts/benchmark-comparison.sh` | Timing comparison against the Istanbul, Babel, and SWC instrumenters. |
 | `scripts/wall-time-overhead.mjs` | Multi-run CPU overhead of opt-in wall-time sampling on real workloads. |
 | `scripts/replacement-benchmarks.mjs` | Timing of each coverage stage against the Istanbul package it replaces and its Vitest fork. |
+| `scripts/generate-lcov-fixtures.mjs` | Regenerates the `oxc_coverage_reports` LCOV fixtures from `istanbul-reports`; `--check` fails on drift. |
 | `scripts/generate-types-merge-fixtures.mjs` | Regenerates the `oxc_coverage_types` merge fixtures from `@vitest/istanbul-lib-coverage`; `--check` fails on drift. |
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
 | `scripts/tests/` | Tests of the helper scripts. `./scripts/check.sh script-tests` runs them, the self-test of `benchmark-comparison.sh`, and `npm-pack-surface-check.test.mjs`. |

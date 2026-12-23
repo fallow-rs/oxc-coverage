@@ -21,6 +21,8 @@ selects a reporter that writes one stream, typically from a CLI flag.
   badges, and dashboard tools.
 - `lcov`: an LCOV tracefile consumed by Codecov, Coveralls, and the `lcov` and
   `genhtml` toolchain.
+  `lcov::write_dialect` with `LcovDialect::Istanbul` writes what
+  `istanbul-reports` `lcovonly` writes.
 - `cobertura`: Cobertura XML consumed by the GitLab merge-request widget,
   Jenkins, Azure DevOps, and Codecov.
 - `html`: a self-contained directory of HTML pages with a per-file source gutter,

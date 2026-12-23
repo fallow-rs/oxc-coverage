@@ -1,11 +1,12 @@
 //! LCOV `tracefile` reporter.
 //!
-//! Produces the same record layout as istanbul-reports' `lcovonly` output:
+//! [`write()`] produces the same record layout as istanbul-reports' `lcovonly` output:
 //! one `SF:`/`end_of_record` block per file, with `FN:`/`FNDA:`/`FNF:`/`FNH:`
 //! for function coverage, `DA:`/`LF:`/`LH:` for line coverage, and
-//! `BRDA:`/`BRF:`/`BRH:` for branch coverage.
+//! `BRDA:`/`BRF:`/`BRH:` for branch coverage. [`write_dialect`] with
+//! [`LcovDialect::Istanbul`] writes the output of `lcovonly` itself instead.
 //!
-//! Compatibility constraints:
+//! Compatibility constraints of the default dialect:
 //!
 //! - `SF:` paths are relative to a caller-supplied `root_dir` (the `--root` CLI
 //!   flag, defaulting to the cwd). Absolute paths break Codecov self-hosted
@@ -40,6 +41,45 @@ use oxc_coverage_types::{FileCoverage, FnEntry};
 use crate::projection::{branch_line, in_id_order, relative_source_path};
 use crate::{NodeKind, ReportNode, Visitor, walk};
 
+/// Which LCOV dialect [`write_dialect`] writes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LcovDialect {
+    /// The dialect of [`write()`], described in the [module documentation](self).
+    #[default]
+    Default,
+    /// What `istanbul-reports` `lcovonly` writes: function names as they are,
+    /// `BRDA:` on the line of the branch's `loc` with the counts of `b` (`0`,
+    /// never `-`), ids in numeric order, and files in the order of the `pkg`
+    /// summarizer of `istanbul-lib-report` (by parent directory, then by the
+    /// path of the map key).
+    ///
+    /// Intentional differences from `lcovonly`:
+    ///
+    /// - `SF:` always uses `/`, and a file outside `root_dir` keeps its path
+    ///   instead of becoming `../`.
+    /// - A relative `path` is not resolved against the working directory. A
+    ///   relative `root_dir` is, unless it names the file system root.
+    /// - The comparison of `path` with `root_dir` is case-sensitive, also on
+    ///   Windows. Only the drive letter ignores case there.
+    /// - A line break in a `path` becomes `_`.
+    /// - The parser clamps a count to the range of [`u32`], so a negative count is
+    ///   `0` and a count above [`u32::MAX`] is `u32::MAX`.
+    /// - The order of the records can differ when two map keys normalize to one
+    ///   path (`/project//a.js` and `/project/a.js`), when a map key has a `.`
+    ///   segment, when a POSIX file name contains `\`, or when the map keys are
+    ///   on more than one Windows drive.
+    /// - A `null` counter is stored as `0`. `DA:`, `FNDA:` and `BRDA:` print
+    ///   `0` where `lcovonly` leaves the count empty.
+    /// - An unknown line is stored as `0`. `FN:` and `BRDA:` print `0`, and a
+    ///   statement on line `0` has no `DA:` record.
+    /// - Ids that are not canonical 32-bit integers (`01`, `+1`, `x`) come
+    ///   after the integers in string order, because a coverage map does not keep
+    ///   their insertion order.
+    /// - A `b` counter without `branchMap` entry is skipped without a warning.
+    Istanbul,
+}
+
 /// Write an LCOV report to `out`. `root_dir` is used to relativize `SF:` paths.
 ///
 /// # Errors
@@ -47,6 +87,42 @@ use crate::{NodeKind, ReportNode, Visitor, walk};
 pub fn write<W: io::Write>(root: &ReportNode, root_dir: &Path, out: &mut W) -> io::Result<()> {
     let mut emitter = LcovEmitter { out, root_dir };
     walk(root, &mut emitter)
+}
+
+/// Write an LCOV report in the given dialect. `root_dir` is used to relativize
+/// `SF:` paths.
+///
+/// ```
+/// use std::path::Path;
+///
+/// use oxc_coverage_reports::lcov::{LcovDialect, write_dialect};
+/// use oxc_coverage_reports::summarize;
+///
+/// let map = oxc_coverage_types::parse_coverage_map(
+///     r#"{"/repo/a.js":{"path":"/repo/a.js","statementMap":{},"branchMap":{},
+///         "fnMap":{"0":{"name":"(anonymous_0)","line":1,
+///             "decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},
+///             "loc":{"start":{"line":1,"column":2},"end":{"line":1,"column":9}}}},
+///         "s":{},"f":{"0":1},"b":{}}}"#,
+/// )?;
+/// let mut out = Vec::new();
+/// write_dialect(&summarize(&map), Path::new("/repo"), LcovDialect::Istanbul, &mut out)?;
+/// assert!(String::from_utf8(out)?.contains("SF:a.js\nFN:1,(anonymous_0)\n"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Errors
+/// Returns [`io::Error`] if `out` fails to accept a write.
+pub fn write_dialect<W: io::Write>(
+    root: &ReportNode,
+    root_dir: &Path,
+    dialect: LcovDialect,
+    out: &mut W,
+) -> io::Result<()> {
+    match dialect {
+        LcovDialect::Default => write(root, root_dir, out),
+        LcovDialect::Istanbul => istanbul::write_report(root, root_dir, out),
+    }
 }
 
 struct LcovEmitter<'a, W: io::Write> {
@@ -186,6 +262,8 @@ fn write_branches<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result<
     writeln!(out, "BRH:{hit}")?;
     Ok(())
 }
+
+mod istanbul;
 
 #[cfg(test)]
 mod tests;

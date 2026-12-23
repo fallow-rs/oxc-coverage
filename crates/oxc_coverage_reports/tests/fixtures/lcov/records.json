@@ -1,0 +1,240 @@
+{
+  "root": "/project",
+  "map": {
+    "/project/src/records.ts": {
+      "path": "/project/src/records.ts",
+      "statementMap": {
+        "0": {
+          "start": {
+            "line": 3,
+            "column": 0
+          },
+          "end": {
+            "line": 3,
+            "column": 1
+          }
+        },
+        "1": {
+          "start": {
+            "line": 1,
+            "column": 0
+          },
+          "end": {
+            "line": 1,
+            "column": 1
+          }
+        },
+        "2": {
+          "start": {
+            "line": 3,
+            "column": 0
+          },
+          "end": {
+            "line": 3,
+            "column": 1
+          }
+        },
+        "3": {
+          "start": {
+            "line": 2,
+            "column": 0
+          },
+          "end": {
+            "line": 2,
+            "column": 1
+          }
+        }
+      },
+      "fnMap": {
+        "0": {
+          "name": "(anonymous_0)",
+          "decl": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 1,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "line": 1
+        },
+        "1": {
+          "name": "Foo.bar (baz)",
+          "decl": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 2,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "line": 2
+        },
+        "2": {
+          "name": "a,b",
+          "decl": {
+            "start": {
+              "line": 3,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "loc": {
+            "start": {
+              "line": 3,
+              "column": 0
+            },
+            "end": {
+              "line": 4,
+              "column": 1
+            }
+          },
+          "line": 3
+        }
+      },
+      "branchMap": {
+        "0": {
+          "loc": {
+            "start": {
+              "line": 2,
+              "column": 0
+            },
+            "end": {
+              "line": 4,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 2,
+                "column": 0
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 3,
+                "column": 0
+              },
+              "end": {
+                "line": 3,
+                "column": 1
+              }
+            }
+          ],
+          "line": 2
+        },
+        "1": {
+          "loc": {
+            "start": {
+              "line": 3,
+              "column": 0
+            },
+            "end": {
+              "line": 5,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 3,
+                "column": 0
+              },
+              "end": {
+                "line": 3,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 4,
+                "column": 0
+              },
+              "end": {
+                "line": 4,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 5,
+                "column": 0
+              },
+              "end": {
+                "line": 5,
+                "column": 1
+              }
+            }
+          ],
+          "line": 3
+        }
+      },
+      "s": {
+        "0": 0,
+        "1": 2,
+        "2": 5,
+        "3": 0
+      },
+      "f": {
+        "0": 2,
+        "1": 0,
+        "2": 1
+      },
+      "b": {
+        "0": [
+          0,
+          0
+        ],
+        "1": [
+          4,
+          0,
+          1
+        ]
+      }
+    },
+    "/project/src/empty.ts": {
+      "path": "/project/src/empty.ts",
+      "statementMap": {},
+      "fnMap": {},
+      "branchMap": {},
+      "s": {},
+      "f": {},
+      "b": {}
+    }
+  },
+  "lcov": "TN:\nSF:src/empty.ts\nFNF:0\nFNH:0\nLF:0\nLH:0\nBRF:0\nBRH:0\nend_of_record\nTN:\nSF:src/records.ts\nFN:1,(anonymous_0)\nFN:2,Foo.bar (baz)\nFN:3,a,b\nFNF:3\nFNH:2\nFNDA:2,(anonymous_0)\nFNDA:0,Foo.bar (baz)\nFNDA:1,a,b\nDA:1,2\nDA:2,0\nDA:3,5\nLF:3\nLH:2\nBRDA:2,0,0,0\nBRDA:2,0,1,0\nBRDA:3,1,0,4\nBRDA:3,1,1,0\nBRDA:3,1,2,1\nBRF:5\nBRH:2\nend_of_record\n"
+}

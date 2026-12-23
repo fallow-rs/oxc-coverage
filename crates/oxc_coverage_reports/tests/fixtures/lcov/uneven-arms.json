@@ -1,0 +1,97 @@
+{
+  "root": "/project",
+  "map": {
+    "/project/src/arms.js": {
+      "path": "/project/src/arms.js",
+      "statementMap": {},
+      "fnMap": {},
+      "branchMap": {
+        "0": {
+          "loc": {
+            "start": {
+              "line": 1,
+              "column": 0
+            },
+            "end": {
+              "line": 3,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 1,
+                "column": 0
+              },
+              "end": {
+                "line": 1,
+                "column": 1
+              }
+            }
+          ],
+          "line": 1
+        },
+        "1": {
+          "loc": {
+            "start": {
+              "line": 5,
+              "column": 0
+            },
+            "end": {
+              "line": 7,
+              "column": 1
+            }
+          },
+          "type": "switch",
+          "locations": [
+            {
+              "start": {
+                "line": 5,
+                "column": 0
+              },
+              "end": {
+                "line": 5,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 6,
+                "column": 0
+              },
+              "end": {
+                "line": 6,
+                "column": 1
+              }
+            },
+            {
+              "start": {
+                "line": 9,
+                "column": 0
+              },
+              "end": {
+                "line": 9,
+                "column": 1
+              }
+            }
+          ],
+          "line": 8
+        }
+      },
+      "s": {},
+      "f": {},
+      "b": {
+        "0": [
+          1,
+          0
+        ],
+        "1": [
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "lcov": "TN:\nSF:src/arms.js\nFNF:0\nFNH:0\nLF:0\nLH:0\nBRDA:1,0,0,1\nBRDA:1,0,1,0\nBRDA:5,1,0,0\nBRDA:5,1,1,0\nBRF:4\nBRH:1\nend_of_record\n"
+}
