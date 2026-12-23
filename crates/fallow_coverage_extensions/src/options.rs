@@ -17,6 +17,10 @@ pub struct ExtensionOptions {
     /// function bodies are wrapped to sample total wall time and self time
     /// into `globalThis.__fallow_wall_time__[path]`.
     ///
+    /// A sampled call of a non-async function that returns a plain `Promise`
+    /// can return a new promise. The [crate documentation](crate) gives the
+    /// effects.
+    ///
     /// Defaults to `None`, which emits no timing wrapper or helper.
     pub wall_time: Option<WallTimeOptions>,
     /// When true, attach an optional `x_fallow_functionMap` overlay to the

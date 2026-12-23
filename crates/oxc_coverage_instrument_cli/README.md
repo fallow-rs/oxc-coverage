@@ -62,7 +62,9 @@ the coverage map:
 
 `--wall-time` and `--wall-time-sample-rate <r>` add per-function wall-time
 sampling to the output. This is a Fallow extension from
-[`fallow_coverage_extensions`](../fallow_coverage_extensions/README.md).
+[`fallow_coverage_extensions`](../fallow_coverage_extensions/README.md). A
+sampled call of a non-async function that returns a plain `Promise`
+[can return a new promise](../fallow_coverage_extensions/README.md#non-async-functions-that-return-a-promise).
 
 Reporting, through the `report` subcommand:
 
