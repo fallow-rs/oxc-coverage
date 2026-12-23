@@ -183,9 +183,12 @@ benchmark_self_test() {
   grep -Fq -- \
     "build --release -p oxc_coverage_instrument_cli --manifest-path $ROOT_DIR/Cargo.toml" \
     "$temp/build.log"
-  # The script cannot see whether an existing binding is a debug build.
-  mv "$temp/bin/cargo" "$temp/bin/npm"
-  BENCH_SELF_BUILD_LOG="$temp/napi.log" PATH="$temp/bin:$PATH" build_napi >/dev/null 2>&1
+  # An existing binding can be a debug build, so it must not stop the build.
+  cp "$temp/bin/cargo" "$temp/bin/npm"
+  mkdir "$temp/napi"
+  touch "$temp/napi/coverage-instrument.test.node"
+  BENCH_SELF_BUILD_LOG="$temp/napi.log" NAPI_DIR="$temp/napi" PATH="$temp/bin:$PATH" \
+    build_napi >/dev/null 2>&1
   [[ "$(cat "$temp/napi.log")" == "run build" ]]
   benchmark_heading >"$temp/heading.log"
   grep -Fq -- "($RUNS runs each, median)" "$temp/heading.log"
