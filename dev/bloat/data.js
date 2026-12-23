@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798028989517,
+  "lastUpdate": 1798034100217,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "a9bcf248f971075f3e2ff2d51e9606fcb7712163",
-          "message": "fix(instrument): share counter ids for points that collapse under eager compose\n\nThe canonicalizing remap (remapCoverageMap) folds coverage entries whose\nremapped locations coincide, matching istanbul-lib-source-maps. The eager\ncompose path could not fold after the fact: its counter ids are already baked\ninto the emitted code, so it kept one entry per generated span and diverged\nfrom the deferred path whenever getMapping range widening collapsed distinct\ngenerated spans onto one original location, for example a declaration and the\narrow body it contains on a line with a single mapping segment.\n\nMove the fold to id assignment, the same place the eager drop gate already\nlives: PositionRemapper::remap_location exposes the getMapping-resolved\nsource and location, and the transform hands a statement or function whose\nremapped key matches an earlier one that entry's id instead of a fresh one.\nThe shared counter then sums the hits the deferred merge would sum, and the\nbaked map and emitted counters stay consistent by construction. Keyed the way\nmerge_file_coverage folds: statements by remapped location, functions by\nremapped decl.\n\nReal babel maps over the benchmark libraries produce byte-identical eager\noutput before and after, so the change only activates where the paths\ndisagreed. Branch entries fold by their remapped arm-location vector, which\nis not known when the branch umbrella id is handed out; folding those needs\nthe arm locations up front and is left for a follow-up.\n\nThe compose-eager-smoke control now checks all three maps against the\ncanonicalizing remap.",
-          "timestamp": "2026-07-21T10:06:13+02:00",
-          "tree_id": "5f4929fa08bb3e8919918f8c7bbcf83558c7aa9e",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/a9bcf248f971075f3e2ff2d51e9606fcb7712163"
-        },
-        "date": 1784621283629,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 91367016,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3139,6 +3110,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49432904,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3bdc80364c319cb1302e996d0e444f4cf2136ce3",
+          "message": "docs(wall-time): describe sampled functions that return a promise (#445)\n\n* docs(wall-time): describe sampled functions that return a promise\n\nA sampled non-async function that returns a plain `Promise` measures until\nsettlement and returns the promise of a `then` call. The docs did not state\nwhich values obey this rule, when the helpers record the sample, or what a\ncaller can observe.\n\nThe README now lists the conditions, the end of `totalMs` for each result, and\nthe effects of the new promise. The rustdoc, the npm types, and the CLI and npm\nREADMEs agree with it.\n\n* docs(wall-time): correct the timing and the conditions of promise returns\n\nThe settlement callback records the sample, so an earlier reaction does not see\nit. The timer starts after the default parameters. The text now also covers a\n`return` in a `finally` block, a cleanup that throws, a check that throws, and\nthe Node.js versions that add own symbols or stop the process.",
+          "timestamp": "2026-12-23T13:50:55Z",
+          "tree_id": "289375bc468eb4b481a51bb70ffbd970cdfb9893",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/3bdc80364c319cb1302e996d0e444f4cf2136ce3"
+        },
+        "date": 1798034099136,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112691992,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43785576,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49432912,
             "unit": "bytes"
           }
         ]
