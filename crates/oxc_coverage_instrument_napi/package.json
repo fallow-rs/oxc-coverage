@@ -80,6 +80,7 @@
       "wasm32-wasip1-threads"
     ],
     "wasm": {
+      "cpu": false,
       "optionalDependency": true
     }
   },

@@ -172,7 +172,8 @@ const platformManifestRecords = platformManifests.map((manifest) => {
     `${platformDir}/`.length,
     -'/package.json'.length,
   );
-  return { packageDir, packageName: packageJson.name };
+  const hostFields = ['cpu', 'os', 'libc'].filter((field) => packageJson[field] !== undefined);
+  return { packageDir, packageName: packageJson.name, hostFields };
 });
 const platformPackageNames = platformManifestRecords.map((record) => record.packageName);
 checkUnique('platform manifest names', platformPackageNames);
@@ -192,6 +193,21 @@ if (platformMappingErrors.length > 0) {
 }
 const platformPackages = new Set(platformPackageNames);
 checkSet('platform manifests', expectedPackages, platformPackages);
+
+// npm skips an optional dependency whose `cpu` or `os` does not match the host.
+// browser.js and the Node.js WASI fallback import the WASI packages on each
+// host. `napi pre-publish` adds `cpu: ["wasm32"]` to the threaded manifest
+// unless `napi.wasm.cpu` is false.
+if (rootManifest.napi?.wasm?.cpu !== false) {
+  contractErrors.push('napi.wasm.cpu: expected false');
+}
+for (const { packageDir, hostFields } of platformManifestRecords) {
+  if (packageDir.startsWith('wasm32-') && hostFields.length > 0) {
+    contractErrors.push(
+      `WASI host fields: ${packageDir} must not declare ${hostFields.join(', ')}`,
+    );
+  }
+}
 
 const releaseWorkflow = readFileSync(resolve(rootDir, '.github/workflows/release-npm.yml'), 'utf8');
 const releaseTargetList = releaseBuildTargets(releaseWorkflow);

@@ -529,7 +529,9 @@ The npm package ships prebuilt native bindings for seven platforms plus two
 WebAssembly fallbacks: `@oxc-coverage-instrument/binding-wasm32-wasi` for
 runtimes with `SharedArrayBuffer`, and a single-threaded `wasm32-wasip1` variant
 for runtimes without it. The WASM binding is selected when no matching native
-binary is available, or explicitly through `NAPI_RS_FORCE_WASI`.
+binary is available, or explicitly through `NAPI_RS_FORCE_WASI`. npm installs both
+WebAssembly packages on each host, because the `browser` export selects one of
+them at run time.
 
 | Runtime | Binding | Notes |
 |:--------|:--------|:------|
