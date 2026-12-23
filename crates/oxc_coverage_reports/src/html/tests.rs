@@ -491,6 +491,17 @@ mod markup {
     }
 
     #[test]
+    fn missing_source_detail_keeps_the_branch_and_function_data() {
+        // `f` on line 1 never ran, and one arm of the branch on line 3 is missed.
+        let json = r#"{"missing.js":{"path":"missing.js","statementMap":{"0":{"start":{"line":3,"column":0},"end":{"line":3,"column":9}}},"fnMap":{"0":{"name":"f","line":1,"decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":10}},"loc":{"start":{"line":1,"column":13},"end":{"line":1,"column":15}}}},"branchMap":{"0":{"loc":{"start":{"line":3,"column":0},"end":{"line":3,"column":9}},"line":3,"type":"if","locations":[{"start":{"line":3,"column":4},"end":{"line":3,"column":5}},{"start":{"line":3,"column":6},"end":{"line":3,"column":9}}]}},"s":{"0":1},"f":{"0":0},"b":{"0":[1,0]}}}"#;
+        let dir = write_to_temp(json);
+        let detail = fs::read_to_string(dir.path().join("missing.js.html")).unwrap();
+        assert!(detail.contains("Line 1, no statement: function not called"), "got:\n{detail}");
+        assert!(detail.contains("<tr class=\"line partial\" id=\"L3\""), "got:\n{detail}");
+        assert!(detail.contains("false=0"), "got:\n{detail}");
+    }
+
+    #[test]
     fn threshold_summary_counts_the_files_of_a_folder() {
         let file = |path: &str, hits: u32| {
             format!(

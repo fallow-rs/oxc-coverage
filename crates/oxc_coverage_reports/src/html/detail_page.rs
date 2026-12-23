@@ -84,8 +84,14 @@ fn render_detail_source(
         Err(missing) => {
             out.push_str(&render_source_unavailable_notice(&missing));
             out.push_str("      <table class=\"source\">\n");
-            let lines = line_hits.keys().copied().chain(timed_lines).collect();
-            out.push_str(&render_source_unavailable(&lines, line_hits));
+            let lines = line_hits
+                .keys()
+                .chain(branched_lines.keys())
+                .chain(fn_lines.keys())
+                .copied()
+                .chain(timed_lines)
+                .collect();
+            out.push_str(&render_source_unavailable(&lines, line_hits, branched_lines, fn_lines));
             out.push_str("      </table>\n");
         }
     }
@@ -230,14 +236,25 @@ fn render_source_unavailable_notice(missing: &MissingSource) -> String {
     )
 }
 
-/// One row per line in `lines`, so links to those lines keep a target.
-fn render_source_unavailable(lines: &BTreeSet<u32>, line_hits: &BTreeMap<u32, u32>) -> String {
+/// One row per line in `lines`, with the same coverage data as a row of the
+/// source view. Links to those lines keep a target.
+fn render_source_unavailable(
+    lines: &BTreeSet<u32>,
+    line_hits: &BTreeMap<u32, u32>,
+    branched: &BTreeMap<u32, BranchSummary>,
+    fns: &BTreeMap<u32, u32>,
+) -> String {
     let mut out = String::from(
         "        <thead><tr><th class=\"line-num\">Line</th><th class=\"hits\">Hits</th><th class=\"src\">Source</th></tr></thead>\n        <tbody>\n",
     );
     for line in lines {
-        let hits = line_hits.get(line).copied();
-        out.push_str(&render_source_row(*line, "(source unavailable)", hits, None, None));
+        out.push_str(&render_source_row(
+            *line,
+            "(source unavailable)",
+            line_hits.get(line).copied(),
+            branched.get(line),
+            fns.get(line).copied(),
+        ));
     }
     out.push_str("        </tbody>\n");
     out
