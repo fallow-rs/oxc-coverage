@@ -485,11 +485,14 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// Wrap an optional-chain link's `object`/`callee` with the
     /// `cov_fn_oc(...)` helper so each `?.` site records whether the
     /// observed value was nullish (arm 0) or continued (arm 1). The
-    /// branch entry is typed `optional-chain` with two locations: a
-    /// zero-width slot anchored at the link's start, plus the link's
-    /// full span. Both run at the same source position; the convention
-    /// keeps the JSON-shape consistent with two-arm branch types and
-    /// lets reporters render either arm without divergent special cases.
+    /// branch entry is typed `optional-chain` with two locations: the
+    /// span of the `object`/`callee` and the link's full span.
+    ///
+    /// `istanbul-lib-coverage` keys a branch by the location of its first arm.
+    /// The links of `a?.b?.c` all start at `a`, so an empty span at that start
+    /// would make the merge of two reports drop all but one link. A source map
+    /// remap can also invert an empty span. The object is different for each
+    /// link and is not empty.
     pub(super) fn wrap_optional_chain_link(
         &mut self,
         object: &mut Expression<'arena>,
@@ -498,14 +501,17 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     ) {
         // `gate_arms: false`: the `cov_fn_oc` helper references fixed arm
         // indices 0 and 1, so either both arms are registered or the link is
-        // left unwrapped. Arm 0 is a zero-width anchor at the link's start;
-        // arm 1 is the link's full span.
-        let anchor = Span::new(link_span.start, link_span.start);
+        // left unwrapped. The clamp covers a host AST with an empty object span.
+        let object_span = object.span();
+        let nullish_arm = Span::new(
+            object_span.start.clamp(link_span.start, link_span.end),
+            object_span.end.clamp(link_span.start, link_span.end),
+        );
         let Some(reg) = self.register_branch(PendingBranch {
             kind: BranchKind::OptionalChain,
             umbrella_span: link_span,
             gate_arms: false,
-            arms: vec![PendingArm::new(anchor), PendingArm::new(link_span)],
+            arms: vec![PendingArm::new(nullish_arm), PendingArm::new(link_span)],
         }) else {
             return;
         };

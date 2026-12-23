@@ -295,7 +295,7 @@ fn compose_merges_logical_branches_fold_single_truthy_entry() {
 
 #[test]
 fn compose_merges_optional_chain_branches_collapsing() {
-    // Two `?.` links on one line widen to the same `[anchor, link]` vector and
+    // Two `?.` links on one line widen to the same `[value, link]` vector and
     // fold onto one `optional-chain` entry; both `_oc` calls address the shared
     // id, and the helper is still emitted even though only one entry survives.
     let generated = "globalThis.r = obj?.a?.b;\n";

@@ -443,7 +443,8 @@ The strict Istanbul profile emits the empty Istanbul location.
 
 Receiver-safe `?.` links appear in `branchMap` as `optional-chain` entries with
 two arms: arm 0 when the observed value is `null` or `undefined` and the link
-short-circuits, arm 1 when it continues. Receiver-bound optional calls such as
+short-circuits, arm 1 when it continues. The location of arm 0 is the observed
+value, and that of arm 1 is the link. Receiver-bound optional calls such as
 `object.method?.()` stay native so instrumentation preserves their `this`
 binding. `istanbul-lib-instrument` does not track optional chains. Reporters
 that walk `branchMap` by shape pick the entries up automatically; reporters

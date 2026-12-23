@@ -197,8 +197,8 @@ struct MemberSpan {
 enum ArmMatch {
     /// Both range ends sit within [`ARM_TOLERANCE`] of the arm body span.
     Near,
-    /// V8 has no range for the arm, as for a default value. A range near the
-    /// arm is one of its parts.
+    /// V8 has no range for the arm, as for a default value or the `optional-chain`
+    /// arm for `null` or `undefined`. A range near the arm is one of its parts.
     NoRange,
     /// As `Near` for an operand of `&&`, `||` or `??`, except that the range
     /// does not start inside the operand: V8 starts it at or before the
@@ -759,11 +759,13 @@ fn apply_branch_counts(
         let body_spans = arm_body_byte_spans.get(id);
         let body_span = |arm_idx: usize| body_spans.and_then(|spans| spans.get(arm_idx).copied());
         let complete = branch_entry.locations.len() == 2;
-        let mode = match branch_entry.branch_type.as_str() {
+        let mode = |arm_idx: usize| match branch_entry.branch_type.as_str() {
             "if" => ArmMatch::IfArm,
             "binary-expr" => ArmMatch::Operand,
             "cond-expr" => ArmMatch::Window,
             "default-arg" => ArmMatch::NoRange,
+            // The location of the first arm is the observed value.
+            "optional-chain" if arm_idx == 0 => ArmMatch::NoRange,
             "optional-chain" => ArmMatch::LinkEnd,
             _ => ArmMatch::Near,
         };
@@ -802,13 +804,8 @@ fn apply_branch_counts(
                 counts.push(Some(ran.map_or(0, |range| range.count)));
                 continue;
             }
-            let count =
-                context.tight_arm_count(loc, body, mode).or_else(|| match MissingArmRule::for_arm(
-                    &branch_entry.branch_type,
-                    arm_idx,
-                    body,
-                    complete,
-                ) {
+            let count = context.tight_arm_count(loc, body, mode(arm_idx)).or_else(|| {
+                match MissingArmRule::for_arm(&branch_entry.branch_type, arm_idx, body, complete) {
                     MissingArmRule::Inherit => Some(context.inherited_arm_count(loc, body, true)),
                     MissingArmRule::InheritLocation => {
                         Some(context.inherited_arm_count(loc, None, true))
@@ -821,7 +818,8 @@ fn apply_branch_counts(
                         None
                     }
                     MissingArmRule::Zero => Some(0),
-                });
+                }
+            });
             counts.push(count);
         }
 
