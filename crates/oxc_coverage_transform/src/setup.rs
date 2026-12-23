@@ -48,7 +48,6 @@ use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::{
     node::NodeId,
-    number::NumberBase,
     operator::{
         AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
     },
@@ -62,6 +61,7 @@ use super::json_literal::json_expression;
 
 /// The values the coverage setup embeds.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct SetupInputs<'i> {
     /// The key of the file in the global coverage object.
     pub path: &'i str,
@@ -72,6 +72,19 @@ pub struct SetupInputs<'i> {
     pub coverage_variable: &'i str,
     /// The initial coverage object of the file.
     pub coverage_json: CoverageJson<'i>,
+}
+
+impl<'i> SetupInputs<'i> {
+    /// The values for one file, in the order of the fields.
+    #[must_use]
+    pub const fn new(
+        path: &'i str,
+        hash: &'i str,
+        coverage_variable: &'i str,
+        coverage_json: CoverageJson<'i>,
+    ) -> Self {
+        Self { path, hash, coverage_variable, coverage_json }
+    }
 }
 
 /// The initial coverage object of a file as JSON text, and what the host knows
@@ -121,7 +134,7 @@ impl<'i> CoverageJson<'i> {
 /// `scoping` and `bindings` come from
 /// [`instrument_counters`](super::instrument_counters). The function registers
 /// every scope, symbol and reference of the setup in `scoping`. Every setup
-/// node has an empty span, so a printer emits no source-map segment for it.
+/// node has an empty span, so the mappings of the source need no adjustment.
 ///
 /// Returns the number of statements inserted. A host that adds declarations
 /// of its own inserts them at that index.
@@ -132,7 +145,7 @@ pub fn insert_coverage_setup<'a>(
     bindings: &SetupBindings<'a>,
     inputs: &SetupInputs<'_>,
 ) -> usize {
-    let nodes = Nodes { ast: AstBuilder::new(allocator) };
+    let nodes = Nodes { ast: AstBuilder::from_program(allocator, program) };
     let mut body = ArenaVec::with_capacity_in(program.body.len().saturating_add(5), &nodes.ast);
     let mut builder = SetupBuilder::new(&nodes, scoping);
     builder.coverage_function(bindings.coverage_function, inputs, &mut body);
@@ -174,12 +187,17 @@ pub fn insert_coverage_setup<'a>(
 /// The identifiers have no reference id, and `scoping` does not change. A host
 /// that needs semantic data for them registers the references, or builds new
 /// semantic data.
+///
+/// `ast` gives each node its id. Use the builder of the program that gets the
+/// expression, from [`AstBuilder::from_program`]. The Oxc printer finds the
+/// comments of a node by its id, so an id must be unique in the program.
 pub fn global_object_expression<'a>(
-    allocator: &'a Allocator,
+    ast: &AstBuilder<'a>,
     scoping: &Scoping,
     coverage_function: &str,
 ) -> Expression<'a> {
-    let nodes = Nodes { ast: AstBuilder::new(allocator) };
+    let allocator = ast.allocator();
+    let nodes = Nodes { ast: AstBuilder::from_counter(allocator, ast.counter()) };
     global_object(&nodes, GlobalShadows::of_program(scoping), |name| {
         let name = match name {
             RootName::CoverageFunction => allocator.alloc_str(coverage_function),
@@ -853,11 +871,8 @@ impl<'a> Nodes<'a> {
     fn property(&self, key: &'static str, value: Expression<'a>) -> ObjectPropertyKind<'a> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(SPAN, key, &self.ast),
             value,
-            false,
-            false,
             false,
             &self.ast,
         )
@@ -1042,7 +1057,7 @@ impl<'a> Nodes<'a> {
     }
 
     fn number(&self, value: f64) -> Expression<'a> {
-        Expression::new_numeric_literal(SPAN, value, None, NumberBase::Decimal, &self.ast)
+        Expression::new_numeric_literal(SPAN, value, None, &self.ast)
     }
 
     /// A template literal with no substitutions whose cooked value is the

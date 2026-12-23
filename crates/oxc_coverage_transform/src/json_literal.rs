@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use oxc_allocator::{GetAllocator, Vec as ArenaVec};
 use oxc_ast::{ast::*, builder::AstBuilder};
 use oxc_span::SPAN;
-use oxc_syntax::{number::NumberBase, operator::UnaryOperator};
+use oxc_syntax::operator::UnaryOperator;
 
 /// The deepest nesting of arrays and objects that the reader accepts. The
 /// reader calls itself one time for each level.
@@ -112,17 +112,14 @@ impl<'a, 't> Reader<'a, 't, '_> {
             // A `"__proto__": value` property of an object literal sets the
             // prototype of the object. `JSON.parse` adds a property with that
             // name, as a computed key does.
-            let computed = key == "__proto__";
-            properties.push(ObjectPropertyKind::new_object_property(
-                SPAN,
-                PropertyKind::Init,
-                PropertyKey::from(self.string_literal(&key)),
-                value,
-                false,
-                false,
-                computed,
-                self.ast,
-            ));
+            let name = if key == "__proto__" {
+                PropertyKey::from(self.string_literal(&key))
+            } else {
+                let key = self.ast.allocator().alloc_str(&key);
+                PropertyKey::new_static_string_literal(SPAN, key, None, self.ast)
+            };
+            properties
+                .push(ObjectPropertyKind::new_object_property(SPAN, name, value, false, self.ast));
             self.skip_whitespace();
             if self.eat(b'}') {
                 return Some(Expression::new_object_expression(SPAN, properties, self.ast));
@@ -168,8 +165,7 @@ impl<'a, 't> Reader<'a, 't, '_> {
             return None;
         }
         let value: f64 = digits.parse().ok().filter(|value: &f64| value.is_finite())?;
-        let literal =
-            Expression::new_numeric_literal(SPAN, value, None, NumberBase::Decimal, self.ast);
+        let literal = Expression::new_numeric_literal(SPAN, value, None, self.ast);
         Some(if negative {
             Expression::new_unary_expression(SPAN, UnaryOperator::UnaryNegation, literal, self.ast)
         } else {
@@ -265,6 +261,10 @@ mod tests {
 
     use super::*;
 
+    fn show_string(literal: &StringLiteral<'_>) -> String {
+        format!("{:?}", literal.value.as_str().expect("a string with no lone surrogate"))
+    }
+
     /// Print the value of a literal as JSON, with each string in the debug
     /// form of Rust and a `computed:` mark on a computed key.
     fn show(expression: &Expression<'_>) -> String {
@@ -272,9 +272,7 @@ mod tests {
             Expression::NullLiteral(_) => "null".to_string(),
             Expression::BooleanLiteral(literal) => literal.value.to_string(),
             Expression::NumericLiteral(literal) => literal.value.to_string(),
-            Expression::StringLiteral(literal) => {
-                format!("{:?}", literal.value.as_str().expect("a string with no lone surrogate"))
-            }
+            Expression::StringLiteral(literal) => show_string(literal),
             Expression::UnaryExpression(unary) => format!("-{}", show(&unary.argument)),
             Expression::ArrayExpression(array) => {
                 let elements: Vec<String> = array
@@ -292,8 +290,13 @@ mod tests {
                         let ObjectPropertyKind::ObjectProperty(property) = property else {
                             panic!("a property");
                         };
-                        let key = show(property.key.as_expression().expect("a string key"));
-                        let mark = if property.computed { "computed:" } else { "" };
+                        let mark = if property.key.is_computed() { "computed:" } else { "" };
+                        let (PropertyKey::StaticStringLiteral(key)
+                        | PropertyKey::StringLiteral(key)) = &property.key
+                        else {
+                            panic!("a string key");
+                        };
+                        let key = show_string(key);
                         format!("{mark}{key}:{}", show(&property.value))
                     })
                     .collect();
@@ -305,7 +308,7 @@ mod tests {
 
     fn read(text: &str) -> Option<String> {
         let allocator = Allocator::default();
-        let ast = AstBuilder::new(&allocator);
+        let ast = AstBuilder::new_fresh(&allocator);
         json_expression(text, &ast).as_ref().map(show)
     }
 

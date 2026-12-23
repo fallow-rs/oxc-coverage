@@ -129,7 +129,28 @@ pub fn method_ignored_by_pragma(
     if matches!(method.key, PropertyKey::PrivateIdentifier(_)) {
         return pragmas.in_ignored_range(method.span.start);
     }
-    pragmas.get(method.span.start) == Some(IgnoreType::Next)
-        || (!istanbul_compat && pragmas.get(method.key.span().start) == Some(IgnoreType::Next))
+    member_ignored_by_pragma(method.span, &method.key, pragmas, skip_next, istanbul_compat)
+}
+
+/// As [`method_ignored_by_pragma`], for a method, getter or setter of an object
+/// literal.
+pub fn object_method_ignored_by_pragma(
+    method: &ObjectMethodProperty<'_>,
+    pragmas: &PragmaMap,
+    skip_next: bool,
+    istanbul_compat: bool,
+) -> bool {
+    member_ignored_by_pragma(method.span, &method.key, pragmas, skip_next, istanbul_compat)
+}
+
+fn member_ignored_by_pragma(
+    member: Span,
+    key: &PropertyKey<'_>,
+    pragmas: &PragmaMap,
+    skip_next: bool,
+    istanbul_compat: bool,
+) -> bool {
+    pragmas.get(member.start) == Some(IgnoreType::Next)
+        || (!istanbul_compat && pragmas.get(key.span().start) == Some(IgnoreType::Next))
         || skip_next
 }

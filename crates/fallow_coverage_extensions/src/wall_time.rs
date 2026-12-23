@@ -50,13 +50,14 @@ use std::fmt::Write;
 use std::mem;
 
 use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
+use oxc_ast::AstKind;
 use oxc_ast::ast::*;
+use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
 use oxc_coverage_instrument::{InstrumentExtension, SetupSite, TransformSite};
 use oxc_coverage_transform::CoverageState;
 use oxc_parser::Parser;
 use oxc_span::{SPAN, SourceType, Span};
-use oxc_syntax::number::NumberBase;
 use oxc_syntax::operator::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
 };
@@ -229,12 +230,12 @@ impl<'a> InstrumentExtension<'a> for WallTimePass<'a> {
 /// nodes in one file, so the saturating narrowing is unreachable.
 fn index_literal<'a>(ctx: &TraverseCtx<'a, CoverageState>, index: usize) -> Expression<'a> {
     let index = f64::from(u32::try_from(index).unwrap_or(u32::MAX));
-    Expression::new_numeric_literal(SPAN, index, None, NumberBase::Decimal, ctx)
+    Expression::new_numeric_literal(SPAN, index, None, ctx)
 }
 
 /// Placeholder expression for `mem::replace`, never reachable in the output.
 fn dummy_expr<'a>(ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
-    Expression::new_numeric_literal(SPAN, 0.0, None, NumberBase::Decimal, ctx)
+    Expression::new_numeric_literal(SPAN, 0.0, None, ctx)
 }
 
 /// Arena-interned names of the wall-time helpers of one file.
@@ -948,7 +949,7 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
                     for decorator in &mut method.decorators {
                         self.visit_expression(&mut decorator.expression);
                     }
-                    if method.computed {
+                    if method.key.is_computed() {
                         self.visit_property_key(&mut method.key);
                     }
                 }
@@ -956,7 +957,7 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
                     for decorator in &mut prop.decorators {
                         self.visit_expression(&mut decorator.expression);
                     }
-                    if prop.computed {
+                    if prop.key.is_computed() {
                         self.visit_property_key(&mut prop.key);
                     }
                 }
@@ -964,7 +965,7 @@ impl<'a> VisitMut<'a> for AsyncBodyRewriter<'_, 'a> {
                     for decorator in &mut prop.decorators {
                         self.visit_expression(&mut decorator.expression);
                     }
-                    if prop.computed {
+                    if prop.key.is_computed() {
                         self.visit_property_key(&mut prop.key);
                     }
                 }
@@ -1244,7 +1245,10 @@ struct WallTimeHelperInputs<'a> {
 /// The helpers are fixed text apart from the interpolated names and values,
 /// so the function parses that text into the arena of the program. It then
 /// clears every span, because a helper node has no position in the source of
-/// the program and must get no source-map segment.
+/// the program and must get no source-map segment. It also gives every node an
+/// id of `program`. The ids of the second parse are equal to ids of the
+/// program, and the printer would print a comment of the source at the helper
+/// node with the same id.
 ///
 /// The helpers get the global object from [`SetupSite::global_object`]. The
 /// text reads it only in an ordinary function that it calls without a receiver.
@@ -1258,12 +1262,16 @@ fn insert_wall_time_helpers<'a>(
     if inputs.site.function_count == 0 {
         return;
     }
-    let global = inputs.site.global_object(allocator);
+    let global = inputs.site.global_object(&AstBuilder::from_program(allocator, program));
     let source = allocator.alloc_str(&wall_time_helper_source(inputs));
     let mut parsed = Parser::new(allocator, source, SourceType::cjs()).parse();
     debug_assert!(!parsed.diagnostics.has_errors(), "the wall-time helper text parses");
     SpanEraser.visit_program(&mut parsed.program);
     GlobalObjectWriter { allocator, global: &global }.visit_program(&mut parsed.program);
+    let mut ids = NodeIdWriter(program.next_node_id);
+    for statement in &parsed.program.body {
+        ids.visit_statement(statement);
+    }
     let index = inputs.site.index.min(program.body.len());
     let mut rest = program.body.split_off(index);
     program.body.extend(parsed.program.body);
@@ -1276,6 +1284,15 @@ struct SpanEraser;
 impl VisitMut<'_> for SpanEraser {
     fn visit_span(&mut self, it: &mut Span) {
         *it = SPAN;
+    }
+}
+
+/// Gives every node the next id of a program.
+struct NodeIdWriter<'a>(NodeIdCounter<'a>);
+
+impl<'a> Visit<'a> for NodeIdWriter<'_> {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        kind.set_node_id(self.0.next_id());
     }
 }
 

@@ -152,7 +152,7 @@ pub fn pre_expand_concise_arrow_bodies<'arena>(
     program: &mut Program<'arena>,
 ) -> PreExpandedArrows {
     let mut expander = ConciseArrowBodyExpander {
-        builder: AstBuilder::new(allocator),
+        builder: AstBuilder::from_program(allocator, program),
         record: PreExpandedArrows::default(),
         enum_depth: 0,
     };

@@ -12,8 +12,10 @@ use super::pragma::IgnoreType;
 use super::counters::{CounterKind, build_counter_stmt, dummy_expr, prepend_counter};
 use super::coverage_map::is_synthetic_span;
 use super::hooks::TransformHooks;
-use super::ignore::method_ignored_by_pragma;
-use super::names::{callback_argument_name, method_label, property_key_to_name};
+use super::ignore::{method_ignored_by_pragma, object_method_ignored_by_pragma};
+use super::names::{
+    callback_argument_name, method_label, object_method_label, property_key_to_name,
+};
 use super::{CoverageState, CoverageTransform};
 
 impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
@@ -89,7 +91,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         self.pending_fn_counters.push(fn_id);
     }
 
-    /// Reserve the `fnMap` id of a method or a method-like object property
+    /// Reserve the `fnMap` id of a method of a class or an object literal
     /// before the traverse visits its decorators and its key.
     ///
     /// istanbul-lib-instrument registers a `ClassMethod` or an `ObjectMethod`
@@ -103,13 +105,12 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
     }
 
-    /// Register the `fnMap` entry of a method or a method-like object property
+    /// Register the `fnMap` entry of a method of a class or an object literal
     /// and reserve its id for the value function.
     fn register_method_function(
         &mut self,
         member: Span,
         key: &PropertyKey<'arena>,
-        computed: bool,
         label: Option<String>,
         value: &Function<'arena>,
     ) {
@@ -118,7 +119,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             Some(label) if !self.options.istanbul_compat => label,
             _ => format!("(anonymous_{})", self.function_count),
         };
-        let decl = self.method_decl_span(member, key, computed);
+        let decl = self.method_decl_span(member, key);
         let fn_id = self.add_function(name, decl, body.span);
         self.reserve_method_function(value, fn_id);
     }
@@ -294,13 +295,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
         let label = name.map(|name| method_label(method.kind, name));
-        self.register_method_function(
-            method.span,
-            &method.key,
-            method.computed,
-            label,
-            &method.value,
-        );
+        self.register_method_function(method.span, &method.key, label, &method.value);
     }
 
     /// Whether `ignore_class_methods` has the method with this key.
@@ -321,15 +316,15 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         name.is_some_and(|name| self.options.ignore_class_methods.iter().any(|it| it == name))
     }
 
-    /// The `decl` of a method or a method-like object property.
+    /// The `decl` of a method of a class or an object literal.
     ///
     /// istanbul-lib-instrument has no identifier to point at, so it marks the
     /// first character of the method node, which includes decorators and
     /// modifiers such as `static`, `async`, `get` and `*`. The default profile
     /// uses the whole key instead when it is not computed (`bar` in
     /// `class C { static bar() {} }`).
-    fn method_decl_span(&self, method: Span, key: &PropertyKey<'arena>, computed: bool) -> Span {
-        if !self.options.istanbul_compat && !computed {
+    fn method_decl_span(&self, method: Span, key: &PropertyKey<'arena>) -> Span {
+        if !self.options.istanbul_compat && !key.is_computed() {
             return key.span();
         }
         Span::new(method.start, method.start.saturating_add(1))
@@ -372,7 +367,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
     }
 
-    /// Carry an object property's key name into its function-valued value, or
+    /// Carry the key name of an object property into its function value, or
     /// record that the property is suppressed.
     pub(super) fn register_object_property(
         &mut self,
@@ -383,48 +378,52 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             self.push_prop_ignore_frame(false);
             return;
         }
-        let is_method_like =
-            prop.method || matches!(prop.kind, PropertyKind::Get | PropertyKind::Set);
         let is_function_valued = matches!(
             prop.value.get_inner_expression(),
             Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
         );
-        let has_ignore_next = if self.options.istanbul_compat {
-            // Istanbul visits an object method but not a data property, so a
-            // pragma at the start of the property ignores only a method. Babel
-            // attaches a pragma after a modifier or in a computed key to the
-            // key, which istanbul does not visit.
-            is_method_like
-                && (ctx.state.pragmas.get(prop.span.start) == Some(IgnoreType::Next)
-                    || self.skip_next)
-        } else {
-            // On a method-like property the pragma suppresses the method, on a
-            // plain data property it suppresses the value. A function-valued
-            // data property is left to the inner function/arrow hook, which
-            // consumes `skip_next` itself.
-            let key_has_ignore_next = ctx.state.pragmas.get(prop.span.start)
-                == Some(IgnoreType::Next)
+        // Istanbul does not visit a data property, so a pragma at its start has
+        // no effect. In the default profile the pragma suppresses the value.
+        // The function or arrow hook reads the pragma of a function value and
+        // consumes `skip_next`.
+        let has_ignore_next = !self.options.istanbul_compat
+            && !is_function_valued
+            && (ctx.state.pragmas.get(prop.span.start) == Some(IgnoreType::Next)
                 || ctx.state.pragmas.get(prop.key.span().start) == Some(IgnoreType::Next)
-                || self.skip_next;
-            key_has_ignore_next && (is_method_like || !is_function_valued)
-        };
+                || self.skip_next);
         self.push_prop_ignore_frame(has_ignore_next);
 
-        if has_ignore_next || self.in_ignored_subtree() || !(is_method_like || is_function_valued) {
+        if has_ignore_next || self.in_ignored_subtree() || !is_function_valued {
             return;
         }
         // Name the function after the property key so `fnMap[N].name` reads
-        // as the source does instead of `(anonymous_N)`. Covers shorthand
-        // methods, accessors and function-valued properties.
-        let label = property_key_to_name(&prop.key).map(|base| match prop.kind {
-            PropertyKind::Get => format!("get {base}"),
-            PropertyKind::Set => format!("set {base}"),
-            PropertyKind::Init => base,
-        });
-        if is_method_like && let Expression::FunctionExpression(value) = &prop.value {
-            self.register_method_function(prop.span, &prop.key, prop.computed, label, value);
-        } else {
-            self.infer_name_for_value(&prop.value, label);
+        // as the source does instead of `(anonymous_N)`.
+        self.infer_name_for_value(&prop.value, property_key_to_name(&prop.key));
+    }
+
+    /// Register the `fnMap` entry of a method, getter or setter of an object
+    /// literal, or record that it is suppressed.
+    pub(super) fn register_object_method(
+        &mut self,
+        method: &ObjectMethodProperty<'arena>,
+        ctx: &TraverseCtx<'arena, CoverageState>,
+    ) {
+        if is_synthetic_span(method.span) {
+            self.push_prop_ignore_frame(false);
+            return;
         }
+        let has_ignore_next = object_method_ignored_by_pragma(
+            method,
+            &ctx.state.pragmas,
+            self.skip_next,
+            self.options.istanbul_compat,
+        );
+        self.push_prop_ignore_frame(has_ignore_next);
+        if has_ignore_next || self.in_ignored_subtree() {
+            return;
+        }
+        let label =
+            property_key_to_name(&method.key).map(|name| object_method_label(method.kind, name));
+        self.register_method_function(method.span, &method.key, label, &method.value);
     }
 }

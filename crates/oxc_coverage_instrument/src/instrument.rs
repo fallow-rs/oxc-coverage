@@ -732,16 +732,13 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
         eager: eager_remapper.map(|remapper| EagerGate::new(remapper, &lines)),
         extension,
     };
-    let TransformOutput { mut scoping, metadata, setup, hooks } = instrument_counters(
+    let TransformOutput { mut scoping, metadata, setup, hooks, .. } = instrument_counters(
         allocator,
         program,
         scoping,
-        TransformInput {
-            pragmas,
-            pre_expanded_arrows,
-            bindings: &bindings,
-            options: kernel_options(options),
-        },
+        TransformInput::new(pragmas, &bindings)
+            .with_options(kernel_options(options))
+            .with_pre_expanded_arrows(pre_expanded_arrows),
         hooks,
     );
     let SatelliteHooks { eager, mut extension } = hooks;
@@ -777,12 +774,12 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
         program,
         &mut scoping,
         &setup,
-        &SetupInputs {
-            path: &coverage_map.path,
-            hash: &coverage_hash,
-            coverage_variable: &options.coverage_variable,
+        &SetupInputs::new(
+            &coverage_map.path,
+            &coverage_hash,
+            &options.coverage_variable,
             coverage_json,
-        },
+        ),
     );
     let scoping_is_stale = extension.after_setup(
         allocator,
@@ -813,19 +810,17 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
 /// The transform semantics that `options` select for instrumentation.
 fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
     let istanbul_compat = options.compat == Some(CompatProfile::Istanbul);
-    kernel::TransformOptions {
-        report_logic: options.report_logic,
-        track_optional_chain: options.track_optional_chain && !istanbul_compat,
-        track_logical_assignment: !istanbul_compat,
-        istanbul_compat,
-        ignore_class_methods: options.ignore_class_methods.clone(),
-        name_callback_arguments: options.name_callback_arguments,
-        if_consequent_location: options.if_consequent_location && !istanbul_compat,
-        // Istanbul gives a private method no fnMap entry.
-        record_private_methods: false,
-        // Only the V8 path reads the arm bodies.
-        record_arm_bodies: false,
-    }
+    // `record_private_methods` stays off, because Istanbul gives a private
+    // method no fnMap entry. `record_arm_bodies` stays off, because only the
+    // V8 path reads the arm bodies.
+    kernel::TransformOptions::default()
+        .with_report_logic(options.report_logic)
+        .with_track_optional_chain(options.track_optional_chain && !istanbul_compat)
+        .with_track_logical_assignment(!istanbul_compat)
+        .with_istanbul_compat(istanbul_compat)
+        .with_ignore_class_methods(options.ignore_class_methods.clone())
+        .with_name_callback_arguments(options.name_callback_arguments)
+        .with_if_consequent_location(options.if_consequent_location && !istanbul_compat)
 }
 
 /// Instrument a host-owned Oxc program in place, without parsing or code
@@ -839,9 +834,8 @@ fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
 ///
 /// The function adds the coverage counters and inserts the coverage setup at
 /// the start of the program body, after the hashbang and the directives. The
-/// setup nodes have empty spans, so a printer emits no source-map segment for
-/// them and the mappings of the original nodes need no adjustment. The
-/// returned scoping describes the instrumented program.
+/// setup nodes have empty spans, so the mappings of the original nodes need no
+/// adjustment. The returned scoping describes the instrumented program.
 ///
 /// # Errors
 ///
@@ -1118,36 +1112,29 @@ pub fn collect_for_v8_to_istanbul(
     // This path prints no code, so the generated names need no collision
     // check against the bindings of the program.
     let bindings = CoverageBindings::unchecked(filename);
-    let transform_options = kernel::TransformOptions {
+    // The other semantics keep their defaults: Istanbul naming for callback
+    // arguments, whose fnMap names reach consumers that match a function entry
+    // on its name, and the whole `if` as the location of arm 0.
+    let transform_options = kernel::TransformOptions::default()
         // This path emits no runtime helper, only the location maps that V8
         // UTF-16 ranges intersect against.
-        track_optional_chain: options.track_optional_chain,
-        track_logical_assignment: options.track_logical_assignment,
-        ignore_class_methods: options.ignore_class_methods.clone(),
+        .with_track_optional_chain(options.track_optional_chain)
+        .with_track_logical_assignment(options.track_logical_assignment)
+        .with_ignore_class_methods(options.ignore_class_methods.clone())
         // V8 reports a function range for a private method, so the method
         // needs its own fnMap entry. Without it, a consumer cannot match that
         // range to the method.
-        record_private_methods: true,
+        .with_record_private_methods(true)
         // `v8_to_istanbul` resolves arm 0 of an `if` through the arm bodies,
         // so the location shape does not change the counts.
-        record_arm_bodies: true,
-        // The other semantics keep their defaults: Istanbul naming for callback arguments, whose fnMap
-        // names reach consumers that match a function entry on its name, and
-        // the whole `if` as the location of arm 0.
-        ..kernel::TransformOptions::default()
-    };
+        .with_record_arm_bodies(true);
     let TransformOutput { metadata, .. } = instrument_counters(
         &allocator,
         &mut parsed.program,
         scoping,
-        TransformInput {
-            pragmas,
-            // V8-collect parses and traverses in one step, with no strip pass
-            // in between, so no arrow body is wrapped ahead of the traverse.
-            pre_expanded_arrows: PreExpandedArrows::default(),
-            bindings: &bindings,
-            options: transform_options,
-        },
+        // V8-collect parses and traverses in one step, with no strip pass in
+        // between, so no arrow body is wrapped ahead of the traverse.
+        TransformInput::new(pragmas, &bindings).with_options(transform_options),
         // V8-collect composes no input source map and emits no code.
         SatelliteHooks { eager: None, extension: () },
     );
@@ -1220,16 +1207,17 @@ impl<'a> Visit<'a> for ClassMemberCollector {
         match kind {
             AstKind::PropertyDefinition(prop) => self.push_member(
                 prop.r#static,
-                prop.computed.then(|| prop.key.span()),
+                prop.key.is_computed().then(|| prop.key.span()),
                 prop.value.as_ref().map(GetSpan::span),
             ),
             AstKind::AccessorProperty(prop) => self.push_member(
                 prop.r#static,
-                prop.computed.then(|| prop.key.span()),
+                prop.key.is_computed().then(|| prop.key.span()),
                 prop.value.as_ref().map(GetSpan::span),
             ),
             AstKind::MethodDefinition(method) => {
-                self.push_member(method.r#static, method.computed.then(|| method.key.span()), None);
+                let key = method.key.is_computed().then(|| method.key.span());
+                self.push_member(method.r#static, key, None);
             }
             AstKind::StaticBlock(block) => self.push_member(true, None, Some(block.span)),
             _ => {}
@@ -1272,7 +1260,45 @@ fn emit_code(
         .with_source_text(source)
         .with_scoping(Some(scoping))
         .build(program);
-    EmitResult { code: codegen_ret.code, source_map: codegen_ret.map.map(|sm| sm.to_json_string()) }
+    let source_map = codegen_ret.map.map(|mut map| {
+        // Codegen gives a line that has no segment the original position of the
+        // segment before it. The coverage setup and the counters are on such
+        // lines, but they have no original position. Remove these segments.
+        // A segment without a source has no effect at the start of a line.
+        let mut parts = map.into_parts();
+        let mut tokens = parts.tokens.into_vec();
+        let mut previous = None;
+        let mut kept = 0_usize;
+        for index in 0..tokens.len() {
+            let token = tokens[index];
+            let line = token.get_dst_line();
+            let keep = match previous.replace(token) {
+                Some(previous) if previous.get_dst_line() == line => true,
+                _ if token.get_source_id().is_none() => false,
+                Some(previous) => {
+                    let covers_line = token.get_dst_col() == 0
+                        && token.get_name_id().is_none()
+                        && previous.get_source_id() == token.get_source_id()
+                        && previous.get_src_line() == token.get_src_line()
+                        && previous.get_src_col() == token.get_src_col()
+                        && tokens
+                            .get(index.saturating_add(1))
+                            .is_none_or(|next| next.get_dst_line() != line);
+                    !covers_line
+                }
+                None => true,
+            };
+            if keep {
+                tokens[kept] = token;
+                kept = kept.saturating_add(1);
+            }
+        }
+        tokens.truncate(kept);
+        parts.tokens = tokens.into_boxed_slice();
+        map = parts.into();
+        map.to_json_string()
+    });
+    EmitResult { code: codegen_ret.code, source_map }
 }
 
 /// Error type for instrumentation failures.

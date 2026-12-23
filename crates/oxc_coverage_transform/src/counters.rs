@@ -255,16 +255,7 @@ pub fn prepend_named_counter<'a>(
     key_items.push(counter);
     key_items.push(Expression::new_string_literal(SPAN, name.as_str(), None, ctx));
     let key = PropertyKey::from(Expression::new_sequence_expression(SPAN, key_items, ctx));
-    let prop = ObjectPropertyKind::new_object_property(
-        SPAN,
-        PropertyKind::Init,
-        key,
-        orig,
-        false,
-        false,
-        true,
-        ctx,
-    );
+    let prop = ObjectPropertyKind::new_object_property(SPAN, key, orig, false, ctx);
     let mut props = ArenaVec::with_capacity_in(1, ctx);
     props.push(prop);
     let object = Expression::new_object_expression(SPAN, props, ctx);
@@ -277,12 +268,12 @@ pub fn prepend_named_counter<'a>(
 /// AST nodes in one file, so the saturating narrowing is unreachable.
 pub fn index_literal<'a>(ctx: &TraverseCtx<'a, CoverageState>, index: usize) -> Expression<'a> {
     let index = f64::from(u32::try_from(index).unwrap_or(u32::MAX));
-    Expression::new_numeric_literal(SPAN, index, None, oxc_syntax::number::NumberBase::Decimal, ctx)
+    Expression::new_numeric_literal(SPAN, index, None, ctx)
 }
 
 /// Placeholder expression for `mem::replace`, never reachable in the output.
 pub fn dummy_expr<'a>(ctx: &TraverseCtx<'a, CoverageState>) -> Expression<'a> {
-    Expression::new_numeric_literal(SPAN, 0.0, None, oxc_syntax::number::NumberBase::Decimal, ctx)
+    Expression::new_numeric_literal(SPAN, 0.0, None, ctx)
 }
 
 /// Inject a branch counter into a statement, wrapping in a block if necessary.

@@ -14,8 +14,8 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
 use oxc_coverage_transform::{
-    CoverageBindings, CoverageJson, PragmaMap, PreExpandedArrows, SetupInputs, TransformInput,
-    TransformOptions, insert_coverage_setup, instrument_counters,
+    CoverageBindings, CoverageJson, PragmaMap, SetupInputs, TransformInput, TransformOptions,
+    insert_coverage_setup, instrument_counters,
 };
 use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilder};
@@ -53,12 +53,8 @@ fn kernel_steps<'a>(
         allocator,
         &mut program,
         scoping,
-        TransformInput {
-            pragmas,
-            pre_expanded_arrows: PreExpandedArrows::default(),
-            bindings: &bindings,
-            options: TransformOptions { track_optional_chain: true, ..TransformOptions::default() },
-        },
+        TransformInput::new(pragmas, &bindings)
+            .with_options(TransformOptions::default().with_track_optional_chain(true)),
         (),
     );
     let mut scoping = output.scoping;
@@ -67,12 +63,7 @@ fn kernel_steps<'a>(
         &mut program,
         &mut scoping,
         &output.setup,
-        &SetupInputs {
-            path: "bench.js",
-            hash: "0",
-            coverage_variable: "__coverage__",
-            coverage_json: CoverageJson::new("{}"),
-        },
+        &SetupInputs::new("bench.js", "0", "__coverage__", CoverageJson::new("{}")),
     );
     program.body.len() + output.metadata.statements.len()
 }

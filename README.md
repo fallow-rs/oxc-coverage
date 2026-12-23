@@ -664,8 +664,8 @@ node scripts/replacement-benchmarks.mjs --runs=15
 
 ## Compatibility
 
-- Rust 1.97 or newer, 2024 edition
-- Oxc 0.158.x
+- Rust 1.98 or newer, 2024 edition
+- Oxc 0.164.x
 - Istanbul `coverage-final.json` v3 or newer
 - Node.js 18 or newer for the native bindings, through napi-rs. CI tests
   Node.js 22, 24, and 26. The WebAssembly packages need Node.js 20.19, 22.13, or

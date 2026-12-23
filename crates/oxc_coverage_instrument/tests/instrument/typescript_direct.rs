@@ -365,6 +365,21 @@ fn ts_direct_decorators_default_pass_through() {
 }
 
 #[test]
+fn ts_direct_lowered_accessors_add_no_statement() {
+    // The legacy mode replaces an `accessor` field with a getter and a setter.
+    // The source has no statement for their bodies, only for the values.
+    let source = "class C { accessor a = 1; static accessor [k()] = 2; @D accessor b; get c() { return 3; } }";
+    let opts = InstrumentOptions::default().with_typescript(Some(
+        TypeScriptOptions::new().with_decorators(DecoratorMode::Experimental),
+    ));
+    let result = instrument(source, "accessor.ts", &opts).expect("instrument");
+    let starts: Vec<_> =
+        result.coverage_map.statement_map.values().map(|loc| loc.start.column as usize).collect();
+    let texts: Vec<_> = starts.iter().map(|&start| &source[start..=start]).collect();
+    assert_eq!(texts, ["1", "2", "r"], "{:?}", result.coverage_map.statement_map);
+}
+
+#[test]
 fn ts_direct_decorator_metadata_does_not_emit_synthetic_branches() {
     // Issue #81: oxc_transformer's legacy decorator pass synthesizes
     // `typeof X === "function" ? X : Object` guards inside the

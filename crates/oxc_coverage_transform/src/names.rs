@@ -115,8 +115,10 @@ pub fn property_key_to_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
         PropertyKey::PrivateIdentifier(id) => Some(format!("#{}", id.name)),
-        PropertyKey::StringLiteral(s) => Some(s.value.display().to_string()),
-        PropertyKey::NumericLiteral(n) => {
+        PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => {
+            Some(s.value.display().to_string())
+        }
+        PropertyKey::StaticNumericLiteral(n) | PropertyKey::NumericLiteral(n) => {
             Some(n.raw.map_or_else(|| n.value.to_string(), |raw| raw.to_string()))
         }
         PropertyKey::TemplateLiteral(t) if t.expressions.is_empty() => t
@@ -164,5 +166,13 @@ pub fn method_label(kind: MethodDefinitionKind, name: String) -> String {
         MethodDefinitionKind::Get => format!("get {name}"),
         MethodDefinitionKind::Set => format!("set {name}"),
         MethodDefinitionKind::Method | MethodDefinitionKind::Constructor => name,
+    }
+}
+
+pub fn object_method_label(kind: ObjectMethodKind, name: String) -> String {
+    match kind {
+        ObjectMethodKind::Get => format!("get {name}"),
+        ObjectMethodKind::Set => format!("set {name}"),
+        ObjectMethodKind::Method => name,
     }
 }

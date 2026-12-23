@@ -49,7 +49,7 @@ fn arm_hits<'a>(
     id: &str,
     entry: &BranchEntry,
 ) -> impl Iterator<Item = u32> + use<'a> {
-    let stored = file.b.get(id).map(Vec::as_slice).unwrap_or_default();
+    let stored = file.b.get(id).map_or_default(Vec::as_slice);
     (0..entry.locations.len()).map(|index| stored.get(index).copied().unwrap_or(0))
 }
 

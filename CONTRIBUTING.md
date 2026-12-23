@@ -123,6 +123,28 @@ version. It also fails when a publishable crate is not in the publish list of
 A release publishes every publishable crate, also a crate without a change since
 the last release.
 
+### Oxc version
+
+The workspace follows the latest Oxc minor version. The target is a release
+within 14 days of an Oxc minor version.
+
+A new Oxc minor version needs a new minor version of the suite. It breaks each
+host of `oxc_coverage_transform` and each user of the `ast-api` feature, because
+they exchange Oxc types with the suite.
+
+For each new Oxc minor version:
+
+1. Change the `oxc_*` versions in the root `Cargo.toml`, and the Oxc version in
+   `README.md`.
+2. Set `rust-version` to the minimum Rust version of Oxc or higher. Change it
+   also in `AGENTS.md` and `README.md`.
+3. Add a row to the version table in `crates/oxc_coverage_transform/README.md`.
+4. Run `./scripts/check.sh istanbul-diff` and
+   `./scripts/check.sh real-world-gates`.
+5. Compare the instrumented code and the source maps before and after the change
+   on the real-world corpus. No gate compares them. State each difference in the
+   pull request and in the release notes.
+
 ## Releasing
 
 A maintainer releases from `main`:

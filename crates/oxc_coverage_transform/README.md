@@ -5,7 +5,8 @@ the parser and the printer.
 
 > **Stability:** this crate is `0.x` and its API has no stability promise. A
 > release can change or remove any public item. The API takes and returns Oxc
-> types, so the host must use the same Oxc minor version as this crate.
+> types, so the host must use the same Oxc minor version as this crate: see
+> [Oxc version](#oxc-version).
 
 ## Overview
 
@@ -38,6 +39,15 @@ The crate depends on these Oxc crates only:
 It does not use a parser, a printer, a source-map library, a serialization
 library, or the Istanbul data model.
 
+## Oxc version
+
+Each version of this crate works with one Oxc minor version:
+
+| `oxc_coverage_transform` | Oxc |
+|:-------------------------|:----|
+| 0.24 | 0.164 |
+| 0.23 | 0.158 |
+
 ## Host contract
 
 A host does these steps:
@@ -55,14 +65,18 @@ A host does these steps:
 
 After step 6, the scoping describes the program. The host can run the next
 transform, or print the program, without a new semantic pass. The setup nodes
-have empty spans, so the printer emits no source-map segment for them.
+have empty spans, so the mappings of the source need no adjustment.
+
+The Oxc printer writes no segment for an empty span. However, it gives a line
+without a segment the original position of the segment before it. A line of the
+setup or a counter can thus have a mapping when the host prints the program.
 
 ```rust
 use oxc_allocator::Allocator;
 use oxc_codegen::Codegen;
 use oxc_coverage_transform::{
-    CoverageBindings, CoverageJson, PragmaMap, PreExpandedArrows, SetupInputs, TransformInput,
-    TransformOptions, TransformOutput, insert_coverage_setup, instrument_counters,
+    CoverageBindings, CoverageJson, PragmaMap, SetupInputs, TransformInput, TransformOutput,
+    insert_coverage_setup, instrument_counters,
 };
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
@@ -86,16 +100,11 @@ if pragmas.ignore_file {
 let bindings = CoverageBindings::resolve(path, &scoping, &[]);
 
 // 4. Add the counters.
-let TransformOutput { mut scoping, metadata, setup, hooks: () } = instrument_counters(
+let TransformOutput { mut scoping, metadata, setup, .. } = instrument_counters(
     &allocator,
     &mut program,
     scoping,
-    TransformInput {
-        pragmas,
-        pre_expanded_arrows: PreExpandedArrows::default(),
-        bindings: &bindings,
-        options: TransformOptions::default(),
-    },
+    TransformInput::new(pragmas, &bindings),
     (),
 );
 assert_eq!(metadata.functions[0].name, "pick");
@@ -117,12 +126,7 @@ insert_coverage_setup(
     &mut program,
     &mut scoping,
     &setup,
-    &SetupInputs {
-        path,
-        hash: "1",
-        coverage_variable: "__coverage__",
-        coverage_json: CoverageJson::new(&coverage_json),
-    },
+    &SetupInputs::new(path, "1", "__coverage__", CoverageJson::new(&coverage_json)),
 );
 
 let code = Codegen::new().with_scoping(Some(scoping)).build(&program).code;
@@ -204,9 +208,14 @@ only in strict code, and only when each name of the chain is left out or
 ### Host policy
 
 `TransformOptions` selects which counters exist and how the kernel names the
-functions. `TransformHooks` lets the host decide on each counter, and lets it
+functions. A host passes it with `TransformInput::with_options`. `TransformHooks` lets the host decide on each counter, and lets it
 change a function body while the traverse is there. A host with no policy
 passes `()`, and the compiler removes each hook call.
+
+The option, input, and record structs are `#[non_exhaustive]`. Use the
+constructors and the `with_*` methods, and end a struct pattern with `..`. A new
+field then does not break the host. The enums are exhaustive, so a new
+`BranchKind` gives a compiler error at each `match` that must handle it.
 
 ## More examples
 
