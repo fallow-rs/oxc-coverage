@@ -185,6 +185,28 @@ fn source_mapping_url_requires_a_final_directive_line() {
 }
 
 #[test]
+fn comment_lines_can_follow_the_source_mapping_url() {
+    // webpack writes `sourceURL` after the map URL in its `eval` output.
+    for after in [
+        "//# sourceURL=webpack-internal:///./a.js",
+        "//# debugId=85314830-023f-4cf1-a267-535f4e37bb17\n\n// end",
+    ] {
+        let source = format!("run();\n//# sourceMappingURL=a.js.map\n{after}\n");
+        assert_eq!(extract_external_source_mapping_url(&source), Some("a.js.map"), "{after}");
+    }
+    // The last map URL wins.
+    let source = "run();\n//# sourceMappingURL=a.map\n//# sourceMappingURL=b.map\n// end";
+    assert_eq!(extract_external_source_mapping_url(source), Some("b.map"));
+    let source = "run();\n//# sourceMappingURL=a.map\n//@\tsourceMappingURL=b.map";
+    assert_eq!(extract_external_source_mapping_url(source), Some("b.map"));
+    // The marker is text when a string, a template or a block comment ends after it.
+    for (start, end) in [("/*", "// */"), ("x = `", "// `;"), ("x = '\\", "// \\\n// ';")] {
+        let source = format!("{start}\n//# sourceMappingURL=a.map\n{end}\n");
+        assert_eq!(extract_external_source_mapping_url(&source), None, "{source}");
+    }
+}
+
+#[test]
 fn inline_source_mapping_url_requires_a_final_directive_line() {
     let payload = base64_urlsafe(SAMPLE_MAP.as_bytes());
     let template =

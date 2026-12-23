@@ -4,25 +4,36 @@
 //! trailing directive comment. This module reads that comment and decodes the
 //! inline `data:application/json` form.
 
-const SOURCE_MAPPING_URL_PREFIX: &str = "//# sourceMappingURL=";
-
 fn is_line_terminator(ch: char) -> bool {
     matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-/// The directive counts only on the last non-whitespace physical line, and a
-/// URL containing a quote character is rejected: a multi-line template literal
-/// whose closing line opens with the marker would otherwise parse as one.
+/// The URL of a `//# sourceMappingURL=` line. V8 also reads the older `//@` form
+/// and any white space after the marker.
+fn source_mapping_url(line: &str) -> Option<&str> {
+    let directive = line.strip_prefix("//")?.strip_prefix(['#', '@'])?;
+    Some(directive.trim_start().strip_prefix("sourceMappingURL=")?.trim())
+}
+
+/// Only blank lines and `//` comment lines can follow the directive, as in
+/// ECMA-426. webpack writes `//# sourceURL=` after it, and other tools write
+/// `//# debugId=`.
+///
+/// The text can also be inside a template literal, a string with continued lines,
+/// or a block comment. Its end is then on the line of the directive or on a line
+/// after it, so a quote character or `*/` on one of these lines rejects the URL.
 fn source_mapping_url_trailer(source: &str) -> Option<&str> {
-    let source = source.trim_end();
-    let line_start = source
-        .char_indices()
-        .rev()
-        .find_map(|(index, ch)| is_line_terminator(ch).then_some(index + ch.len_utf8()))
-        .unwrap_or(0);
-    let line = source.get(line_start..)?.trim_start();
-    let url = line.strip_prefix(SOURCE_MAPPING_URL_PREFIX)?.trim();
-    if url.is_empty() || url.chars().any(|ch| matches!(ch, '\'' | '"' | '`')) {
+    let url = source
+        .rsplit(is_line_terminator)
+        .map(str::trim)
+        .take_while(|line| {
+            line.is_empty()
+                || (line.starts_with("//")
+                    && !line.contains(['\'', '"', '`'])
+                    && !line.contains("*/"))
+        })
+        .find_map(source_mapping_url)?;
+    if url.is_empty() {
         return None;
     }
     Some(url)
