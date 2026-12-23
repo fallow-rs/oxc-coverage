@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-use oxc_coverage_report::summarize;
 use oxc_coverage_reports::lcov::{LcovDialect, write_dialect};
+use oxc_coverage_reports::summarize;
 use oxc_coverage_types::{CoverageMap, parse_coverage_map};
 use serde_json::Value;
 

@@ -6,11 +6,11 @@ use std::io;
 use std::path::Path;
 
 use cow_utils::CowUtils as _;
-use oxc_coverage_report::{NodeKind, ReportNode};
 use oxc_coverage_types::FileCoverage;
 
 use super::source_path;
 use crate::projection::{line_hits, relative_source_path};
+use crate::{NodeKind, ReportNode};
 
 pub(super) fn write_report<W: io::Write>(
     root: &ReportNode,

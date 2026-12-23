@@ -83,8 +83,8 @@ pub fn write<W: io::Write>(root: &ReportNode, root_dir: &Path, out: &mut W) -> i
 /// ```
 /// use std::path::Path;
 ///
-/// use oxc_coverage_report::summarize;
 /// use oxc_coverage_reports::lcov::{LcovDialect, write_dialect};
+/// use oxc_coverage_reports::summarize;
 ///
 /// let map = oxc_coverage_types::parse_coverage_map(
 ///     r#"{"/repo/a.js":{"path":"/repo/a.js","statementMap":{},"branchMap":{},
