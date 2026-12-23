@@ -168,10 +168,9 @@ release:
    plan (including ephemeral verification or `Tests kept: none` for narrow
    fixes).
 
-The pull request body must contain a `Closes #N`, `Fixes #N`, or `Resolves #N`
-keyword for any issue it closes, or the literal `N/A` if it closes none. A
-workflow rejects bodies that contain neither; the check is skipped for `[bot]`
-authors.
+When the pull request closes an issue, put `Closes #N`, `Fixes #N`, or
+`Resolves #N` in its body. GitHub closes the issue when you merge the pull
+request into `main`. A bare `#N` does not close it.
 
 ## License
 

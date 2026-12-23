@@ -17,7 +17,6 @@ Bare "#N" references do NOT close issues; only these keywords do:
   Resolves #789
 
 If this PR does not close an issue, write "N/A".
-The `require-issue-link.yml` workflow enforces this on every non-draft PR.
 -->
 
 Closes #
