@@ -6,10 +6,10 @@ use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
-use oxc_ast::ast::{Decorator, Program};
-use oxc_ast_visit::Visit;
+use oxc_ast::ast::{Decorator, MethodDefinition, Program};
+use oxc_ast_visit::{Visit, VisitMut, walk_mut};
 use oxc_semantic::{Scoping, SemanticBuilder};
-use oxc_span::Span;
+use oxc_span::{GetSpanMut, SPAN, Span};
 use oxc_transformer::{DecoratorOptions, JsxOptions, TransformOptions, Transformer};
 
 use crate::instrument::InstrumentError;
@@ -130,7 +130,8 @@ impl DecoratorMode {
 /// # Errors
 ///
 /// Returns [`InstrumentError::TransformError`] if the transformer reports a
-/// diagnostic at error severity.
+/// diagnostic at error severity. A parameter decorator is not an error with
+/// [`DecoratorMode::PassThrough`].
 pub fn strip_typescript<'arena>(
     allocator: &'arena Allocator,
     filename: &str,
@@ -192,7 +193,31 @@ pub fn strip_typescript<'arena>(
             return Err(InstrumentError::TransformError(errors));
         }
     }
+    if options.decorators.legacy() {
+        GeneratedAccessorBodies.visit_program(program);
+    }
     Ok(ret.scoping)
+}
+
+/// Clears the span of each statement that the transformer generates for an
+/// `accessor` field. The legacy mode replaces the field with a getter and a
+/// setter, and each has one statement with the span of the key. The source has
+/// no such statement, so it must get no counter.
+struct GeneratedAccessorBodies;
+
+impl<'a> VisitMut<'a> for GeneratedAccessorBodies {
+    fn visit_method_definition(&mut self, method: &mut MethodDefinition<'a>) {
+        // The body of a method in the source starts after the key. The body of
+        // a generated method has the span of the field.
+        if let Some(body) = &mut method.value.body
+            && body.span == method.span
+        {
+            for statement in &mut body.statements {
+                *statement.span_mut() = SPAN;
+            }
+        }
+        walk_mut::walk_method_definition(self, method);
+    }
 }
 
 /// The spans of the parameter decorators in a program.

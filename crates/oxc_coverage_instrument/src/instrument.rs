@@ -1266,34 +1266,35 @@ fn emit_code(
         // lines, but they have no original position. Remove these segments.
         // A segment without a source has no effect at the start of a line.
         let mut parts = map.into_parts();
-        let tokens = &parts.tokens;
-        parts.tokens = tokens
-            .iter()
-            .enumerate()
-            .filter(|&(index, token)| {
-                let line = token.get_dst_line();
-                let previous = index.checked_sub(1).map(|previous| &tokens[previous]);
-                if previous.is_some_and(|previous| previous.get_dst_line() == line) {
-                    return true;
-                }
-                if token.get_source_id().is_none() {
-                    return false;
-                }
-                let repeats_previous = previous.is_some_and(|previous| {
-                    previous.get_source_id() == token.get_source_id()
+        let mut tokens = parts.tokens.into_vec();
+        let mut previous = None;
+        let mut kept = 0_usize;
+        for index in 0..tokens.len() {
+            let token = tokens[index];
+            let line = token.get_dst_line();
+            let keep = match previous.replace(token) {
+                Some(previous) if previous.get_dst_line() == line => true,
+                _ if token.get_source_id().is_none() => false,
+                Some(previous) => {
+                    let covers_line = token.get_dst_col() == 0
+                        && token.get_name_id().is_none()
+                        && previous.get_source_id() == token.get_source_id()
                         && previous.get_src_line() == token.get_src_line()
                         && previous.get_src_col() == token.get_src_col()
-                });
-                let is_last_of_line =
-                    tokens.get(index + 1).is_none_or(|next| next.get_dst_line() != line);
-                let covers_line = token.get_dst_col() == 0
-                    && token.get_name_id().is_none()
-                    && repeats_previous
-                    && is_last_of_line;
-                !covers_line
-            })
-            .map(|(_, token)| *token)
-            .collect();
+                        && tokens
+                            .get(index.saturating_add(1))
+                            .is_none_or(|next| next.get_dst_line() != line);
+                    !covers_line
+                }
+                None => true,
+            };
+            if keep {
+                tokens[kept] = token;
+                kept = kept.saturating_add(1);
+            }
+        }
+        tokens.truncate(kept);
+        parts.tokens = tokens.into_boxed_slice();
         map = parts.into();
         map.to_json_string()
     });
