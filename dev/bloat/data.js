@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797987817208,
+  "lastUpdate": 1797988432795,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "b316b48de1e30972a568f4a5b3bce3dd8fb18568",
-          "message": "perf(source-maps): reuse getMapping caches across eager-gate calls (#152)\n\n* perf(source-maps): reuse getMapping caches across eager-gate calls\n\nThe eager AST-level drop gate (issue #106/#122) calls\n`PositionRemapper::location_maps` once per coverage node on a hot\ntraversal path. Each call built a fresh `RemapContext`, so the per-(source,\nline) original-column index (issue #122 getMapping, populated by scanning\nevery mapping in the map) was rebuilt and thrown away on every node, making\nthe b5e1264/7b3c6c8 caches dead weight on this path.\n\nGive `PositionRemapper` a `RefCell<RemapCaches>` (mapping cache +\ncolumn index) that persists across every `location_maps` call for one map,\nand route the gate through `get_mapping_location_cached`. The caches are a\npure function of (location, source map) and the source map is fixed per\nremapper, so results are unchanged; only redundant per-node work is\nremoved. `apply_source_map` keeps a fresh per-call cache set. `RefCell`\nbecause `location_maps` takes `&self` (the transform visits with `&self`).\n\n* docs(reports): note html skip path intentionally omits orphan prune\n\nThe no-source-map fast path (3f10800) renders from the borrowed original\ncoverage map and skips `remap_coverage_map`, so it also skips\n`FileCoverage::prune_orphan_counters`. Document why that is safe (every\nhtml counter consumer looks up `s`/`f`/`b` via\n`.get(id).unwrap_or(0)` keyed by the corresponding map, so orphan slots\nare never observed) and when to revisit (if `write` ever re-serializes a\nraw `FileCoverage`). No behavior change.",
-          "timestamp": "2026-07-01T15:48:15+02:00",
-          "tree_id": "2ee8172b6fc46349379cbb345ac77e191be4e7e3",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/b316b48de1e30972a568f4a5b3bce3dd8fb18568"
-        },
-        "date": 1782913978998,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 87035376,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2999,6 +2970,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions)",
             "value": 75452808,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f28d44b0ed60c4189b19bada16fa348a2001f5b",
+          "message": "refactor(instrument)!: group the options into types and gate the TypeScript strip pass (#422)\n\n* refactor(instrument)!: group the source-map and TypeScript options into types\n\n`InstrumentOptions` had flat fields that mean nothing without another\nfield, and a struct literal stopped to compile when another crate in the\nbuild enabled a feature.\n\n- `InstrumentOptions` is `#[non_exhaustive]`. Callers start from `default()`\n  and chain the `with_*` methods, so a feature can add a field.\n- `InputSourceMap` holds the JSON of the input map, what the coverage map\n  does with it (`InputMapCoverage`), and whether the output map chains\n  through it.\n- `TypeScriptOptions` holds the decorator mode. `strict_null_checks` is a\n  field of `DecoratorMode::ExperimentalWithMetadata`, the only mode that\n  reads it.\n\nThe output and the JavaScript API do not change. The README of\n`oxc_coverage_instrument` has a migration table.\n\nBREAKING CHANGE: `InstrumentOptions` and `DecoratorMode` are\n`#[non_exhaustive]`, so a struct literal of `InstrumentOptions` does not\ncompile outside the crate. `input_source_map` is an\n`Option<InputSourceMap>`. These fields and their `with_*` methods are\nremoved: `compose_input_source_map`, `compose_output_source_map`,\n`range_ends`, `strip_typescript`, `decorator_mode` and\n`strict_null_checks`. `DecoratorMode::ExperimentalWithMetadata` has a\n`strict_null_checks` field.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* refactor(instrument)!: expose the coverage map JSON through an accessor\n\n`InstrumentResult` and `InstrumentProgramResult` had two public fields for\none datum: the typed `coverage_map` and its JSON text. A caller could\nchange one and not the other.\n\nThe JSON text is private now. `coverage_map_json()` returns the exact text\nthat the instrumented code embeds, whose hash is `coverage_hash`.\n`InstrumentResult::into_coverage_map_json()` returns the owned text without\na copy, for the N-API binding. The instrumenter still serializes the map\none time.\n\nBREAKING CHANGE: the `coverage_map_json` field of `InstrumentResult` and\n`InstrumentProgramResult` is a method.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* feat(instrument)!: put the TypeScript strip pass behind the typescript feature\n\n`oxc_transformer` and the crates below it were an unconditional dependency\nfor a strip pass that is off by default.\n\n- The `typescript` feature owns the `oxc_transformer` dependency. It is a\n  default feature.\n- The strip pass and its options are in `src/typescript.rs`, which one `cfg`\n  attribute gates.\n- The CLI and the N-API binding enable the feature explicitly.\n- The feature matrix also tests and lints the core build, which has no\n  default feature. The boundary check proves that the core build and the\n  extensions do not reach `oxc_transformer`, and that the default build does.\n- The Binary Size workflow measures the core example without the feature.\n\nBREAKING CHANGE: a dependency on `oxc_coverage_instrument` with\n`default-features = false` has no `InstrumentOptions::typescript`,\n`TypeScriptOptions` or `DecoratorMode`. Enable the `typescript` feature to\nkeep them.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test(instrument): compile the ast-api tests without the typescript feature\n\nThe `ast_api` test module imported `oxc_transformer`, which only the\n`typescript` feature supplies. The tests did not compile with\n`--no-default-features --features ast-api`.\n\nThe tests that run a later transform are in one gated module. The scoping\nassertions run in both builds. The feature matrix tests and lints this\nfeature set.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs(instrument): correct the setup text and input map fallback claims\n\n- The setup does not always hold the exact text of `coverage_map_json()`.\n  It can hold an object literal, and an ignored file has no setup.\n- Text that is not JSON gives no `inputSourceMap`. Only valid JSON that\n  cannot compose stays embedded.\n- The fallback for a map with several sources drops unmapped entries.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* ci: name the size series of the examples without the TypeScript pass\n\nThe two instrumenter examples now build without the `typescript` feature.\nThe old series names joined two different builds in one chart line. The new\nnames start a new series for each example.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T01:09:26Z",
+          "tree_id": "ff0c34b909efa5737dd4c12ec5bbc3e1a7cacc98",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/2f28d44b0ed60c4189b19bada16fa348a2001f5b"
+        },
+        "date": 1797988432062,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110923592,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43218808,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49268976,
             "unit": "bytes"
           }
         ]
