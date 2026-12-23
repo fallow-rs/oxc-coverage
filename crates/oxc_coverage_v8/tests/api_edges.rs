@@ -374,6 +374,34 @@ fn oversized_column_cannot_cross_into_a_later_line() {
 }
 
 #[test]
+fn optional_chain_value_arm_gets_the_remainder() {
+    // The records of Node.js 26 for one call with `null` and two with an object.
+    let source = "function f(longName) { return longName?.b; }\n";
+    let functions = [V8FunctionCoverage {
+        function_name: "f".to_string(),
+        ranges: vec![
+            V8CoverageRange { start_offset: 0, end_offset: 44, count: 3 },
+            V8CoverageRange { start_offset: 38, end_offset: 41, count: 2 },
+        ],
+        is_block_coverage: true,
+    }];
+    let span = |start: u32, end: u32| Location {
+        start: Position { line: 1, column: start },
+        end: Position { line: 1, column: end },
+    };
+    let mut fc = single_if_arm_coverage();
+    let branch = fc.branch_map.get_mut("0").unwrap();
+    branch.branch_type = "optional-chain".to_string();
+    branch.loc = span(30, 41);
+    branch.locations = vec![span(30, 38), span(30, 41)];
+    for body_spans in [vec![], vec![(30, 38), (30, 41)]] {
+        let body_spans = BTreeMap::from([("0".to_string(), body_spans)]);
+        apply_v8_coverage(&mut fc, source, &functions, 0, &body_spans);
+        assert_eq!(fc.b["0"], [1, 2]);
+    }
+}
+
+#[test]
 fn offsets_at_the_u32_limit_do_not_overflow() {
     // A wrapper length of `u32::MAX` moves each arm offset to the limit.
     let source = "function f(x){if(x){}}\n";

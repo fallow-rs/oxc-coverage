@@ -252,9 +252,16 @@ fn optional_chain_link_tracked_as_branch() {
     let oc_entries: Vec<_> =
         r.coverage_map.branch_map.values().filter(|e| e.branch_type == "optional-chain").collect();
     assert_eq!(oc_entries.len(), 2, "two `?.` links should produce two optional-chain branches");
-    for entry in oc_entries {
+    for entry in &oc_entries {
         assert_eq!(entry.locations.len(), 2, "each optional-chain branch has two arms");
     }
+    // `istanbul-lib-coverage` keys a branch by its first arm. Two links with one
+    // first arm location become one branch in a merge.
+    let first_arms: Vec<_> = oc_entries
+        .iter()
+        .map(|entry| (entry.locations[0].start.column, entry.locations[0].end.column))
+        .collect();
+    assert_eq!(first_arms, [(23, 32), (23, 24)], "arm 0 is the observed value");
     // The runtime helper must appear in the preamble when at least one
     // optional-chain branch is recorded.
     assert!(
