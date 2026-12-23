@@ -88,7 +88,7 @@ fn render_threshold_summary(files: &FileCounts, threshold: f64) -> String {
         return String::new();
     }
     let attrs = format!(
-        "id=\"cov-threshold-summary\" aria-live=\"polite\" data-threshold-pct=\"{threshold:.2}\" data-total-files=\"{total}\" data-below-files=\"{below}\""
+        "id=\"cov-threshold-summary\" aria-live=\"polite\" data-threshold-pct=\"{threshold}\" data-total-files=\"{total}\" data-below-files=\"{below}\""
     );
     if below == 0 {
         return format!(

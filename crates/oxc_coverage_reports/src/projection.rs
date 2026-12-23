@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(relative_source_path(path, Path::new("lib/../src")), "a.js");
         assert_eq!(relative_source_path(path, &cwd.join("lib/..")), "src/a.js");
         assert_eq!(relative_source_path("src/a.js", Path::new(".")), "src/a.js");
-        let verbatim = path.replace('\\', "/");
+        let verbatim = path.cow_replace('\\', "/");
         assert_eq!(relative_source_path(path, Path::new("lib")), verbatim);
         assert_eq!(relative_source_path(path, Path::new("")), verbatim);
     }

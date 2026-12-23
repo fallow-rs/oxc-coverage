@@ -347,7 +347,7 @@ mod markup {
             "threshold summary should expose a stable id",
         );
         assert!(
-            root_index.contains("data-threshold-pct=\"80.00\""),
+            root_index.contains("data-threshold-pct=\"80\""),
             "threshold summary should expose its threshold for JS updates",
         );
         assert!(

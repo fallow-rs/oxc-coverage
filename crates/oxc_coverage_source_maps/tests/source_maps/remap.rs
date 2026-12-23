@@ -197,6 +197,11 @@ fn dot_sources_resolve_against_the_generated_file() {
         ("i.js", "../src/i.ts", None, "../src/i.ts"),
         (r"C:\r\dist\i.js", "../src/i.ts", None, r"C:\r\src\i.ts"),
         (r"C:\i.js", "../src/i.ts", None, r"C:\src\i.ts"),
+        (r"C:\r\dist\i.js", r"..\src\i.ts", None, r"C:\r\src\i.ts"),
+        (r"\\nas\share\dist\i.js", "../../i.ts", None, r"\\nas\share\i.ts"),
+        ("https://a.example/dist/i.js", "../../i.ts", None, "https://a.example/i.ts"),
+        ("file:///r/dist/i.js", "../i.ts", None, "file:///r/i.ts"),
+        ("./dist/i.js", "../src/i.ts", None, "src/i.ts"),
         ("/r/dist/i.js", "src/i.ts", None, "src/i.ts"),
         ("/r/dist/i.js", "webpack://p/./i.ts", None, "webpack://p/./i.ts"),
     ] {

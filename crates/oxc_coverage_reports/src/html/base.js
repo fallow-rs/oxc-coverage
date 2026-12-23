@@ -290,21 +290,16 @@
 
   function thresholdSentence(total, below, threshold, visible) {
     var scope = visible ? ' visible' : '';
-    var pct = formatThreshold(threshold);
     if (total === 0) {
       return visible ? 'No visible files match the filter.' : '';
     }
     if (below === 0) {
-      return 'All ' + total + scope + ' files meet the ' + pct + '% coverage threshold.';
+      return 'All ' + total + scope + ' files meet the ' + threshold + '% coverage threshold.';
     }
     if (below === total) {
-      return 'All ' + total + scope + ' files fall below the ' + pct + '% coverage threshold.';
+      return 'All ' + total + scope + ' files fall below the ' + threshold + '% coverage threshold.';
     }
-    return below + ' of ' + total + scope + ' files fall below the ' + pct + '% coverage threshold.';
-  }
-
-  function formatThreshold(value) {
-    return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
+    return below + ' of ' + total + scope + ' files fall below the ' + threshold + '% coverage threshold.';
   }
 
   // ---------- Line anchors (detail pages) -------------------------------
