@@ -39,15 +39,10 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
 
                 // A `/* istanbul ignore next */` on one operand only drops
                 // that arm from the branch map; the surviving operand still
-                // contributes a single-arm branch entry. A real
-                // `LogicalExpression` always has at least one surviving
-                // leaf because dropping both arms would require pragmas on
-                // every leaf in the chain (handled by the empty-list bail
-                // below).
+                // contributes a single-arm branch entry. With a pragma on
+                // every leaf, the empty record keeps the id that istanbul
+                // gives to the pruned branch.
                 let leaf_spans = collect_logical_leaf_spans(expr, &ctx.state.pragmas);
-                if leaf_spans.is_empty() {
-                    return;
-                }
 
                 // `gate_arms: false`: leaf wrapping advances `path_idx` per
                 // leaf and requires `b[id].len()` to equal the number of

@@ -12,23 +12,13 @@ use oxc_traverse::TraverseCtx;
 use super::CoverageState;
 use super::bindings::Binding;
 
-/// Which counter map a [`PendingInsertion`] belongs to.
-#[derive(Clone, Copy)]
-pub enum CounterType {
-    /// `cov_fn().s[counter_id]`.
-    Statement,
-    /// Left arm of a logical assignment, `cov_fn().b[counter_id][0]`.
-    BranchLeft,
-}
-
-/// A counter that has to be emitted as a sibling statement rather than wrapped
-/// around its own expression slot.
+/// A statement counter that has to be emitted as a sibling statement rather
+/// than wrapped around its own expression slot.
 pub struct PendingInsertion {
     /// `span.start` of the statement the counter is emitted in front of.
     pub(super) target_start: u32,
-    /// Index into the map named by `counter_type`.
-    pub(super) counter_id: usize,
-    pub(super) counter_type: CounterType,
+    /// The id of the statement record.
+    pub(super) statement_id: usize,
 }
 
 /// A counter slot in the coverage map. Bundles the coverage function binding
@@ -51,13 +41,6 @@ impl<'a> CounterKind<'a> {
     }
     pub(super) const fn branch(cov_fn: Binding<'a>, branch_id: usize, path_idx: usize) -> Self {
         Self::Branch { cov_fn, branch_id, path_idx }
-    }
-
-    pub(super) fn from_pending(cov_fn: Binding<'a>, pending: &PendingInsertion) -> Self {
-        match pending.counter_type {
-            CounterType::Statement => Self::stmt(cov_fn, pending.counter_id),
-            CounterType::BranchLeft => Self::branch(cov_fn, pending.counter_id, 0),
-        }
     }
 }
 
@@ -182,7 +165,7 @@ pub fn wrap_in_block_with_counters<'a>(
 /// Replace `target` with the sequence expression `(counter, target)`, where
 /// `counter` increments the `kind` slot. This is the shape istanbul uses to
 /// attach a counter to an expression slot: statement init, ternary arm,
-/// logical-assignment right-hand side, branch leaf.
+/// logical assignment and its right-hand side, branch leaf.
 pub fn prepend_counter<'a>(
     target: &mut Expression<'a>,
     kind: CounterKind<'a>,

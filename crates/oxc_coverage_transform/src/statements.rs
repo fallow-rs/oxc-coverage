@@ -11,12 +11,11 @@ use oxc_syntax::scope::ScopeId;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
 use super::counters::{
-    CounterKind, CounterType, PendingInsertion, build_counter_stmt, build_counter_stmt_in,
-    prepend_counter, wrap_in_block_with_counters,
+    CounterKind, PendingInsertion, build_counter_stmt, build_counter_stmt_in, prepend_counter,
+    wrap_in_block_with_counters,
 };
 use super::coverage_map::is_synthetic_span;
 use super::hooks::TransformHooks;
-use super::ignore::consume_value_pragma;
 use super::{CoverageState, CoverageTransform};
 
 impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
@@ -34,6 +33,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // statement has no comments. A pragma at the start of the body
         // belongs to the expression, so the wrapper statement never reads it.
         let has_pragma = !self.is_concise_arrow_body_statement(ctx)
+            && !(self.options.istanbul_compat && is_unvisited_statement(stmt))
             && ctx.state.pragmas.ignores_statement(span.start);
         let has_ignore_next = !is_injected && (has_pragma || self.is_in_ignored_if_arm(span));
         self.ignored_stmt_stack.push(has_ignore_next);
@@ -52,11 +52,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
         if let Some(stmt_id) = self.add_statement(span) {
-            self.pending_insertions.push(PendingInsertion {
-                target_start: span.start,
-                counter_id: stmt_id,
-                counter_type: CounterType::Statement,
-            });
+            self.pending_insertions
+                .push(PendingInsertion { target_start: span.start, statement_id: stmt_id });
         }
     }
 
@@ -120,8 +117,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             let span = stmt.span();
             if let Some(insertions) = insertions_by_target.remove(&span.start) {
                 for pending in insertions {
-                    rebuilt
-                        .push(build_counter_stmt(CounterKind::from_pending(cov_fn, &pending), ctx));
+                    let kind = CounterKind::stmt(cov_fn, pending.statement_id);
+                    rebuilt.push(build_counter_stmt(kind, ctx));
                 }
             }
             rebuilt.push(stmt);
@@ -136,19 +133,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         decl: &mut VariableDeclarator<'arena>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
-        // If the enclosing declaration is ignored, skip both the statement
-        // counter wrap and any inner function counter. Set `skip_next` so the
-        // inner arrow/function hook consumes it.
-        if self.skip_current_var_decl {
-            if matches!(
-                decl.init.as_ref().map(Expression::without_parentheses),
-                Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
-            ) {
-                self.skip_next = true;
-            }
+        if self.in_ignored_subtree() {
             return;
         }
-
         if let Some(init) = &decl.init {
             let name = decl.id.get_binding_identifier().map(|id| id.name.to_string());
             self.infer_name_for_value(init, name);
@@ -159,9 +146,6 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // the init as `(++cov.s[N], init)` and a declarator without an init
         // (`let x;`) gets no statement counter.
         let Some(init) = decl.init.as_mut() else { return };
-        if self.in_ignored_subtree() {
-            return;
-        }
         // The sequence-expression wrap `(++s, fn)` defeats NamedEvaluation, so
         // `const foo = function () {}` would produce an unnamed function. For
         // those initializers the counter is hoisted to a sibling statement
@@ -179,7 +163,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Istanbul wraps the init with `replaceWith`, which moves its comments
         // to the wrapper. Only the hoisted counter leaves the init in place.
         if hoist_target_start.is_none() {
-            consume_value_pragma(init, &mut ctx.state.pragmas);
+            ctx.state.pragmas.consume_value(init);
         }
         // Babel drops parentheses from the AST, so istanbul records `x = (a, b)`
         // as `a, b`. Oxc keeps them as a node; every location strips them.
@@ -192,8 +176,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             if let Some(stmt_id) = self.add_statement(init_span) {
                 self.pending_insertions.push(PendingInsertion {
                     target_start: hoist_target_start,
-                    counter_id: stmt_id,
-                    counter_type: CounterType::Statement,
+                    statement_id: stmt_id,
                 });
             }
             return;
@@ -240,7 +223,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let cov_fn = self.cov_fn;
         wrap_in_block_with_counters(body, parent, ctx, |scope, stmts, ctx| {
             for insertion in pending {
-                let kind = CounterKind::from_pending(cov_fn, &insertion);
+                let kind = CounterKind::stmt(cov_fn, insertion.statement_id);
                 stmts.push(build_counter_stmt_in(kind, scope, ctx));
             }
         });
@@ -283,9 +266,21 @@ pub fn is_container_statement(stmt: &Statement<'_>) -> bool {
             // Both stay containers, as the single node was.
             | Statement::TSExternalModuleDeclaration(_)
             | Statement::TSNamespaceDeclaration(_)
+            | Statement::TSGlobalDeclaration(_)
             | Statement::TSImportEqualsDeclaration(_)
             | Statement::TSExportAssignment(_)
             | Statement::TSNamespaceExportDeclaration(_)
+    )
+}
+
+/// Whether the statement can hold counted code, but is a type that istanbul
+/// does not visit. A pragma before it has no effect in istanbul.
+const fn is_unvisited_statement(stmt: &Statement<'_>) -> bool {
+    matches!(
+        stmt,
+        Statement::TSEnumDeclaration(_)
+            | Statement::TSNamespaceDeclaration(_)
+            | Statement::TSExportAssignment(_)
     )
 }
 
