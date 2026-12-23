@@ -38,7 +38,6 @@ oxc_codegen = { workspace = true }
 oxc_parser = { workspace = true }
 oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
-oxc_syntax = { workspace = true }
 oxc_transformer = { workspace = true, optional = true }
 oxc_traverse = { workspace = true }
 serde_json = { workspace = true }
@@ -48,6 +47,7 @@ cow-utils = { workspace = true }
 criterion2 = { workspace = true }
 insta = { workspace = true }
 oxc_sourcemap = { workspace = true }
+oxc_syntax = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 
