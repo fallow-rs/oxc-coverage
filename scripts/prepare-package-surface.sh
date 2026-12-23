@@ -103,7 +103,8 @@ restore_manifest_files() {
     return 1
   fi
   while IFS= read -r file; do
-    if [ -z "$file" ]; then
+    # A directory in `files` is source, not a build output.
+    if [ -z "$file" ] || [ -d "$target_dir/$file" ]; then
       continue
     fi
     if ! rm -f "$target_dir/$file"; then
