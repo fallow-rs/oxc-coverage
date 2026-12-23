@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798045237714,
+  "lastUpdate": 1798046243381,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "2ebc6b0b85d830a85a43e32748fbee9ae87e0224",
-          "message": "chore: release v0.12.0",
-          "timestamp": "2026-08-14T18:26:00+02:00",
-          "tree_id": "f86acbb1741561dcc651d8c5d0307393b00d5825",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/2ebc6b0b85d830a85a43e32748fbee9ae87e0224"
-        },
-        "date": 1786725000236,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92520184,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3224,6 +3195,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/0f8be01d2b2a6bd185784e422bedfb5446e17dac"
         },
         "date": 1798045236798,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 114359736,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45089360,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 50661360,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "764994c5ada0328ef44f94b98d11bf748f78fb51",
+          "message": "fix(napi): give the built-in babel matcher the rules of test-exclude (#473)\n\n* fix(napi): give the built-in babel matcher the rules of test-exclude\n\nWithout `test-exclude`, the babel plugin selects the files with\n`path.matchesGlob()`. That function does not match a name that starts with a\ndot, so the plugin instrumented each package in `node_modules/.pnpm`. It also\nignored a negated `include` pattern, and it applied the `exclude` patterns in\norder.\n\nThe built-in matcher now makes the same patterns as `test-exclude` and matches\nnames that start with a dot.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(napi): match dots in classes in the Babel fallback matcher\n\nA class such as `[+-.]` matched a digit in place of the dot, and `include:\nfalse` threw. The fallback now gives the decision of `test-exclude` for both.\nThe test shows which process loads `test-exclude`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T18:13:07+01:00",
+          "tree_id": "711367109c3cbd641d6db2d4ab5d305b6edc4a01",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/764994c5ada0328ef44f94b98d11bf748f78fb51"
+        },
+        "date": 1798046242852,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
