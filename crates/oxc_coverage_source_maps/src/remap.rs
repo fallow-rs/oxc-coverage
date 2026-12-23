@@ -10,6 +10,7 @@ use crate::{
     apply::{apply_source_map_single_result, apply_source_map_to_map},
     merge::fold_remap_result,
     options::{RemapOptions, SourceMaps},
+    sources::parse_source_map,
 };
 
 /// Remap a single `FileCoverage` to its original source.
@@ -120,5 +121,5 @@ fn find_source_map<'a>(
         (None, SourceMaps::Loader(loader)) => loader(&coverage.path)?,
         (None, SourceMaps::Embedded | SourceMaps::Store(_)) => return None,
     };
-    SourceMap::from_json(&json).ok().map(Cow::Owned)
+    parse_source_map(&json).map(Cow::Owned)
 }

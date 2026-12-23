@@ -10,7 +10,7 @@ use crate::{
     context::{RemapCaches, RemapContext},
     get_mapping::{get_mapped_location_cached, get_mapping_location_cached},
     options::{RangeEnds, RemapOptions},
-    sources::has_resolved_source,
+    sources::{has_resolved_source, parse_source_map},
 };
 
 /// A prepared, parsed `inputSourceMap` with reusable lookup caches.
@@ -36,7 +36,7 @@ impl PositionRemapper {
     /// `sources` entries resolves to a path.
     #[must_use]
     pub fn from_json(input_sm_json: &str) -> Option<Self> {
-        let sm = SourceMap::from_json(input_sm_json).ok()?;
+        let sm = parse_source_map(input_sm_json)?;
         if !has_resolved_source(&sm) {
             return None;
         }
@@ -138,12 +138,12 @@ pub fn finalize_generated_source_map(
     prepared_input: Option<&PositionRemapper>,
     input_source_map_json: Option<&str>,
 ) -> String {
-    let Ok(output_sm) = SourceMap::from_json(output_json) else {
+    let Some(output_sm) = parse_source_map(output_json) else {
         return output_json.to_string();
     };
 
     let parsed_input = if prepared_input.is_none() {
-        input_source_map_json.and_then(|json| SourceMap::from_json(json).ok())
+        input_source_map_json.and_then(parse_source_map)
     } else {
         None
     };

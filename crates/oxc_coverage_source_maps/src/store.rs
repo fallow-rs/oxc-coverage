@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use srcmap_sourcemap::SourceMap;
 
+use crate::sources::parse_source_map;
+
 /// Stateful map store for the Mode B "continuous remap during collection"
 /// flow.
 ///
@@ -51,9 +53,8 @@ impl SourceMapStore {
     /// A later `add_map` with the same key replaces the earlier entry, matching
     /// `istanbul-lib-source-maps`'s `registerMap` semantics.
     pub fn add_map(&mut self, file: impl Into<String>, source_map: &serde_json::Value) {
-        let parsed = serde_json::to_string(source_map)
-            .ok()
-            .and_then(|json| SourceMap::from_json(&json).ok());
+        let parsed =
+            serde_json::to_string(source_map).ok().and_then(|json| parse_source_map(&json));
         self.maps.insert(file.into(), parsed);
     }
 
@@ -63,7 +64,7 @@ impl SourceMapStore {
     /// plus serialization round-trip when callers already have source map JSON,
     /// as JavaScript bindings and disk loaders commonly do.
     pub fn add_map_json(&mut self, file: impl Into<String>, source_map_json: &str) {
-        let parsed = SourceMap::from_json(source_map_json).ok();
+        let parsed = parse_source_map(source_map_json);
         self.maps.insert(file.into(), parsed);
     }
 
