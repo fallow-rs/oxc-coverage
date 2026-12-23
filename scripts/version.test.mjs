@@ -36,6 +36,7 @@ const run = (...args) => {
 const version = readFileSync(join(repo, 'Cargo.toml'), 'utf8').match(/^version = "(.+)"$/m)[1];
 const stale = '0.0.1';
 const types = 'oxc_coverage_types';
+const extensions = 'fallow_coverage_extensions';
 const typesPin = `${types} = { version = "${version}", path = "crates/${types}" }`;
 const typesManifest = `crates/${types}/Cargo.toml`;
 const v8Manifest = 'crates/oxc_coverage_v8/Cargo.toml';
@@ -67,6 +68,11 @@ const drifts = [
     /\] types has version 0\.0\.1/,
   ],
   ['Cargo.lock', text(`name = "${types}"\nversion = "${version}"`, `name = "${types}"\nversion = "${stale}"`), /Cargo\.lock has oxc_coverage_types 0\.0\.1/],
+  [
+    'Cargo.lock',
+    text(`name = "${extensions}"\nversion = "${version}"`, `name = "${extensions}"\nversion = "${stale}"`),
+    /Cargo\.lock has fallow_coverage_extensions 0\.0\.1/,
+  ],
   ['README.md', text('oxc_coverage_instrument = "', 'oxc_coverage_instrument = "9.'), /README\.md shows/],
   [typesManifest, text('version.workspace = true', `version = "${version}"`), /oxc_coverage_types does not have version\.workspace/],
   [v8Manifest, text(inherited, `${types} = "${version}"`), /dependencies must inherit oxc_coverage_types/],

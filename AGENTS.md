@@ -13,6 +13,7 @@ and how to submit a change.
 |:------|:----------|:-----|
 | `crates/oxc_coverage_transform` | crates.io | The transform kernel: counters, coverage setup, ignore hints. An AST pass for any Oxc host. |
 | `crates/oxc_coverage_instrument` | crates.io | Parse, codegen, Istanbul output. The instrumenter itself, and the host of the kernel. |
+| `crates/fallow_coverage_extensions` | no | The Fallow extensions: wall-time sampling and the `x_fallow_functionMap` overlay. Uses the public extension API of the instrumenter. |
 | `crates/oxc_coverage_types` | crates.io | `FileCoverage`, `FnEntry`, `BranchEntry`, `Location`. |
 | `crates/oxc_coverage_source_maps` | crates.io | Remapping `FileCoverage` back through a source map. |
 | `crates/oxc_coverage_v8` | crates.io | V8 inspector range coverage to Istanbul. |
@@ -32,34 +33,32 @@ Before you change `crates/oxc_coverage_instrument` or
 ## Core coverage and extensions
 
 Core coverage is the Istanbul and V8 pipeline. The Fallow extensions are the
-`x_fallow_functionMap` overlay (`function-identity` feature) and wall-time
-sampling (`wall-time` feature) of `oxc_coverage_instrument`. The default build
-of that crate is core coverage and the TypeScript strip pass (`typescript`
-feature). The core build has no default feature. It does not reach the
-dependencies of the extensions, and its binary has no extension text. Some
-extension code is outside the gated modules:
+`x_fallow_functionMap` overlay and wall-time sampling. They are in
+`crates/fallow_coverage_extensions`, which the CLI and the binding use.
+`oxc_coverage_instrument` has no extension. Its `ast-api` feature has the
+extension API: the `InstrumentExtension` trait, `instrument_with`, and
+`instrument_program_with`. Some extension code is outside the extensions crate:
 
-- The host files `src/instrument.rs` and `src/adapter.rs` have `cfg(feature)`
-  call sites.
 - The HTML reporter has the wall-time view in each build with the `html`
   feature.
 - `FileCoverage` in `oxc_coverage_types` has `x_fallow_function_map` in each
-  build.
+  build, and `oxc_coverage_source_maps` remaps and merges it.
 
 [ARCHITECTURE.md](ARCHITECTURE.md#core-coverage-and-extensions) has the rules.
 When you change either side:
 
-- Put extension code in a module that one `cfg` attribute gates. The strip pass
-  in `src/typescript.rs` follows the same rule. Do not add an extension field or
-  branch to the traverse. To a host file, add only the option and the code that
-  connects the module.
-- Do not add a dependency of `oxc_coverage_instrument` on a reporter crate.
-- Do not add a dependency or extension code to `oxc_coverage_transform`. An
-  extension implements its `TransformHooks` trait from the outside.
-- A workspace build enables the extensions, because the CLI and the binding
-  do. Only `./scripts/check.sh feature-matrix` compiles the core build. Run it
-  after each change to `crates/oxc_coverage_instrument`,
-  `crates/oxc_coverage_transform`, or a manifest.
+- Put extension code in `fallow_coverage_extensions`. Use only the public API of
+  the other crates.
+- Do not add an extension option, field, or branch to `oxc_coverage_instrument`.
+  When an extension needs more, add a general method or fact to
+  `InstrumentExtension`.
+- Do not add a dependency of `oxc_coverage_instrument` on a reporter crate or on
+  `fallow_coverage_extensions`.
+- Do not add a dependency or extension code to `oxc_coverage_transform`.
+- A workspace build enables `typescript` and `ast-api`. Only
+  `./scripts/check.sh feature-matrix` compiles the core build. Run it after each
+  change to `crates/oxc_coverage_instrument`, `crates/oxc_coverage_transform`,
+  `crates/fallow_coverage_extensions`, or a manifest.
 
 `crates/oxc_coverage_instrument_napi/package.json` is the published npm
 manifest. The root `package.json` is a private helper manifest for the scripts
@@ -89,7 +88,7 @@ used most often:
 ./scripts/check.sh fmt             # cargo fmt --all --check
 ./scripts/check.sh rust-doc        # cargo doc with RUSTDOCFLAGS=-D warnings
 ./scripts/check.sh ast-api         # feature tests, doctests, clippy, and rustdoc; separate from defaults
-./scripts/check.sh feature-matrix  # core and default builds, each extension, ast-api, and the boundary proof
+./scripts/check.sh feature-matrix  # core and default builds, ast-api, and the boundary proof
 ./scripts/check.sh typos           # requires typos-cli
 ./scripts/check.sh version-sync    # one version for the crates and npm packages, and release topology
 ./scripts/check.sh real-world-gates # both pinned production-source parity checks

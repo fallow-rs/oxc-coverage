@@ -41,6 +41,7 @@ use std::mem;
 use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
+use oxc_coverage_instrument::{InstrumentExtension, SetupSite, TransformSite};
 use oxc_coverage_transform::CoverageState;
 use oxc_parser::Parser;
 use oxc_span::{SPAN, SourceType, Span};
@@ -51,8 +52,7 @@ use oxc_syntax::operator::{
 use oxc_syntax::scope::ScopeFlags;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
-use crate::extension::{InstrumentExtension, SetupSite, TransformSite};
-use crate::instrument::InstrumentError;
+use crate::options::ExtensionError;
 
 /// Global variable name used to store per-file wall-time aggregates.
 pub const WALL_TIME_VARIABLE: &str = "__fallow_wall_time__";
@@ -81,7 +81,7 @@ impl WallTimeOptions {
     ///
     /// # Errors
     ///
-    /// Returns [`InstrumentError::InvalidWallTimeSampleRate`] when
+    /// Returns [`ExtensionError::InvalidWallTimeSampleRate`] when
     /// `sample_rate` is not finite, outside `(0.0, 1.0]`, or smaller than
     /// `1 / i32::MAX`.
     #[expect(
@@ -89,15 +89,15 @@ impl WallTimeOptions {
         clippy::cast_sign_loss,
         reason = "stride is validated finite and within 1.0..=f64::from(i32::MAX)"
     )]
-    fn validated_sample_every(self) -> Result<u32, InstrumentError> {
+    fn validated_sample_every(self) -> Result<u32, ExtensionError> {
         let rate = self.sample_rate;
         if !rate.is_finite() || rate <= 0.0 || rate > 1.0 {
-            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
+            return Err(ExtensionError::InvalidWallTimeSampleRate(rate));
         }
         let max_stride = f64::from(i32::MAX);
         let stride = (1.0 / rate).round();
         if !stride.is_finite() || stride < 1.0 || stride > max_stride {
-            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
+            return Err(ExtensionError::InvalidWallTimeSampleRate(rate));
         }
         Ok(stride as u32)
     }
@@ -135,9 +135,9 @@ pub struct WallTimePass<'a> {
 impl WallTimePass<'_> {
     /// # Errors
     ///
-    /// Returns [`InstrumentError::InvalidWallTimeSampleRate`] when the sample
+    /// Returns [`ExtensionError::InvalidWallTimeSampleRate`] when the sample
     /// rate of `options` is invalid.
-    pub fn new(options: WallTimeOptions) -> Result<Self, InstrumentError> {
+    pub fn new(options: WallTimeOptions) -> Result<Self, ExtensionError> {
         Ok(Self {
             sample_every: options.validated_sample_every()?,
             names: None,

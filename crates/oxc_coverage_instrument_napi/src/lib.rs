@@ -23,12 +23,13 @@ pub mod vitest;
 
 use std::{collections::HashMap, fmt};
 
+use fallow_coverage_extensions::{ExtensionOptions, WallTimeOptions as CoreWallTimeOptions};
 use napi::bindgen_prelude::Either;
 use napi_derive::napi;
 use oxc_coverage_instrument::{
     CompatProfile as CoreCompatProfile, DecoratorMode, InputMapCoverage, InputSourceMap,
     InstrumentSourceType as CoreInstrumentSourceType, RangeEnds, RemapOptions as CoreRemapOptions,
-    SourceMaps, TypeScriptOptions, WallTimeOptions as CoreWallTimeOptions,
+    SourceMaps, TypeScriptOptions,
 };
 
 /// Compatibility preset for the generated coverage shape.
@@ -374,9 +375,9 @@ pub fn instrument(
                 format!("invalid instrument options: {error}"),
             )
         })?;
-    let opts = core_instrument_options_from(options)?;
-    let mut result =
-        oxc_coverage_instrument::instrument(&source, &filename, &opts).map_err(generic_failure)?;
+    let (opts, extensions) = core_instrument_options_from(options)?;
+    let mut result = fallow_coverage_extensions::instrument(&source, &filename, &opts, &extensions)
+        .map_err(generic_failure)?;
 
     let unhandled_pragmas = std::mem::take(&mut result.unhandled_pragmas)
         .into_iter()
@@ -660,11 +661,13 @@ fn core_remap_options_from(options: Option<RemapOptions>) -> CoreRemapOptions {
         .with_drop_unmapped(options.and_then(|options| options.drop_unmapped).unwrap_or(false))
 }
 
+/// Split the JavaScript options into those of the instrumenter and those of
+/// the extensions.
 fn core_instrument_options_from(
     options: Option<InstrumentOptions>,
-) -> napi::Result<oxc_coverage_instrument::InstrumentOptions> {
+) -> napi::Result<(oxc_coverage_instrument::InstrumentOptions, ExtensionOptions)> {
     let Some(options) = options else {
-        return Ok(oxc_coverage_instrument::InstrumentOptions::default());
+        return Ok(Default::default());
     };
 
     let experimental = options.experimental_decorators.unwrap_or(false);
@@ -689,7 +692,7 @@ fn core_instrument_options_from(
     let input_source_map = options.input_source_map.map(|json| {
         InputSourceMap::new(json).with_coverage(coverage).with_chain_output(chain_output)
     });
-    Ok(oxc_coverage_instrument::InstrumentOptions::default()
+    let core = oxc_coverage_instrument::InstrumentOptions::default()
         .with_compat(options.compat.map(Into::into))
         .with_source_type(options.source_type.map(Into::into))
         .with_coverage_variable(
@@ -701,10 +704,12 @@ fn core_instrument_options_from(
         .with_track_optional_chain(options.track_optional_chain_branches.unwrap_or(true))
         .with_ignore_class_methods(options.ignore_class_methods.unwrap_or_default())
         .with_typescript(typescript)
-        .with_function_identity_overlay(options.function_identity_overlay.unwrap_or(false))
         .with_name_callback_arguments(options.name_callback_arguments.unwrap_or(false))
-        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false))
-        .with_wall_time(wall_time_options_from(options.wall_time)?))
+        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false));
+    let extensions = ExtensionOptions::default()
+        .with_wall_time(wall_time_options_from(options.wall_time)?)
+        .with_function_identity_overlay(options.function_identity_overlay.unwrap_or(false));
+    Ok((core, extensions))
 }
 
 fn wall_time_options_from(
@@ -801,24 +806,29 @@ mod tests {
     #[test]
     fn deserializes_and_validates_wall_time_option_shapes() {
         let off: InstrumentOptions = serde_json::from_str(r#"{"wallTime":false}"#).unwrap();
-        assert!(core_instrument_options_from(Some(off)).unwrap().wall_time.is_none());
+        assert!(core_instrument_options_from(Some(off)).unwrap().1.wall_time.is_none());
 
         let on: InstrumentOptions = serde_json::from_str(r#"{"wallTime":true}"#).unwrap();
         assert_eq!(
-            core_instrument_options_from(Some(on)).unwrap().wall_time.unwrap().sample_rate,
+            core_instrument_options_from(Some(on)).unwrap().1.wall_time.unwrap().sample_rate,
             0.01
         );
 
         let default_obj: InstrumentOptions = serde_json::from_str(r#"{"wallTime":{}}"#).unwrap();
         assert_eq!(
-            core_instrument_options_from(Some(default_obj)).unwrap().wall_time.unwrap().sample_rate,
+            core_instrument_options_from(Some(default_obj))
+                .unwrap()
+                .1
+                .wall_time
+                .unwrap()
+                .sample_rate,
             0.01
         );
 
         let custom: InstrumentOptions =
             serde_json::from_str(r#"{"wallTime":{"sampleRate":0.25}}"#).unwrap();
         assert_eq!(
-            core_instrument_options_from(Some(custom)).unwrap().wall_time.unwrap().sample_rate,
+            core_instrument_options_from(Some(custom)).unwrap().1.wall_time.unwrap().sample_rate,
             0.25
         );
 
@@ -946,7 +956,7 @@ mod tests {
 
     #[test]
     fn core_options_fill_defaults() {
-        let opts = core_instrument_options_from(None).expect("default options");
+        let (opts, extensions) = core_instrument_options_from(None).expect("default options");
         assert_eq!(opts.compat, None);
         assert_eq!(opts.coverage_variable, "__coverage__");
         assert!(!opts.source_map);
@@ -955,7 +965,8 @@ mod tests {
         assert!(opts.track_optional_chain);
         assert_eq!(opts.ignore_class_methods, Vec::<String>::new());
         assert!(opts.typescript.is_none());
-        assert!(!opts.function_identity_overlay);
+        assert!(extensions.wall_time.is_none());
+        assert!(!extensions.function_identity_overlay);
         assert!(!opts.name_callback_arguments);
         assert!(!opts.if_consequent_location);
     }
@@ -980,7 +991,7 @@ mod tests {
         input.name_callback_arguments = Some(true);
         input.if_consequent_location = Some(true);
 
-        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
+        let (opts, extensions) = core_instrument_options_from(Some(input)).expect("mapped options");
         assert_eq!(opts.compat, Some(CoreCompatProfile::Istanbul));
         assert_eq!(opts.coverage_variable, "__cov");
         assert!(opts.source_map);
@@ -998,7 +1009,7 @@ mod tests {
             opts.typescript.expect("the strip pass is on").decorators,
             DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false },
         );
-        assert!(opts.function_identity_overlay);
+        assert!(extensions.function_identity_overlay);
         assert!(opts.name_callback_arguments);
         assert!(opts.if_consequent_location);
     }
@@ -1010,7 +1021,7 @@ mod tests {
         input.experimental_decorators = Some(true);
         input.emit_decorator_metadata = Some(true);
 
-        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
+        let (opts, _) = core_instrument_options_from(Some(input)).expect("mapped options");
         assert_eq!(
             opts.typescript.expect("the strip pass is on").decorators,
             DecoratorMode::ExperimentalWithMetadata { strict_null_checks: true },
@@ -1022,7 +1033,7 @@ mod tests {
         let mut input = empty_options();
         input.input_source_map = Some(r#"{"version":3}"#.to_string());
 
-        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
+        let (opts, _) = core_instrument_options_from(Some(input)).expect("mapped options");
         let input_map = opts.input_source_map.expect("the input source map is set");
         assert!(input_map.chain_output);
         assert_eq!(input_map.coverage, InputMapCoverage::Embed);

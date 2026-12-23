@@ -32,9 +32,9 @@ use std::{
     process::ExitCode,
 };
 
+use fallow_coverage_extensions::{ExtensionOptions, WallTimeOptions, instrument};
 use oxc_coverage_instrument::{
-    CompatProfile, InstrumentOptions, InstrumentResult, TypeScriptOptions, WallTimeOptions,
-    instrument,
+    CompatProfile, InstrumentOptions, InstrumentResult, TypeScriptOptions,
 };
 use oxc_coverage_reports::{
     CoverageMap, Format, ReportNode,
@@ -509,10 +509,10 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
         .with_coverage_variable(cli.flags.coverage_variable.clone())
         .with_source_map(cli.flags.source_map)
         .with_compat(cli.flags.compat)
-        .with_typescript(cli.flags.strip_typescript.then(TypeScriptOptions::new))
-        .with_wall_time(cli.flags.wall_time);
+        .with_typescript(cli.flags.strip_typescript.then(TypeScriptOptions::new));
+    let extensions = ExtensionOptions::default().with_wall_time(cli.flags.wall_time);
 
-    let result = match instrument(&source, &cli.filename, &opts) {
+    let result = match instrument(&source, &cli.filename, &opts, &extensions) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {e}");

@@ -23,15 +23,12 @@ use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
 use crate::coverage_builder::build_file_coverage;
 use crate::coverage_json::coverage_json;
 use crate::extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
-use crate::in_tree_extensions::in_tree_extensions;
 use crate::input_source_map::{InputMapCoverage, InputSourceMap};
 use crate::source_text::LineIndex;
 #[cfg(feature = "typescript")]
 use crate::typescript::{TypeScriptOptions, strip_typescript};
 use crate::v8_to_istanbul::V8ToIstanbulOptions;
 use crate::vite_code::ViteCode;
-#[cfg(feature = "wall-time")]
-pub use crate::wall_time::{WALL_TIME_VARIABLE, WallTimeOptions};
 
 /// Parser source type supplied explicitly by an embedding host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,22 +132,6 @@ pub struct InstrumentOptions {
     /// Available with the `typescript` crate feature, a default feature.
     #[cfg(feature = "typescript")]
     pub typescript: Option<TypeScriptOptions>,
-    /// When true, attach an optional `x_fallow_functionMap` overlay to the
-    /// resulting `FileCoverage`. The overlay carries a stable
-    /// `fallow:fn:<hex>` identity per function, keyed by the same ids as
-    /// `fnMap`, derived from the path, the name, and the start line of `decl`.
-    /// Standard Istanbul consumers ignore the `x_`-prefixed field; downstream
-    /// code-quality tools (Fallow et al.) use it to join AST inventories,
-    /// runtime coverage, and source-mapped positions across runs without
-    /// reconstructing identity from `(path, name, line, column)` after the
-    /// fact.
-    ///
-    /// Defaults to `false`, which keeps the serialized map to the fields
-    /// Istanbul consumers expect.
-    ///
-    /// Available with the `function-identity` crate feature.
-    #[cfg(feature = "function-identity")]
-    pub function_identity_overlay: bool,
     /// When true, give a name to a function/arrow expression that is a direct
     /// argument of a call or `new` expression and has no other inferable name,
     /// derived from the callee: `arr.map(x => x)` gives `"map"`.
@@ -170,15 +151,6 @@ pub struct InstrumentOptions {
     /// The strict Istanbul profile ignores this option. Defaults to `false`,
     /// which keeps the `istanbul-lib-instrument` shape.
     pub if_consequent_location: bool,
-    /// Opt-in per-function wall-time instrumentation. When set, eligible
-    /// function bodies are wrapped to sample total wall time and self time
-    /// into `globalThis.__fallow_wall_time__[path]`.
-    ///
-    /// Defaults to `None`, which emits no timing wrapper or helper.
-    ///
-    /// Available with the `wall-time` crate feature.
-    #[cfg(feature = "wall-time")]
-    pub wall_time: Option<WallTimeOptions>,
 }
 
 impl Default for InstrumentOptions {
@@ -194,12 +166,8 @@ impl Default for InstrumentOptions {
             ignore_class_methods: Vec::new(),
             #[cfg(feature = "typescript")]
             typescript: None,
-            #[cfg(feature = "function-identity")]
-            function_identity_overlay: false,
             name_callback_arguments: false,
             if_consequent_location: false,
-            #[cfg(feature = "wall-time")]
-            wall_time: None,
         }
     }
 }
@@ -283,14 +251,6 @@ impl InstrumentOptions {
         self
     }
 
-    /// Set [`InstrumentOptions::function_identity_overlay`].
-    #[cfg(feature = "function-identity")]
-    #[must_use]
-    pub fn with_function_identity_overlay(mut self, overlay: bool) -> Self {
-        self.function_identity_overlay = overlay;
-        self
-    }
-
     /// Set [`InstrumentOptions::name_callback_arguments`].
     #[must_use]
     pub fn with_name_callback_arguments(mut self, name_callback_arguments: bool) -> Self {
@@ -302,14 +262,6 @@ impl InstrumentOptions {
     #[must_use]
     pub fn with_if_consequent_location(mut self, if_consequent_location: bool) -> Self {
         self.if_consequent_location = if_consequent_location;
-        self
-    }
-
-    /// Set [`InstrumentOptions::wall_time`].
-    #[cfg(feature = "wall-time")]
-    #[must_use]
-    pub const fn with_wall_time(mut self, wall_time: Option<WallTimeOptions>) -> Self {
-        self.wall_time = wall_time;
         self
     }
 }
@@ -515,9 +467,6 @@ fn may_need_template_escape(coverage: &FileCoverage) -> bool {
 /// - [`InstrumentError::InvalidCoverageVariable`] if
 ///   [`InstrumentOptions::coverage_variable`] is not a safe standalone
 ///   JavaScript identifier
-/// - `InstrumentError::InvalidWallTimeSampleRate` (`wall-time` feature) if
-///   `InstrumentOptions::wall_time` has a non-finite rate, a rate outside
-///   `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
 /// - [`InstrumentError::ParseError`] if `source` cannot be parsed
 /// - [`InstrumentError::TransformError`] (`typescript` feature) if
 ///   `InstrumentOptions::typescript` is set and the strip pass reports an
@@ -540,9 +489,8 @@ pub fn instrument(
     filename: &str,
     options: &InstrumentOptions,
 ) -> Result<InstrumentResult, InstrumentError> {
-    validate_coverage_variable(options)?;
     let allocator = Allocator::default();
-    instrument_with(&allocator, source, filename, options, in_tree_extensions(options)?)
+    instrument_with(&allocator, source, filename, options, ())
 }
 
 /// Instrument a source file as [`instrument`] does, with an extension.
@@ -891,8 +839,6 @@ fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
 ///
 /// - [`InstrumentError::InvalidCoverageVariable`] when the configured
 ///   coverage variable is not a safe standalone JavaScript identifier
-/// - `InstrumentError::InvalidWallTimeSampleRate` (`wall-time` feature) when
-///   `InstrumentOptions::wall_time` has an invalid sample rate
 ///
 /// # Example
 ///
@@ -933,9 +879,7 @@ pub fn instrument_program<'arena>(
     filename: &str,
     options: &InstrumentOptions,
 ) -> Result<InstrumentProgramResult, InstrumentError> {
-    validate_coverage_variable(options)?;
-    let extension = in_tree_extensions(options)?;
-    instrument_program_with(allocator, program, scoping, source_text, filename, options, extension)
+    instrument_program_with(allocator, program, scoping, source_text, filename, options, ())
 }
 
 /// Instrument a host-owned Oxc program as [`instrument_program`] does, with an
@@ -1327,10 +1271,6 @@ pub enum InstrumentError {
     PreambleError(String),
     /// The coverage variable is not a standalone safe JavaScript identifier.
     InvalidCoverageVariable(String),
-    /// The wall-time sample rate is outside `(0.0, 1.0]` or below the minimum
-    /// representable stride (`1 / i32::MAX`).
-    #[cfg(feature = "wall-time")]
-    InvalidWallTimeSampleRate(f64),
     /// The TypeScript strip pass produced diagnostics. Only emitted when
     /// `InstrumentOptions::typescript` is set, which needs the `typescript`
     /// feature. The variant is in every build. The vector
@@ -1351,14 +1291,6 @@ impl std::fmt::Display for InstrumentError {
                 write!(
                     f,
                     "invalid coverage variable: {name:?} must be a standalone JavaScript identifier that is not inherited from Object.prototype"
-                )
-            }
-            #[cfg(feature = "wall-time")]
-            Self::InvalidWallTimeSampleRate(rate) => {
-                write!(
-                    f,
-                    "invalid wall-time sample rate: {rate} must be a finite number in (0, 1] with stride at most {}",
-                    i32::MAX
                 )
             }
         }

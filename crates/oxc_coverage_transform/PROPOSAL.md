@@ -29,7 +29,7 @@ and the home are the decision of the Oxc maintainers.
 | V8 range conversion | no | yes |
 | Reporters and the report tree | no | yes |
 | CLI, N-API, WASI, and the Vitest adapter | no | yes, until a host calls the kernel |
-| `x_fallow_functionMap` identities and wall-time counters | no | yes, through `TransformHooks` |
+| `x_fallow_functionMap` identities and wall-time counters | no | yes, in an extension of the instrumenter |
 
 Reporters, source-map remapping, V8 conversion, runtime bindings, and the
 fallow identities do not belong in Oxc.

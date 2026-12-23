@@ -152,7 +152,7 @@ impl InstrumentExtension<'_> for () {}
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 #[cfg_attr(
-    not(any(feature = "ast-api", feature = "wall-time")),
+    not(feature = "ast-api"),
     expect(dead_code, reason = "only an extension reads the fields")
 )]
 pub struct TransformSite<'s> {
@@ -165,7 +165,7 @@ pub struct TransformSite<'s> {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 #[cfg_attr(
-    not(any(feature = "ast-api", feature = "function-identity")),
+    not(feature = "ast-api"),
     expect(dead_code, reason = "only an extension reads the fields")
 )]
 pub struct CoverageMapFacts {
@@ -182,7 +182,7 @@ pub struct CoverageMapFacts {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 #[cfg_attr(
-    not(any(feature = "ast-api", feature = "wall-time")),
+    not(feature = "ast-api"),
     expect(dead_code, reason = "only an extension reads the fields")
 )]
 pub struct SetupSite<'s> {

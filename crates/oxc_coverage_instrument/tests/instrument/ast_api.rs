@@ -10,8 +10,6 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{BindingIdentifier, IdentifierReference, Program};
 use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
-#[cfg(feature = "wall-time")]
-use oxc_coverage_instrument::WallTimeOptions;
 use oxc_coverage_instrument::{
     CompatProfile, InstrumentError, InstrumentOptions, InstrumentProgramResult, instrument,
     instrument_program,
@@ -398,27 +396,6 @@ fn setup_nodes_get_no_source_map_segment() {
     let first_mapped_line =
         map.get_tokens().map(|token| token.get_dst_line() as usize).min().expect("tokens");
     assert_eq!(first_mapped_line, first_user_line, "{}", printed.code);
-}
-
-#[cfg(feature = "wall-time")]
-#[test]
-fn wall_time_returns_the_scoping_of_a_new_semantic_pass() {
-    let source = "function answer() { return 42; }\nanswer();";
-    let filename = "host-wall-time.js";
-    let allocator = Allocator::default();
-    let options = InstrumentOptions::default().with_wall_time(Some(WallTimeOptions::new(1.0)));
-    let (program, result) = instrument_as_host(&allocator, source, filename, &options);
-
-    let maintained = semantic_facts(&program, &result.scoping);
-    let code = print(&program, result.scoping, source);
-    let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
-    assert_eq!(maintained, semantic_facts(&program, &rebuilt));
-
-    let run = eval_in_node_worker(&format!(
-        "{code}\nconsole.log(globalThis.__fallow_wall_time__[{filename:?}].f[0].samples);"
-    ));
-    assert!(run.ok, "{}\n{code}", run.stderr);
-    assert_eq!(run.stdout.trim(), "1");
 }
 
 #[test]

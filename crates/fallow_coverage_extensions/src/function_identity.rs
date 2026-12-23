@@ -1,17 +1,14 @@
 //! The `x_fallow_functionMap` overlay: a stable identity for each `fnMap`
 //! entry.
 //!
-//! This module is a Fallow extension. It compiles only with the
-//! `function-identity` feature, which is also the only user of the `sha2`
-//! dependency.
+//! This module is the only user of the `sha2` dependency.
 
 use std::{collections::BTreeMap, fmt::Write};
 
 use sha2::{Digest, Sha256};
 
+use oxc_coverage_instrument::CoverageMapFacts;
 use oxc_coverage_types::{FileCoverage, FnEntry, FunctionIdentity};
-
-use crate::extension::CoverageMapFacts;
 
 /// Add the `x_fallow_functionMap` overlay to `coverage_map`.
 ///

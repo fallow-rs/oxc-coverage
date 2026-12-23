@@ -87,7 +87,7 @@ pub fn coverage_json(coverage: &FileCoverage) -> String {
     if let Some(function_map) = x_fallow_function_map {
         out.extend_from_slice(b",\"x_fallow_functionMap\":");
         serde_json::to_writer(&mut out, function_map)
-            .expect("the function identity map serializes infallibly");
+            .expect("the function map serializes infallibly");
     }
     out.push(b'}');
     String::from_utf8(out).expect("JSON text of strings and numbers is UTF-8")
@@ -191,7 +191,9 @@ fn string(out: &mut Vec<u8>, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use oxc_coverage_types::FileCoverage;
+    use std::collections::BTreeMap;
+
+    use oxc_coverage_types::{FileCoverage, FunctionIdentity};
 
     use super::{coverage_json, number};
     use crate::{InputSourceMap, InstrumentOptions, instrument};
@@ -210,13 +212,29 @@ mod tests {
             InstrumentOptions::default().with_report_logic(true),
             InstrumentOptions::default()
                 .with_input_source_map(Some(InputSourceMap::new(input_map))),
-            #[cfg(feature = "function-identity")]
-            InstrumentOptions::default().with_function_identity_overlay(true),
         ];
         for options in cases {
             let result = instrument(source, "dir/file.js", &options).unwrap();
             assert_equals_serde(&result.coverage_map);
         }
+    }
+
+    #[test]
+    fn output_equals_serde_json_for_the_function_map() {
+        let mut coverage =
+            instrument("function f() {}", "dir/file.js", &InstrumentOptions::default())
+                .unwrap()
+                .coverage_map;
+        let function = &coverage.fn_map["0"];
+        let identity = FunctionIdentity {
+            id: "an \"id\"".to_string(),
+            name: function.name.clone(),
+            path: coverage.path.clone(),
+            decl: function.decl.clone(),
+            loc: function.loc.clone(),
+        };
+        coverage.x_fallow_function_map = Some(BTreeMap::from([("0".to_string(), identity)]));
+        assert_equals_serde(&coverage);
     }
 
     #[test]

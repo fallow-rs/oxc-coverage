@@ -16,25 +16,14 @@ description = "Istanbul-compatible JavaScript/TypeScript coverage instrumentatio
 workspace = true
 
 [features]
-# The default build is core coverage and the TypeScript strip pass. It has no
-# Fallow extension.
+# The default build is core coverage and the TypeScript strip pass.
 default = ["typescript"]
+# The host-owned AST entry point and the extension API.
 ast-api = []
 codspeed = ["criterion2/codspeed"]
-# Every Fallow extension.
-fallow = ["function-identity", "wall-time"]
-# `InstrumentOptions::function_identity_overlay`, which writes the
-# `x_fallow_functionMap` overlay. The only user of `sha2`.
-function-identity = ["dep:sha2"]
-# `InstrumentOptions::wall_time`, which wraps function bodies to sample wall
-# time.
-wall-time = []
 # `InstrumentOptions::typescript`, which removes TypeScript syntax before the
 # instrumentation. The only user of `oxc_transformer`.
 typescript = ["dep:oxc_transformer"]
-
-[package.metadata.docs.rs]
-features = ["fallow"]
 
 [dependencies]
 oxc_coverage_source_maps = { workspace = true }
@@ -53,7 +42,6 @@ oxc_syntax = { workspace = true }
 oxc_transformer = { workspace = true, optional = true }
 oxc_traverse = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 cow-utils = { workspace = true }

@@ -82,28 +82,18 @@ for (path, coverage) in &map {
 ### Cargo features
 
 The default build is core coverage, which is Istanbul-compatible
-instrumentation, and the TypeScript strip pass. It has no Fallow extension and
-no `sha2` dependency. Each optional part is a feature.
+instrumentation, and the TypeScript strip pass. Each optional part is a feature.
 
 | Feature | Adds |
 |:--------|:-----|
 | `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
-| `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
-| `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
-| `fallow` | Both extensions. |
 | `ast-api` | The experimental host-owned AST entry point and the extension API. |
-
-```sh
-cargo add oxc_coverage_instrument --features fallow
-```
 
 A caller that supplies only JavaScript can use `default-features = false`. That
 build does not compile `oxc_transformer`.
 
 A feature adds fields to `InstrumentOptions`. Features are additive: the struct
 is `#[non_exhaustive]`, so a new field breaks no caller.
-
-The npm package enables the strip pass and both extensions.
 
 ### Options
 
@@ -154,6 +144,23 @@ The `coverage_map_json` field of `InstrumentResult` and
 `result.into_coverage_map_json()` for an owned `String` of an
 `InstrumentResult`.
 
+This crate has no function identity overlay and no wall-time sampling. The
+[extension API](#extension-api) is the public way to add such a part:
+
+| `0.22` | Now |
+|:-------|:----|
+| the `function-identity`, `wall-time` and `fallow` crate features | no feature |
+| `InstrumentOptions::function_identity_overlay` | [`fallow_coverage_extensions`][extensions]: `ExtensionOptions::function_identity_overlay` |
+| `InstrumentOptions::wall_time`, `WallTimeOptions`, `WALL_TIME_VARIABLE` | `fallow_coverage_extensions`: `ExtensionOptions::wall_time`, and the same two names |
+| `instrument(source, filename, &options)` with one of these options | `fallow_coverage_extensions::instrument(source, filename, &options, &extensions)` |
+| `InstrumentError::InvalidWallTimeSampleRate` | `fallow_coverage_extensions::ExtensionError::InvalidWallTimeSampleRate` |
+
+`fallow_coverage_extensions` is not on crates.io, so depend on it from Git. The
+npm options `functionIdentityOverlay` and `wallTime` and the `--wall-time` flag
+of the command did not change.
+
+[extensions]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md
+
 ### Experimental AST API
 
 Enable the `ast-api` crate feature to instrument a `Program` and `Scoping`
@@ -171,9 +178,6 @@ the directive prologue, and every inserted identifier has a symbol or a
 reference in the returned scoping. A later Oxc transform or the code generator
 can use the program and the scoping as they are. The inserted nodes have empty
 spans, so the code generator adds no source-map segment for them.
-
-When `InstrumentOptions::wall_time` is set, the wall-time helpers are parsed
-from text and the function rebuilds the scoping one time.
 
 ```toml
 [dependencies]
@@ -302,37 +306,6 @@ positions of the input code, and the instrumenter returns no error:
 source map also chains through the input map. Set `InputSourceMap::chain_output`
 to `false` when the host chains source maps itself, as Vite does. The output map then points to the source that the
 instrumenter received.
-
-### Function identity overlay
-
-This option needs the `function-identity` crate feature. Set
-`with_function_identity_overlay(true)` to attach an `x_fallow_functionMap` to the
-coverage map. The overlay carries a `fallow:fn:<8 hex>` identity per function,
-keyed by the same ids as `fnMap`, computed as
-`SHA-256(path + name + decl.start.line + "function")` truncated to the first 4
-bytes. That is bit-equal to `fallow_cov_protocol::function_identity_id`, so
-consumers can join the overlay against V8 dumps, Istanbul ingesters, and
-source-mapped findings without recomputing.
-
-Renaming a function or moving it to another line changes the id; column-level
-edits on the same line do not. Columns survive on the overlay's `decl` and `loc`
-fields for display and same-line disambiguation, but are excluded from the hash
-so producers observing the same function at different positional fidelity agree
-on the id.
-
-This is not part of Istanbul. Standard consumers ignore `x_`-prefixed fields,
-and with the option off the coverage map has no overlay. When an
-`inputSourceMap` is consumed the overlay still references pre-remap positions,
-so a consumer that remaps downstream must recompute identity against the
-post-remap positions. The remap does not change an identity. It keys the overlay
-by the ids of the remapped `fnMap` and removes the identities of dropped
-functions. When merged functions have different identities, it removes the
-overlay of that file.
-
-The path enters the hash verbatim from the `filename` argument. `./app.js`,
-`app.js`, and `/abs/repo/app.js` all hash differently, so callers that need
-stable ids across tools must normalize paths before instrumentation. Pick one
-canonical form per project, typically a workspace-root-relative POSIX path.
 
 ## Istanbul conformance
 
@@ -565,40 +538,6 @@ reporters that highlight arm 0 expect the Istanbul range. The strict Istanbul
 profile ignores the option.
 
 Pinned by `if_consequent_location.rs`.
-
-### 10. Per-function wall-time instrumentation (off by default)
-
-This option needs the `wall-time` crate feature. Set
-`with_wall_time(Some(WallTimeOptions::default()))` (npm: `wallTime: true` or
-`wallTime: { sampleRate: 0.01 }`) to enable build-time wall-time sampling.
-When unset or `false`, the instrumenter emits identical code and coverage maps.
-
-- Unsampled calls check an inline `Int32Array` countdown. They do not read a
-  clock or allocate an object.
-- Sampled calls write monotonic totals to
-  `globalThis.__fallow_wall_time__[path]`. Each entry holds `{ path, hash,
-  sampleRate, sampleEvery, f }`. Each `f[id]` holds `{ samples, totalMs,
-  selfMs, maxTotalMs, histogram }` under the `fnMap` id from
-  `globalThis.__coverage__`.
-- `histogram` is an array of 16 monotonic call counts by total wall time.
-  Bucket `0` counts calls below 0.25 ms. Bucket `k` counts calls in
-  `[2^(k-3), 2^(k-2))` ms. Bucket `15` counts calls of 4096 ms or more.
-- Nested synchronous calls subtract child time from the parent `selfMs`. This
-  works inside one file and across files.
-- An `async` function measures `totalMs` until settlement (fulfilled or
-  rejected) and excludes awaited idle time from `selfMs`. It preserves return
-  values, rejection reasons, and unhandled-rejection events.
-- A non-async function that returns a native `Promise` measures `totalMs`
-  until settlement and preserves unhandled rejections. It does not call `.then`
-  on custom thenables or Promise subclasses.
-- The instrumenter skips generators (`function*`, `async function*`) and
-  ignored functions. It also skips bodies whose top-level function declarations
-  collide with a parameter, a `var`, another function declaration, or a direct
-  `eval` call.
-- An `async` function that uses `for await` or `await using` records `totalMs`
-  and `0` `selfMs`.
-
-Pinned by `wall_time.rs`.
 
 This crate is the entry point of the oxc-coverage suite; the source-map,
 V8, and reporting layers live in sibling crates.

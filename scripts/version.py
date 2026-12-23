@@ -33,10 +33,12 @@ NPM_SCOPE = "@oxc-coverage-instrument/"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
 
+SUITE_CRATE = r"(?:oxc|fallow)_coverage_\w+"
+
 # Each pattern captures the text before a version. The version follows it.
 WORKSPACE_VERSION = r'(?m)^(\[workspace\.package\]\n(?:[^\[\n].*\n|\n)*?version = ")[^"]+'
-SUITE_REQUIREMENT = r'(?m)^(oxc_coverage_\w+ = (?:\{ version = )?")([^"]+)'
-LOCKED_CRATE = r'(name = "oxc_coverage_\w+"\nversion = ")[^"]+'
+SUITE_REQUIREMENT = rf'(?m)^({SUITE_CRATE} = (?:\{{ version = )?")([^"]+)'
+LOCKED_CRATE = rf'(name = "{SUITE_CRATE}"\nversion = ")[^"]+'
 
 
 def read_toml(path):
@@ -205,7 +207,7 @@ def check_npm(version):
 
 def check_text(version):
     for crate in read_toml(ROOT / "Cargo.lock")["package"]:
-        if crate["name"].startswith("oxc_coverage_") and crate["version"] != version:
+        if re.fullmatch(SUITE_CRATE, crate["name"]) and crate["version"] != version:
             yield f"Cargo.lock has {crate['name']} {crate['version']}"
     for path in readmes():
         for prefix, found in re.findall(SUITE_REQUIREMENT, path.read_text()):

@@ -495,16 +495,15 @@ $ROOT||test -p oxc_coverage_instrument --all-targets
 $ROOT||test -p oxc_coverage_instrument --doc
 $ROOT||clippy -p oxc_coverage_instrument --all-targets -- -D warnings
 $ROOT|-D warnings|doc -p oxc_coverage_instrument --no-deps --document-private-items
-$ROOT||clippy -p oxc_coverage_instrument --no-default-features --features function-identity --all-targets -- -D warnings
-$ROOT||clippy -p oxc_coverage_instrument --no-default-features --features wall-time --all-targets -- -D warnings
 $ROOT||test -p oxc_coverage_instrument --no-default-features --features ast-api --all-targets
 $ROOT||test -p oxc_coverage_instrument --no-default-features --features ast-api --doc
 $ROOT||clippy -p oxc_coverage_instrument --no-default-features --features ast-api --all-targets -- -D warnings
 $ROOT|-D warnings|doc -p oxc_coverage_instrument --no-default-features --features ast-api --no-deps --document-private-items
-$ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --all-targets
-$ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --doc
-$ROOT||clippy -p oxc_coverage_instrument --features fallow,ast-api --all-targets -- -D warnings
-$ROOT|-D warnings|doc -p oxc_coverage_instrument --features fallow,ast-api --no-deps --document-private-items
+$ROOT||test -p oxc_coverage_instrument --features ast-api --all-targets
+$ROOT||test -p oxc_coverage_instrument --features ast-api --doc
+$ROOT||clippy -p oxc_coverage_instrument --features ast-api --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --features ast-api --no-deps --document-private-items
+$ROOT||clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings
 $ROOT||node scripts/check-feature-boundaries.mjs" \
   "feature-matrix commands"
 

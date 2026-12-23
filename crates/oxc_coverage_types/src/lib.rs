@@ -78,10 +78,9 @@ pub struct FileCoverage {
     /// Optional non-Istanbul extension: stable function identity overlay for
     /// downstream code-quality tools (Fallow et al.). Keyed by the same IDs
     /// as `fn_map`; ignored by standard Istanbul consumers because the field
-    /// name is prefixed with `x_`. Present only when the instrumenter was
-    /// invoked with `InstrumentOptions::function_identity_overlay = true`.
-    /// See the "Function identity overlay" section of the
-    /// `oxc_coverage_instrument` README.
+    /// name is prefixed with `x_`. The instrumenter leaves it empty. The
+    /// `fallow_coverage_extensions` crate of this repository fills it with
+    /// `ExtensionOptions::function_identity_overlay = true`.
     #[serde(rename = "x_fallow_functionMap", default, skip_serializing_if = "Option::is_none")]
     pub x_fallow_function_map: Option<BTreeMap<String, FunctionIdentity>>,
 }
