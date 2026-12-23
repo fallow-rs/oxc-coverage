@@ -32,8 +32,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Istanbul builds a new `return` for a concise arrow body, and that
         // statement has no comments. A pragma at the start of the body
         // belongs to the expression, so the wrapper statement never reads it.
-        let has_pragma = !self.is_concise_arrow_body_statement(ctx)
-            && !(self.options.istanbul_compat && is_unvisited_statement(stmt))
+        let is_unvisited = self.options.istanbul_compat && is_unvisited_statement(stmt);
+        let has_pragma = !is_unvisited
+            && !self.is_concise_arrow_body_statement(ctx)
             && ctx.state.pragmas.ignores_statement(span.start);
         let has_ignore_next = !is_injected && (has_pragma || self.is_in_ignored_if_arm(span));
         self.ignored_stmt_stack.push(has_ignore_next);

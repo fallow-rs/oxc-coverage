@@ -1335,8 +1335,7 @@ function runInstrumented(result, filename, callExpression) {
   const scope = {};
   new Function('globalThis', `${code}`).call(scope, scope);
   assert.deepEqual(scope.result, [5, 0, 5, 0]);
-  const [coverage] = Object.values(globalThis.__coverage__);
-  delete globalThis.__coverage__;
+  const [coverage] = Object.values(scope.__coverage__);
   const counts = Object.entries(coverage.branchMap)
     .filter(([, entry]) => entry.type === 'binary-expr')
     .map(([id]) => coverage.b[id]);
