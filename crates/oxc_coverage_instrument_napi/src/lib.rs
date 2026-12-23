@@ -229,6 +229,9 @@ pub struct InstrumentOptions {
     /// Sampled timings are recorded on `globalThis.__fallow_wall_time__[path]`
     /// keyed by the same file path and `fnMap` ids as `globalThis.__coverage__`.
     ///
+    /// A sampled call of a non-async function that returns a plain `Promise`
+    /// can return a new promise.
+    ///
     /// Defaults to unset (disabled).
     #[serde(default, deserialize_with = "deserialize_wall_time_option")]
     pub wall_time: Option<Either<bool, WallTimeOptions>>,
@@ -250,7 +253,8 @@ pub struct WallTimeOptions {
 #[napi(object)]
 #[derive(Debug, Clone)]
 pub struct FunctionWallTime {
-    /// Monotonic count of sampled calls that completed.
+    /// Monotonic count of sampled calls that completed. A call that measures until
+    /// a promise settles counts after the promise settles.
     pub samples: f64,
     /// Monotonic sum of sampled total wall time in milliseconds.
     pub total_ms: f64,
