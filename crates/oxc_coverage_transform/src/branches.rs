@@ -336,12 +336,17 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         target: &mut AssignmentTargetPropertyIdentifier<'arena>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
-        if self.in_ignored_subtree() || ctx.state.pragmas.in_ignored_range(target.span.start) {
+        if self.in_ignored_subtree() {
             return;
         }
         if let Some(init) = &mut target.init {
             let name = Some(target.binding.name.to_string());
-            self.instrument_default_value(target.span, init, name, ctx);
+            if ctx.state.pragmas.in_ignored_range(target.span.start) {
+                // The default can start after the range, and then it counts.
+                self.infer_name_for_value(init, name);
+            } else {
+                self.instrument_default_value(target.span, init, name, ctx);
+            }
         }
     }
 

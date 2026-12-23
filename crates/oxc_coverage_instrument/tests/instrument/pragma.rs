@@ -152,10 +152,10 @@ fn block_ignore_pragmas_skip_statements_between_start_and_stop() {
     assert_eq!(stmt.start.line, 7);
 }
 
-/// Istanbul has no branch for these constructs, so no hint of Istanbul
-/// applies to them. The range still ignores each node that starts in it.
+/// `ignore next` has no effect on these branches. The range ignores each node
+/// that starts in it.
 #[test]
-fn block_ignore_pragmas_skip_the_branches_that_only_the_default_profile_has() {
+fn block_ignore_pragmas_skip_a_branch_that_ignore_next_keeps() {
     for ignored in ["a?.b", "a?.[0]", "a?.()", "a ||= 1", "({ a = 1 } = b)"] {
         let source = format!(
             "run(\n  /* v8 ignore start */\n  {ignored},\n  /* v8 ignore stop */\n  c?.d,\n);"
@@ -165,6 +165,28 @@ fn block_ignore_pragmas_skip_the_branches_that_only_the_default_profile_has() {
             result.coverage_map.branch_map.values().map(|branch| branch.loc.start.line).collect();
         assert_eq!(lines, [5], "{ignored}: only the branch after the range counts");
     }
+}
+
+/// `ignore if` and `ignore else` ignore only one arm.
+#[test]
+fn block_ignore_pragmas_have_priority_over_an_if_hint() {
+    for hint in ["if", "else"] {
+        let source = format!(
+            "/* v8 ignore start */\n/* istanbul ignore {hint} */\nif (a) b(); else c();\n/* v8 ignore stop */"
+        );
+        let result = instrument_js(&source);
+        assert!(result.coverage_map.branch_map.is_empty(), "{hint}");
+        assert!(result.coverage_map.statement_map.is_empty(), "{hint}");
+    }
+}
+
+/// The range has the start of the default and not the arrow.
+#[test]
+fn block_ignore_pragmas_keep_the_name_of_a_function_after_the_range() {
+    let result =
+        instrument_js("({ /* v8 ignore start */ a = /* v8 ignore stop */ () => 1 } = {});");
+    assert!(result.coverage_map.branch_map.is_empty());
+    assert_eq!(result.coverage_map.fn_map["0"].name, "a");
 }
 
 /// The statement of these constructs is the value, and the node that has the
