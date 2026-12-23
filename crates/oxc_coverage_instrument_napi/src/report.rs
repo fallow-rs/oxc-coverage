@@ -144,38 +144,49 @@ pub fn create_report(
     let format = stream_format(&format)?;
     let map = parse_map(&coverage_json)?;
     let root_dir = PathBuf::from(options.and_then(|o| o.root_dir).unwrap_or_default());
-    if root_dir.is_relative() && !root_dir.as_os_str().is_empty() {
-        enter_host_working_directory(env);
-    }
+    #[cfg(target_family = "wasm")]
+    let _working_directory = HostWorkingDirectory::enter(env, &root_dir)?;
+    #[cfg(not(target_family = "wasm"))]
+    let _ = env;
     let mut out = Vec::new();
     format.write(&summarize(&map), &root_dir, &mut out).map_err(generic_failure)?;
     String::from_utf8(out).map_err(generic_failure)
 }
 
-/// A relative `rootDir` starts at the working directory. A native binding
-/// shares it with the host.
-#[cfg(not(target_family = "wasm"))]
-const fn enter_host_working_directory(_env: Env) {}
-
-/// A relative `rootDir` starts at the working directory. In a WebAssembly
-/// module that is `/`, so take the directory of the host. A browser has no
-/// working directory and no file system, and the module keeps `/` there.
+/// Makes the working directory of the host the one of the module, until the drop.
+///
+/// A relative `rootDir` starts at the working directory, which is `/` in a
+/// WebAssembly module.
 #[cfg(target_family = "wasm")]
-fn enter_host_working_directory(env: Env) {
-    if let Ok(Some(directory)) = host_working_directory(env) {
-        let _ = std::env::set_current_dir(directory);
+struct HostWorkingDirectory;
+
+#[cfg(target_family = "wasm")]
+impl HostWorkingDirectory {
+    /// The module keeps `/` when `root_dir` is not relative, and in a host
+    /// without `process.cwd()` or without that directory, such as a browser.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `process.cwd()`.
+    fn enter(env: Env, root_dir: &Path) -> napi::Result<Option<Self>> {
+        if root_dir.is_absolute() || root_dir.as_os_str().is_empty() {
+            return Ok(None);
+        }
+        let global = env.get_global()?;
+        let Some(process) = global.get_named_property::<Option<Object>>("process")? else {
+            return Ok(None);
+        };
+        let Some(cwd) = process.get::<Function<(), String>>("cwd")? else { return Ok(None) };
+        let directory = cwd.apply(process, ())?;
+        Ok(std::env::set_current_dir(directory).is_ok().then_some(Self))
     }
 }
 
 #[cfg(target_family = "wasm")]
-fn host_working_directory(env: Env) -> napi::Result<Option<String>> {
-    let global = env.get_global()?;
-    if !global.has_named_property("process")? {
-        return Ok(None);
+impl Drop for HostWorkingDirectory {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir("/");
     }
-    let process: Object = global.get_named_property("process")?;
-    let Some(cwd) = process.get::<Function<(), String>>("cwd")? else { return Ok(None) };
-    cwd.apply(process, ()).map(Some)
 }
 
 /// Whether this binding includes the html reporter. The WebAssembly binding does

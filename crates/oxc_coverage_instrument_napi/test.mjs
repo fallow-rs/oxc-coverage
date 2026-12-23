@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { strict as assert } from 'node:assert';
 import libCoverage from 'istanbul-lib-coverage';
 import { createInstrumenter } from 'istanbul-lib-instrument';
-import { existsSync, statSync, readFileSync, writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, statSync, readFileSync, realpathSync, writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -2651,7 +2651,7 @@ globalThis.__result = {
 
 // Test: reporters and summary over real instrumented coverage
 {
-  const root = mkdtempSync(join(tmpdir(), 'oxc-cov-report-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'oxc-cov-report-')));
   mkdirSync(join(root, 'src'));
   const sources = {
     'src/math.js':
