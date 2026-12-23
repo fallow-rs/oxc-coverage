@@ -763,8 +763,6 @@ fn instrument_program_with_pragmas(
     } = input;
     validate_coverage_variable(options)?;
     wall_time_hooks::validate_options(options)?;
-    let lines = LineIndex::new(source);
-    let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
     if pragmas.ignore_file {
         // This return skips the traverse, and the traverse is what turns a
         // wrapped concise arrow body back into a `return`. Any caller that
@@ -775,6 +773,13 @@ fn instrument_program_with_pragmas(
             "concise arrow bodies were pre-expanded before an ignore-file return, \
              which skips the traverse that forms their `return`"
         );
+        // An ignored file is often a large generated one, and it has no
+        // coverage location. Only an unhandled pragma needs the line index.
+        let unhandled_pragmas = if unhandled_pragmas.is_empty() {
+            Vec::new()
+        } else {
+            locate_unhandled_pragmas(&LineIndex::new(source), unhandled_pragmas)
+        };
         let coverage_map = empty_coverage(filename);
         let coverage_map_json = serialize_coverage_map(&coverage_map);
         let coverage_hash = djb31_hex(&coverage_map_json);
@@ -788,6 +793,8 @@ fn instrument_program_with_pragmas(
         });
     }
 
+    let lines = LineIndex::new(source);
+    let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
     // Empty in a build without the extension.
     let extension_suffixes = wall_time_hooks::reserved_binding_suffixes(options);
     let bindings = CoverageBindings::resolve(filename, &scoping, extension_suffixes);
