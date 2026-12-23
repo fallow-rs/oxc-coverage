@@ -134,10 +134,10 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Babel attaches a comment inside the parentheses of an arm to the arm
         // itself, and `PragmaMap` copies a comment before them to the same place.
         let ignore_consequent =
-            ctx.state.pragmas.get(expr.consequent.without_parentheses().span().start)
+            ctx.state.pragmas.get(self.pre_expanded_arrows.source_span(&expr.consequent).start)
                 == Some(IgnoreType::Next);
         let ignore_alternate =
-            ctx.state.pragmas.get(expr.alternate.without_parentheses().span().start)
+            ctx.state.pragmas.get(self.pre_expanded_arrows.source_span(&expr.alternate).start)
                 == Some(IgnoreType::Next);
 
         // V8 starts an arm range at the `?` or `:` token, not at the arm
@@ -156,7 +156,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         if !ignore_consequent {
             consequent_arm = Some(arms.len());
             arms.push(PendingArm::with_body(
-                expr.consequent.without_parentheses().span(),
+                self.pre_expanded_arrows.source_span(&expr.consequent),
                 consequent_body,
             ));
         }
@@ -164,7 +164,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         if !ignore_alternate {
             alternate_arm = Some(arms.len());
             arms.push(PendingArm::with_body(
-                expr.alternate.without_parentheses().span(),
+                self.pre_expanded_arrows.source_span(&expr.alternate),
                 alternate_body,
             ));
         }
@@ -356,11 +356,12 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     ) {
         // Istanbul wraps the default with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the default is lost.
-        ctx.state.pragmas.consume_value(value);
+        let wrapper = self.pre_expanded_arrows.type_wrapper(value.without_parentheses().span());
+        ctx.state.pragmas.consume_value(value, wrapper);
         // `function f(cb = () => 1)` -> `fnMap[N].name = "cb"`: the function
         // is the direct default of the binding, so it takes the binding name.
         self.infer_name_for_value(value, name);
-        let value_span = value.without_parentheses().span();
+        let value_span = self.pre_expanded_arrows.source_span(value);
         let Some(reg) = self.register_branch(PendingBranch {
             kind: BranchKind::DefaultArgument,
             umbrella_span,
@@ -383,8 +384,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         {
             return;
         }
-        let left_span = expr.left.span();
-        let right_span = expr.right.without_parentheses().span();
+        let left_raw = expr.left.span();
+        let left_span = self.pre_expanded_arrows.type_wrapper(left_raw).unwrap_or(left_raw);
+        let right_span = self.pre_expanded_arrows.source_span(&expr.right);
         // `gate_arms: false`: the left counter is hard-wired to slot 0 and the
         // right counter to slot 1, so both arms must be registered together or
         // not at all.

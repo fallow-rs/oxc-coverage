@@ -176,8 +176,22 @@ impl PragmaMap {
     /// itself then has no pragma. `ignore start` ranges stay in effect.
     ///
     /// Babel drops parentheses, so the pragma can be keyed at any parenthesis
-    /// around `value` or at `value` itself.
-    pub(super) fn consume_value(&mut self, value: &Expression) {
+    /// around `value` or at `value` itself. When a TypeScript wrapper was
+    /// stripped around `value`, only pragmas at or before that wrapper belong
+    /// to the replaced node; pragmas inside the wrapper stay on `value`.
+    pub(super) fn consume_value(&mut self, value: &Expression, type_wrapper: Option<Span>) {
+        if let Some(wrapper) = type_wrapper {
+            let mut expr = value;
+            while let Expression::ParenthesizedExpression(paren) = expr {
+                if paren.span.start <= wrapper.start {
+                    remove_next(&mut self.ignores, paren.span.start);
+                }
+                expr = &paren.expression;
+            }
+            remove_next(&mut self.ignores, wrapper.start);
+            self.arrow_owned.remove(&wrapper.start);
+            return;
+        }
         remove_value_pragma(&mut self.ignores, value);
         self.arrow_owned.remove(&value.without_parentheses().span().start);
     }

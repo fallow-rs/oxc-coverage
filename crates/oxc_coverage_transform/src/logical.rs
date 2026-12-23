@@ -4,10 +4,11 @@ use std::mem;
 
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::*;
-use oxc_span::{GetSpan, SPAN, Span};
+use oxc_span::{SPAN, Span};
 use oxc_syntax::operator::LogicalOperator;
 use oxc_traverse::TraverseCtx;
 
+use super::arrow_body::PreExpandedArrows;
 use super::pragma::{IgnoreType, PragmaMap};
 
 use super::bindings::Binding;
@@ -32,8 +33,12 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             LogicalOperator::And | LogicalOperator::Or | LogicalOperator::Coalesce => {
                 // Istanbul flattens a chain of logical expressions into a single
                 // branch with one location per leaf operand, so only the
-                // outermost expression creates the branch entry.
-                if is_parent_logical(ctx) {
+                // outermost expression creates the branch entry. A logical
+                // expression inside a TypeScript wrapper (`(a && b)! || c`) is
+                // not flattened into its parent and keeps its own branch.
+                if is_parent_logical(ctx)
+                    && self.pre_expanded_arrows.type_wrapper(expr.span).is_none()
+                {
                     return;
                 }
 
@@ -42,7 +47,13 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
                 // contributes a single-arm branch entry. With a pragma on
                 // every leaf, the empty record keeps the id that istanbul
                 // gives to the pruned branch.
-                let leaf_spans = collect_logical_leaf_spans(expr, &ctx.state.pragmas);
+                let leaf_spans =
+                    collect_logical_leaf_spans(expr, &ctx.state.pragmas, &self.pre_expanded_arrows);
+                // A pass generated an operand, such as `{}` in the `A || {}`
+                // of a lowered enum or namespace. The source has no such branch.
+                if leaf_spans.iter().copied().any(is_synthetic_span) {
+                    return;
+                }
 
                 // `gate_arms: false`: leaf wrapping advances `path_idx` per
                 // leaf and requires `b[id].len()` to equal the number of
@@ -65,7 +76,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
                 }
 
                 let mut state = LogicalWrapState::new(self.cov_fn, truthy_helper, reg.branch_id);
-                wrap_logical_leaves(expr, &mut state, ctx);
+                wrap_logical_leaves(expr, &mut state, &self.pre_expanded_arrows, ctx);
             }
         }
     }
@@ -102,27 +113,70 @@ pub fn logical_expression_ignored(
 /// Collect all leaf operand spans from a chained logical expression.
 /// For `a && b || c`, returns spans of [a, b, c]. Also flattens through
 /// `ParenthesizedExpression` nodes so `a && (b || c)` is treated as one
-/// three-leaf chain, matching istanbul-lib-instrument.
-pub fn collect_logical_leaf_spans(expr: &LogicalExpression, pragmas: &PragmaMap) -> Vec<Span> {
+/// three-leaf chain, matching istanbul-lib-instrument. A chain in a TypeScript
+/// wrapper, such as `(a && b)! || c`, is one leaf, also after a pass removed
+/// the wrapper.
+pub fn collect_logical_leaf_spans(
+    expr: &LogicalExpression,
+    pragmas: &PragmaMap,
+    record: &PreExpandedArrows,
+) -> Vec<Span> {
     let mut spans = Vec::new();
-    collect_logical_leaves_inner(&expr.left, pragmas, &mut spans);
-    collect_logical_leaves_inner(&expr.right, pragmas, &mut spans);
+    let fallback = record.enum_logical_operands(expr.span);
+    collect_logical_leaves_inner(
+        &expr.left,
+        fallback.map(|(left, _)| left),
+        pragmas,
+        record,
+        &mut spans,
+    );
+    collect_logical_leaves_inner(
+        &expr.right,
+        fallback.map(|(_, right)| right),
+        pragmas,
+        record,
+        &mut spans,
+    );
     spans
 }
 
-fn collect_logical_leaves_inner(expr: &Expression, pragmas: &PragmaMap, spans: &mut Vec<Span>) {
+fn collect_logical_leaves_inner(
+    expr: &Expression,
+    fallback_span: Option<Span>,
+    pragmas: &PragmaMap,
+    record: &PreExpandedArrows,
+    spans: &mut Vec<Span>,
+) {
     if let Expression::ParenthesizedExpression(paren) = expr {
-        collect_logical_leaves_inner(&paren.expression, pragmas, spans);
+        collect_logical_leaves_inner(&paren.expression, fallback_span, pragmas, record, spans);
         return;
     }
-    if pragmas.get(expr.span().start) == Some(IgnoreType::Next) {
+    let raw_span = record.source_span(expr);
+    let span =
+        if is_synthetic_span(raw_span) { fallback_span.unwrap_or(raw_span) } else { raw_span };
+    if pragmas.get(span.start) == Some(IgnoreType::Next) {
         return;
     }
-    if let Expression::LogicalExpression(logical) = expr {
-        collect_logical_leaves_inner(&logical.left, pragmas, spans);
-        collect_logical_leaves_inner(&logical.right, pragmas, spans);
+    if let Expression::LogicalExpression(logical) = expr
+        && span == logical.span
+    {
+        let fallback = record.enum_logical_operands(logical.span);
+        collect_logical_leaves_inner(
+            &logical.left,
+            fallback.map(|(left, _)| left),
+            pragmas,
+            record,
+            spans,
+        );
+        collect_logical_leaves_inner(
+            &logical.right,
+            fallback.map(|(_, right)| right),
+            pragmas,
+            record,
+            spans,
+        );
     } else {
-        spans.push(expr.span());
+        spans.push(span);
     }
 }
 
@@ -185,26 +239,35 @@ fn wrap_logical_leaf<'a>(
 pub fn wrap_logical_leaves<'a>(
     expr: &mut LogicalExpression<'a>,
     state: &mut LogicalWrapState<'a>,
+    record: &PreExpandedArrows,
     ctx: &mut TraverseCtx<'a, CoverageState>,
 ) {
-    wrap_logical_operand(&mut expr.left, state, ctx);
-    wrap_logical_operand(&mut expr.right, state, ctx);
+    let fallback = record.enum_logical_operands(expr.span);
+    wrap_logical_operand(&mut expr.left, fallback.map(|(left, _)| left), state, record, ctx);
+    wrap_logical_operand(&mut expr.right, fallback.map(|(_, right)| right), state, record, ctx);
 }
 
 fn wrap_logical_operand<'a>(
     operand: &mut Expression<'a>,
+    fallback_span: Option<Span>,
     state: &mut LogicalWrapState<'a>,
+    record: &PreExpandedArrows,
     ctx: &mut TraverseCtx<'a, CoverageState>,
 ) {
     // Parens are transparent here, which is the AST shape Babel produces.
     if let Expression::ParenthesizedExpression(paren) = operand {
-        return wrap_logical_operand(&mut paren.expression, state, ctx);
+        return wrap_logical_operand(&mut paren.expression, fallback_span, state, record, ctx);
     }
-    if ctx.state.pragmas.get(operand.span().start) == Some(IgnoreType::Next) {
+    let raw_span = record.source_span(operand);
+    let span =
+        if is_synthetic_span(raw_span) { fallback_span.unwrap_or(raw_span) } else { raw_span };
+    if ctx.state.pragmas.get(span.start) == Some(IgnoreType::Next) {
         return;
     }
-    if let Expression::LogicalExpression(inner) = operand {
-        wrap_logical_leaves(inner, state, ctx);
+    if let Expression::LogicalExpression(inner) = operand
+        && span == inner.span
+    {
+        wrap_logical_leaves(inner, state, record, ctx);
     } else {
         wrap_logical_leaf(operand, state, ctx);
     }

@@ -139,7 +139,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
         if let Some(init) = &decl.init {
             let name = decl.id.get_binding_identifier().map(|id| id.name.to_string());
-            self.infer_name_for_value(init, name);
+            let value = lowered_namespace_export_rhs(init).unwrap_or(init);
+            self.infer_name_for_value(value, name);
         }
 
         // istanbul-lib-instrument's `coverVariableDeclarator` calls
@@ -147,6 +148,22 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // the init as `(++cov.s[N], init)` and a declarator without an init
         // (`let x;`) gets no statement counter.
         let Some(init) = decl.init.as_mut() else { return };
+        // The strip pass lowers `export const a = b` in a namespace to
+        // `const a = _N.a = b`. The counter goes to `b`, which is in the
+        // source. JavaScript gives no name to a function in a member
+        // assignment, so the wrap cannot remove a name.
+        if let Some(rhs) = lowered_namespace_export_rhs_mut(init) {
+            let wrapper = self.pre_expanded_arrows.type_wrapper(rhs.without_parentheses().span());
+            ctx.state.pragmas.consume_value(rhs, wrapper);
+            let value_span = self.pre_expanded_arrows.source_span(rhs);
+            if !is_synthetic_span(value_span)
+                && let Some(stmt_id) = self.add_statement(value_span)
+            {
+                let kind = CounterKind::stmt(self.cov_fn, stmt_id);
+                prepend_counter(rhs, kind, ctx);
+            }
+            return;
+        }
         // The sequence-expression wrap `(++s, fn)` defeats NamedEvaluation, so
         // `const foo = function () {}` would produce an unnamed function. For
         // those initializers the counter is hoisted to a sibling statement
@@ -164,11 +181,13 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Istanbul wraps the init with `replaceWith`, which moves its comments
         // to the wrapper. Only the hoisted counter leaves the init in place.
         if hoist_target_start.is_none() {
-            ctx.state.pragmas.consume_value(init);
+            let wrapper = self.pre_expanded_arrows.type_wrapper(init.without_parentheses().span());
+            ctx.state.pragmas.consume_value(init, wrapper);
         }
         // Babel drops parentheses from the AST, so istanbul records `x = (a, b)`
         // as `a, b`. Oxc keeps them as a node; every location strips them.
-        let init_span = init.without_parentheses().span();
+        // A TypeScript wrapper such as `x as T` is part of the location.
+        let init_span = self.pre_expanded_arrows.source_span(init);
         if is_synthetic_span(init_span) {
             return;
         }
@@ -272,6 +291,46 @@ pub fn is_container_statement(stmt: &Statement<'_>) -> bool {
             | Statement::TSExportAssignment(_)
             | Statement::TSNamespaceExportDeclaration(_)
     )
+}
+
+/// Return the right-hand side of a synthetic member assignment generated when
+/// the TypeScript strip pass lowers `export const a = b` inside a namespace to
+/// `const a = _N.a = b`.
+fn lowered_namespace_export_rhs<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    match expr {
+        Expression::AssignmentExpression(assignment)
+            if is_synthetic_span(assignment.span)
+                && assignment.operator == AssignmentOperator::Assign
+                && matches!(
+                    &assignment.left,
+                    AssignmentTarget::StaticMemberExpression(member)
+                        if is_synthetic_span(member.span)
+                ) =>
+        {
+            Some(&assignment.right)
+        }
+        _ => None,
+    }
+}
+
+/// Mutable variant of [`lowered_namespace_export_rhs`].
+fn lowered_namespace_export_rhs_mut<'a, 'b>(
+    expr: &'b mut Expression<'a>,
+) -> Option<&'b mut Expression<'a>> {
+    match expr {
+        Expression::AssignmentExpression(assignment)
+            if is_synthetic_span(assignment.span)
+                && assignment.operator == AssignmentOperator::Assign
+                && matches!(
+                    &assignment.left,
+                    AssignmentTarget::StaticMemberExpression(member)
+                        if is_synthetic_span(member.span)
+                ) =>
+        {
+            Some(&mut assignment.right)
+        }
+        _ => None,
+    }
 }
 
 /// Whether the statement can hold counted code, but is a type that istanbul
