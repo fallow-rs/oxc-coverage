@@ -40,8 +40,6 @@ use oxc_coverage_types::{FileCoverage, FnEntry};
 use crate::projection::relative_source_path;
 use crate::{NodeKind, ReportNode, Visitor, walk};
 
-const LINE_BREAKS: [char; 2] = ['\r', '\n'];
-
 /// Write an LCOV report to `out`. `root_dir` is used to relativize `SF:` paths.
 ///
 /// # Errors
@@ -86,7 +84,7 @@ fn write_file_record<W: io::Write>(
 fn source_path(file: &FileCoverage, node: &ReportNode, root_dir: &Path) -> String {
     let raw = if file.path.is_empty() { node.relative_path.as_str() } else { file.path.as_str() };
     // LCOV has no escape syntax, and a line break ends the record.
-    relative_source_path(raw, root_dir).cow_replace(LINE_BREAKS, "_").into_owned()
+    relative_source_path(raw, root_dir).cow_replace(&['\r', '\n'][..], "_").into_owned()
 }
 
 #[expect(
