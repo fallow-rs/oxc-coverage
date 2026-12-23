@@ -2914,7 +2914,23 @@ globalThis.__result = {
     inputMap,
     'file coverage keeps the input source map for the karma reporter',
   );
+  const optedOut = new KarmaInstrumenter({ produceSourceMap: true, embedInputSourceMap: false });
+  optedOut.instrumentSync('var q = 1;', 'built.js', inputMap);
+  assert.deepEqual(
+    optedOut.lastSourceMap().sources,
+    ['original.js'],
+    'karma-coverage replaces the map of the file, so the output map always composes the input map',
+  );
   console.log('  [PASS] karma adapter composes an input source map');
+}
+
+{
+  const instrumenter = createOxcInstrumenter();
+  instrumenter.instrumentSync('var a = 1;', 'a.js');
+  assert.deepEqual(instrumenter.lastSourceMap().sources, ['a.js']);
+  instrumenter.instrumentSync('/* istanbul ignore file */ var b = 1;', 'b.js');
+  assert.equal(instrumenter.lastSourceMap(), null, 'an ignored file has no source map');
+  console.log('  [PASS] lastSourceMap() does not return the map of an earlier file');
 }
 
 {
@@ -3178,11 +3194,17 @@ globalThis.__result = {
 // A source map can name its sources by path, by `sourceRoot`, and by file URL.
 {
   const module = join(tmpdir(), 'src', 'f.js');
-  const sources = (map) => JSON.parse(moduleSourceMap({ mappings: 'AAAA', ...map }, module)).sources;
+  const sources = (map, id = module) =>
+    JSON.parse(moduleSourceMap({ mappings: 'AAAA', ...map }, id)).sources;
   assert.deepEqual(sources({ sources: ['f.ts?x=1'] }), [join(tmpdir(), 'src', 'f.ts')]);
   assert.deepEqual(sources({ sources: ['f.ts'], sourceRoot: '../lib' }), [join(tmpdir(), 'lib', 'f.ts')]);
   const url = pathToFileURL(join(tmpdir(), 'a b.ts')).href;
   assert.deepEqual(sources({ sources: [url] }), [join(tmpdir(), 'a b.ts')]);
+  // The report leaves out a path that is not a file, so no source can have the
+  // query of the module id.
+  const withQuery = `${module}?vue&type=script&src=/other/f.js`;
+  assert.deepEqual(sources({ sources: ['f.ts'] }, withQuery), [join(tmpdir(), 'src', 'f.ts')]);
+  assert.deepEqual(sources({ sources: [null] }, withQuery), [module]);
   console.log('  [PASS] Vitest provider source map paths');
 }
 
