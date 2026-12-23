@@ -547,8 +547,12 @@ impl<'a> Visit<'a> for ImplicitAsyncSuspensionFinder {
 
 /// True when `expr` statically cannot evaluate to a `Promise` (or, when
 /// `is_async` is true, a thenable).
+///
+/// The check looks through TypeScript type syntax. An anonymous function in
+/// `return (() => {}) as T` must stay in the `return`: a variable gives its name
+/// to the function when a later step removes the type.
 fn cannot_be_promise(expr: &Expression<'_>, is_async: bool) -> bool {
-    match expr.without_parentheses() {
+    match expr.get_inner_expression() {
         Expression::NumericLiteral(_)
         | Expression::StringLiteral(_)
         | Expression::BooleanLiteral(_)
@@ -561,8 +565,10 @@ fn cannot_be_promise(expr: &Expression<'_>, is_async: bool) -> bool {
         | Expression::UpdateExpression(_)
         | Expression::ArrayExpression(_)
         | Expression::ArrowFunctionExpression(_)
-        | Expression::FunctionExpression(_)
-        | Expression::ClassExpression(_) => true,
+        | Expression::FunctionExpression(_) => true,
+        // A class with a static `then` method is a thenable. Only a class without
+        // a name takes the name of a variable.
+        Expression::ClassExpression(class) => !is_async || class.id.is_none(),
         // A plain object literal is never `instanceof Promise`, though it can
         // define a `then` method and act as a thenable in an `async` function.
         Expression::ObjectExpression(_) => !is_async,

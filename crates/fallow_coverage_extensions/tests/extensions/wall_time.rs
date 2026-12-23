@@ -1095,3 +1095,30 @@ fn keeps_a_function_declaration_of_an_if_arm_intact() {
         );
     }
 }
+
+/// An initializer gives the name of its variable to an anonymous function. The
+/// type syntax hides the function until a later step removes it.
+#[test]
+fn a_returned_function_with_type_syntax_does_not_move_to_a_variable() {
+    for value in ["(() => 1) as F", "(function () {}) satisfies F", "(class {})!", "<F>(() => 1)"] {
+        for keyword in ["function", "async function"] {
+            let source = format!("{keyword} f() {{ return {value}; }}");
+            let code = instrumented(&source, "wall_time.ts", &wall_time(1.0));
+            assert!(!code.contains("_r = "), "{source}\n{code}");
+        }
+    }
+}
+
+#[test]
+fn a_returned_class_with_a_static_then_method_measures_until_settlement() {
+    let source = "\
+async function f() {
+  return class C { static then(resolve) { setImmediate(() => { busy(25); resolve(1); }); } };
+}";
+    let options = wall_time(1.0);
+    let id = fn_id(source, "wall_time.js", &options, "f");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let data =
+        run_node(&code, &format!("if (await f() !== 1) throw new Error('value'); {PRINT_STORE}"));
+    assert_approx(data["wt"]["f"][&id]["totalMs"].as_f64().unwrap(), 25.0, "f total");
+}
