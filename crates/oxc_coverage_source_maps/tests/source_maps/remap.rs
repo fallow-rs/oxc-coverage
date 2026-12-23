@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage, remap_coverage_map};
+use oxc_coverage_source_maps::{
+    PositionRemapper, RemapOptions, SourceMapStore, SourceMaps, remap_coverage, remap_coverage_map,
+};
 use oxc_coverage_types::{Location, Position};
 
 use crate::fixtures::{
@@ -228,4 +230,29 @@ fn equal_dot_sources_of_two_directories_stay_separate_files() {
     }
     let out = remap_coverage_map(&coverage_map, SourceMaps::Embedded, RemapOptions::new());
     assert_eq!(out.keys().collect::<Vec<_>>(), ["/r/a/src/i.ts", "/r/b/src/i.ts"]);
+}
+
+#[test]
+fn source_maps_with_unusable_names_still_remap() {
+    // `@jridgewell/trace-mapping` reads each of these maps. The remap does not
+    // use the names.
+    for (names, mappings) in [("[]", "AAEAA"), ("null", "AAEA"), ("[null]", "AAEAA")] {
+        let json = format!(
+            r#"{{"version":3,"sources":["{SRC_PATH}"],"names":{names},"mappings":"{mappings}"}}"#
+        );
+        let map: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let mut store = SourceMapStore::new();
+        store.add_map_json("intermediate.js", &json);
+        let embedded = full_shape_file_coverage(Some(map));
+        let bare = full_shape_file_coverage(None);
+        for (coverage, source_maps) in
+            [(&embedded, SourceMaps::Embedded), (&bare, SourceMaps::Store(&store))]
+        {
+            let remapped = remap_coverage(coverage, source_maps, RemapOptions::new())
+                .unwrap_or_else(|| panic!("names {names} must not reject the map"));
+            assert_eq!(remapped.path, SRC_PATH);
+            assert_eq!(remapped.statement_map["0"].start.line, 3, "names {names}");
+        }
+        assert!(PositionRemapper::from_json(&json).is_some(), "names {names}");
+    }
 }

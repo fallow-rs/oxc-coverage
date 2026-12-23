@@ -1,11 +1,24 @@
-//! Resolution of a source map's `sources` entries to coverage file paths.
+//! Reading a source map, and resolution of its `sources` entries to coverage
+//! file paths.
 
 use std::collections::BTreeSet;
 
-use srcmap_sourcemap::SourceMap;
+use srcmap_sourcemap::{OutOfRangeNames, ParseOptions, SourceMap};
 
 /// Separators of a POSIX path, a URL, and a Windows path.
 const SEPARATORS: [char; 2] = ['/', '\\'];
+
+/// Parse source map JSON. Returns `None` when the map is not usable.
+///
+/// A map with `null` as `names` or as a name, or with a name index that is out of
+/// range, stays usable, as in `@jridgewell/trace-mapping`. Coverage does not read
+/// the names, and a rejected map would leave the file without its original
+/// positions.
+pub fn parse_source_map(json: &str) -> Option<SourceMap> {
+    let options =
+        ParseOptions { out_of_range_names: OutOfRangeNames::Unnamed, lenient_names: true };
+    SourceMap::from_json_with_options(json, &options).ok()
+}
 
 /// Whether at least one `sources` entry resolves to a coverage path.
 pub fn has_resolved_source(sm: &SourceMap) -> bool {
