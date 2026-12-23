@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798010152158,
+  "lastUpdate": 1798023742722,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "0784209c4050414a53affacde225bb34e8fe6aa8",
-          "message": "chore: release v0.10.2",
-          "timestamp": "2026-07-14T15:31:39+02:00",
-          "tree_id": "d9bd159a7fe889a962d27835f695179df1d26b8e",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/0784209c4050414a53affacde225bb34e8fe6aa8"
-        },
-        "date": 1784036622073,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 91714264,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3044,6 +3015,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/16de88ecb782f91b6f8739e89ec1bec6877e754d"
         },
         "date": 1798010151397,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 111819056,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43235808,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 48751624,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "858305b195e19464abe0a3e6b931784246006cd1",
+          "message": "fix(napi): install the threaded WASI package on each host (#437)\n\n* fix(scripts): keep source directories in prepare-package-surface\n\nThe npm manifest lists the source directory `vitest-provider` in `files`.\nThe restore step ran `rm -f` on each entry, so it failed on the directory.\nThe step now skips directories, because the build does not write them.\nThe self-test fixture now contains the directory.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(napi): install the threaded WASI package on each host\n\n`napi pre-publish` wrote `cpu: [\"wasm32\"]` to the manifest of\n`@oxc-coverage-instrument/binding-wasm32-wasi`. npm then skipped the package\non ordinary hosts. The browser entry and the Node.js WASI fallback import\nthat package, so both failed.\n\n`napi.wasm.cpu: false` keeps the field out of the published manifest. The\npackage surface check rejects a WASI package that has a `cpu`, `os`, or\n`libc` field. The release workflow runs this check after `napi pre-publish`.\n\nCloses #407\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(scripts): report a build output that became a directory\n\nThe restore step now fails when a directory replaced a file of the snapshot.\nThe script then keeps the recovery snapshot. The README states the Node.js\nversions that the WASI packages require.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T10:58:14Z",
+          "tree_id": "95dcbd464320a14461923bacbbe3c3956e96ee91",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/858305b195e19464abe0a3e6b931784246006cd1"
+        },
+        "date": 1798023741957,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
