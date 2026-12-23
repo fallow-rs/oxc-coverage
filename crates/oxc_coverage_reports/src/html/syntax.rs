@@ -10,9 +10,10 @@
 //! finer grain.
 //!
 //! Scope state is carried across lines via a shared
-//! [`syntect::parsing::ScopeStack`], so multi-line strings, block
-//! comments, and template literals colour their continuation lines
-//! correctly.
+//! [`syntect::parsing::ScopeStack`]. Each line opens a span for every scope
+//! that is still active and closes all its spans, because each line has its own
+//! table cell. So multi-line strings, block comments, and template literals
+//! colour their continuation lines correctly.
 //!
 //! The `SyntaxSet` is built on first use and cached behind a
 //! [`std::sync::OnceLock`]; subsequent calls share the bundled
@@ -24,7 +25,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use syntect::html::{ClassStyle, line_tokens_to_classed_spans};
-use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
+use syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
 /// Prefix applied to every emitted token class. Keeps the syntax-token
@@ -59,18 +60,23 @@ pub(super) fn token_lines(source: &str, file_path: &Path) -> Option<Vec<String>>
     let mut out: Vec<String> = Vec::new();
 
     for line in LinesWithEndings::from(source) {
+        let mut html = open_spans(&scope_stack);
         // `line_tokens_to_classed_spans` mutates `scope_stack` to the
         // post-line state, which is what carries a multi-line string or
         // block comment into its continuation lines.
         let ops = parse_state
             .parse_line(line, syntaxes)
             .expect("syntect line parsing should succeed on valid UTF-8");
-        let (mut html, _delta) =
+        let (mut tokens, _delta) =
             line_tokens_to_classed_spans(line, ops.as_slice(), CLASS_STYLE, &mut scope_stack)
                 .expect("syntect span emission should succeed on valid UTF-8");
-        if html.ends_with('\n') {
-            html.pop();
+        // A line comment includes its newline, so the newline can be before a
+        // closing tag.
+        if let Some(newline) = tokens.rfind('\n') {
+            tokens.remove(newline);
         }
+        html.push_str(&tokens);
+        html.push_str(&"</span>".repeat(scope_stack.len()));
         out.push(html);
     }
 
@@ -81,6 +87,15 @@ pub(super) fn token_lines(source: &str, file_path: &Path) -> Option<Vec<String>>
         out.push(String::new());
     }
     Some(out)
+}
+
+/// One open span for each scope of `stack`, from the outermost scope inwards.
+fn open_spans(stack: &ScopeStack) -> String {
+    let pushes: Vec<(usize, ScopeStackOp)> =
+        stack.as_slice().iter().map(|&scope| (0, ScopeStackOp::Push(scope))).collect();
+    line_tokens_to_classed_spans("", &pushes, CLASS_STYLE, &mut ScopeStack::new())
+        .expect("a push on a scope stack cannot fail")
+        .0
 }
 
 #[cfg(test)]
@@ -99,16 +114,16 @@ mod tests {
     }
 
     #[test]
-    fn multi_line_string_carries_scope_state() {
-        // A template literal opened on line 1 stays in string scope on line
-        // 2, which only holds if the `ScopeStack` carries across lines.
-        let src = "const s = `line1\nline2`;\n";
-        let lines = token_lines(src, Path::new("a.ts")).unwrap();
-        assert!(lines[0].contains("stok-string"), "line 1 string scope missing: {}", lines[0]);
-        assert!(
-            lines[1].contains("stok-string"),
-            "line 2 should continue string scope: {}",
-            lines[1]
-        );
+    fn a_token_over_several_lines_has_its_class_on_each_line() {
+        let source = "/*\n * doc\n */ // end\nconst s = `x\n  mid\nend`;\n";
+        let lines = token_lines(source, Path::new("a.ts")).unwrap();
+        for (line, class) in [(1, "stok-comment stok-block"), (4, "stok-string stok-template")] {
+            assert!(lines[line].contains(class), "no {class} on line {}: {lines:?}", line + 1);
+        }
+        // Each line goes into its own table cell, so it closes what it opens.
+        for line in &lines {
+            assert!(!line.contains('\n'), "{line}");
+            assert_eq!(line.matches("<span").count(), line.matches("</span>").count(), "{line}");
+        }
     }
 }
