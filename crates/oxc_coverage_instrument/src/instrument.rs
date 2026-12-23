@@ -287,8 +287,8 @@ pub struct InstrumentResult {
     /// Output source map JSON string (only present if `InstrumentOptions::source_map` is true).
     pub source_map: Option<String>,
     /// Unhandled pragma comments found during instrumentation.
-    /// Contains `/* istanbul ignore ... */` and `/* v8 ignore ... */` comments
-    /// that were not processed. Callers should decide whether to warn or error.
+    /// Contains `istanbul ignore`, `v8 ignore`, and `c8 ignore` comments that
+    /// the instrumenter did not process. Callers should decide whether to warn or error.
     pub unhandled_pragmas: Vec<UnhandledPragma>,
 }
 

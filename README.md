@@ -9,8 +9,8 @@
 
 Faster Istanbul coverage for JavaScript and TypeScript. It replaces the step
 of Istanbul coverage that inserts the coverage counters into your code, with
-Rust code built on the [Oxc](https://oxc.rs) parser. The coverage numbers stay
-the same.
+Rust code built on the [Oxc](https://oxc.rs) parser. With
+`compat: 'istanbul'`, the coverage numbers stay the same.
 
 > **Unofficial.** This is an independent community project that builds on Oxc
 > crates. It is not part of, affiliated with, or endorsed by the Oxc project.
@@ -61,9 +61,9 @@ runtime. Your branch percentage can then change, so check your branch
 thresholds (see [More detail with the default profile](#more-detail-with-the-default-profile)).
 
 **5. Optional: use the complete coverage provider.** With Vitest 5.1 or newer,
-this package can also merge and remap the coverage and write most reports in
-Rust. It replaces `@vitest/coverage-istanbul`, and the coverage numbers stay the
-same:
+this package can also merge and remap the coverage and write some of the reports
+in Rust. It replaces `@vitest/coverage-istanbul`, and the coverage numbers stay
+the same:
 
 ```bash
 npm install -D oxc-coverage-instrument @vitest/istanbul-lib-coverage @vitest/istanbul-lib-report
@@ -219,9 +219,12 @@ your code ─► 1 Instrument ─► tests run ─► 2 Coverage data ─► 3 R
 
 With the `instrumenter` option above, Vitest uses part 1 only, and does steps 2
 to 5 with its own Istanbul packages. With the
-[coverage provider](#use-it-with-vitest), Vitest uses parts 1 to 5, or parts 2
-to 6 for V8 coverage. You can also use each part in your own scripts, for
-example in a CI step that writes the reports, and in tools that you build.
+[coverage provider](#use-it-with-vitest), Vitest uses parts 1 to 3, or parts 2,
+3, and 6 for V8 coverage. The provider also uses part 5 for some of the reports.
+The threshold check and the other reports use the JavaScript packages of Vitest,
+and `json` is a direct copy of the coverage data. You can also use each part in
+your own scripts, for example in a CI step that writes the reports, and in tools
+that you build.
 
 | Part | What it does | npm function | Rust crate | Replaces |
 |:--|:--|:--|:--|:--|
@@ -233,7 +236,8 @@ example in a CI step that writes the reports, and in tools that you build.
 | 6. V8 conversion | Turns the coverage that V8 records into the format of part 2. | `v8ToIstanbul()`, `mergeV8Functions()` | [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `ast-v8-to-istanbul`; more detail than `v8-to-istanbul` |
 
 All npm functions are in the `oxc-coverage-instrument` package. They take and
-return the coverage data as a JSON string.
+return the coverage data as a JSON string. `summarizeCoverage()` and
+`writeHtmlReport()` return the metrics as an object.
 
 In the snippets below, `coverageJson` is a coverage map: one entry per file,
 keyed by the file path. Vitest writes it to `coverage/coverage-final.json` when
@@ -313,8 +317,8 @@ headless Chrome and compares the `coverage-final.json` files.
 `stripTypescript: true` removes the TypeScript types. Without it, the output
 keeps the types, and plain Node.js cannot run it. JSX stays JSX either way, so
 compile it after this step. The Vitest adapter strips the types for you. The
-[npm package README](crates/oxc_coverage_instrument_napi/README.md) lists all
-options.
+type declarations of the npm package list all options: `index.d.ts` for
+`instrument()`, and `vitest.d.ts` for the Vitest adapter.
 
 ### 2. Coverage data
 
@@ -505,8 +509,10 @@ Vitest maintains forks of the Istanbul packages in
 [`vitest-dev/istanbuljs`](https://github.com/vitest-dev/istanbuljs).
 `@vitest/istanbul-lib-instrument` keeps the Istanbul API and replaces Babel
 with the Oxc parser of `rolldown` and with `magic-string`. The forks of the
-other packages are JavaScript ports of the Istanbul packages. This project
-replaces all of them with Rust code behind a native or WebAssembly binding.
+other packages are JavaScript ports of the Istanbul packages. This project does
+the same steps with Rust code behind a native or WebAssembly binding. It writes
+only a part of the report formats, and its Vitest coverage provider still uses
+two of the Vitest packages.
 
 The instrumenter is checked against `istanbul-lib-instrument` on a shared
 fixture corpus. The Rust tests compare the counts, and a CI check compares the
@@ -639,26 +645,28 @@ node scripts/replacement-benchmarks.mjs --runs=15
 - [`oxc_coverage_transform`](crates/oxc_coverage_transform/README.md) is the
   coverage AST pass alone, for a bundler or a test runner that owns the parser
   and the printer.
-- [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) replaces
-  `istanbul-lib-coverage`.
+- [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) replaces the data
+  model and the merge of `istanbul-lib-coverage`.
 - [`oxc_coverage_source_maps`](crates/oxc_coverage_source_maps/README.md)
   replaces `istanbul-lib-source-maps`.
 - [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) replaces
-  `v8-to-istanbul`.
+  `ast-v8-to-istanbul` and `v8-to-istanbul`.
 - [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) replaces
   `istanbul-lib-report` and provides a selected set of
   `istanbul-reports`-compatible formats.
 - [`fallow_coverage_extensions`](crates/fallow_coverage_extensions/README.md)
   adds the Fallow extensions to the instrumenter.
-- `examples/` carries runnable projects for Vitest with TypeScript, Node with
-  WebAssembly, and Cloudflare Workers.
+- [`examples/`](examples/) has runnable projects for Vitest, monocart, Karma,
+  Storybook, Jest and nyc, Node.js with WebAssembly, and Cloudflare Workers.
 
 ## Compatibility
 
 - Rust 1.97 or newer, 2024 edition
 - Oxc 0.158.x
 - Istanbul `coverage-final.json` v3 or newer
-- Node.js 18 or newer, through napi-rs
+- Node.js 18 or newer for the native bindings, through napi-rs. CI tests
+  Node.js 22, 24, and 26. The WebAssembly packages need Node.js 20.19, 22.13, or
+  23.5 and later.
 
 ## Related projects
 

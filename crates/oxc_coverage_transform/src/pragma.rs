@@ -1,7 +1,7 @@
-//! Istanbul/v8 coverage pragma comment handling.
+//! Coverage pragma comment handling.
 //!
-//! Scans AST comments for `istanbul ignore` and `v8 ignore` directives,
-//! building a lookup table that the coverage transform uses to skip
+//! Scans AST comments for `istanbul ignore`, `v8 ignore`, and `c8 ignore`
+//! directives, building a lookup table that the coverage transform uses to skip
 //! instrumentation for specific nodes.
 
 use std::collections::{BTreeMap, BTreeSet};

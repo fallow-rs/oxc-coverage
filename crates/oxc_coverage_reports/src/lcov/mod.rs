@@ -9,7 +9,7 @@
 //!
 //! - `SF:` paths are relative to a caller-supplied `root_dir` (the `--root` CLI
 //!   flag, defaulting to the cwd). Absolute paths break Codecov self-hosted
-//!   runners and the GitLab MR widget; consumers expect repo-relative paths.
+//!   runners; consumers expect repo-relative paths.
 //! - `BRDA:<line>,<block>,<branch>,<taken>` sets `<block>` from the
 //!   [`BranchEntry`][be] map key (the istanbul branch ID), not the line number.
 //!   Putting every arm in `block=0` makes Codecov merge branches across

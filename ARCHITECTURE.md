@@ -43,7 +43,8 @@ the Oxc AST, semantic and traverse crates only.
 - `insert_coverage_setup` inserts the coverage function and its helpers at the
   start of the program body, after the hashbang and the directives. The
   coverage object is one template literal that `JSON.parse` reads, so the size
-  of the setup AST does not grow with the number of counters.
+  of the setup AST does not grow with the number of counters. A program that
+  declares its own `JSON` normally gets an object literal instead.
   The setup reads host globals such as `globalThis`. It does not read a name
   that a root binding of the program makes unusable at that time.
 
@@ -94,9 +95,9 @@ reporter; the reporting crate implements the formats named below.
 | Crate | Replaces |
 |:------|:---------|
 | [`oxc_coverage_instrument`](crates/oxc_coverage_instrument/README.md) | `istanbul-lib-instrument` |
-| [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) | `istanbul-lib-coverage` (data model) |
+| [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) | `istanbul-lib-coverage` (data model and merge) |
 | [`oxc_coverage_source_maps`](crates/oxc_coverage_source_maps/README.md) | `istanbul-lib-source-maps` |
-| [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `v8-to-istanbul` |
+| [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `ast-v8-to-istanbul`, `v8-to-istanbul` |
 | [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) | `istanbul-lib-report`, `istanbul-reports` (partial) |
 
 [`oxc_coverage_transform`](crates/oxc_coverage_transform/README.md) is the
@@ -154,7 +155,7 @@ the serde representation that has to round-trip `coverage-final.json` unchanged.
 The other crates consume those types rather than defining their own.
 
 `oxc_coverage_v8` is a second entry point into the same model: instead of
-instrumenting source, it fills the hit-count vectors of a `FileCoverage` from V8
+instrumenting source, it fills the hit-count maps of a `FileCoverage` from V8
 inspector ranges, so V8-collected data joins the pipeline at the same place
 runtime-collected `__coverage__` does.
 
@@ -221,8 +222,9 @@ Four rules keep the boundary.
    not depend on `oxc_coverage_reports`, and neither does
    `fallow_coverage_extensions`, so a user of the extensions does not build a
    reporter. `oxc_coverage_reports` has no default feature. Its `html` feature
-   adds the HTML reporter and the use of `oxc_coverage_source_maps`. Its `highlight` feature adds the syntax
-   highlighter to that reporter. The wall-time view of the HTML reporter has no
+   adds the HTML reporter and the use of `oxc_coverage_source_maps`. Its
+   `highlight` feature adds the syntax highlighter to that reporter. The
+   wall-time view of the HTML reporter has no
    gate of its own: each build with the `html` feature contains it.
 4. **The data model has no gate.** `FileCoverage::x_fallow_function_map` and
    `FunctionIdentity` are always in `oxc_coverage_types`. The field has no
@@ -341,5 +343,13 @@ line when you change them.
 inside SWC's plugin sandbox, so its numbers include WASM and serialization
 overhead at every AST boundary rather than measuring native Rust.
 
-CodSpeed runs the Rust benchmarks under `crates/*/benches/` on every push to
-`main` and every pull request that touches `crates/` or a workspace manifest.
+CodSpeed runs the Rust benchmarks under `crates/*/benches/` on pull requests to
+`main` and on pushes to `main`. Such a run starts only when the change touches one
+of these paths:
+
+- `crates/`
+- `Cargo.toml` or `Cargo.lock` of the workspace
+- `rust-toolchain.toml`
+- `.github/workflows/bench.yml` or `.github/actions/setup-rust/`
+
+A maintainer can also start the workflow by hand.

@@ -18,9 +18,10 @@ helper scripts.
 
 ## Git hooks
 
-The hooks under `.githooks/` mirror the CI jobs that block a merge.
+The hooks under `.githooks/` run a fast part of the CI checks.
 
-- `pre-push` runs `./scripts/check.sh pre-push`.
+- `pre-push` runs `./scripts/check.sh pre-push`: the format check, clippy, and
+  `typos`.
 - `commit-msg` lints the message against the Conventional Commits rules. It
   skips itself when commitlint is not installed, so a Rust-only contributor is
   never blocked on a Node toolchain.
@@ -144,13 +145,12 @@ the job. Then use a new version.
 
 ### First publish of a crate
 
-crates.io trusted publishing cannot create a crate. `oxc_coverage_transform` is
-not on crates.io. A maintainer does these steps one time, before step 4 of the
-release:
+crates.io trusted publishing cannot create a crate. For each new publishable
+crate, a maintainer does these steps one time, before step 4 of the release:
 
 1. Check out the release commit. A publish from another commit can fail the
    comparison in the workflow.
-2. Run `cargo publish -p oxc_coverage_transform` with a crates.io API token.
+2. Run `cargo publish -p <crate>` with a crates.io API token.
 3. Register the trusted publisher in the crates.io settings of the crate:
    - repository: `fallow-rs/oxc-coverage`
    - workflow: `release-npm.yml`

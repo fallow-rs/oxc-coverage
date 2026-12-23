@@ -18,9 +18,10 @@ reports that a CI system reads, and fails the run under a coverage threshold.
 - `rootDir` makes the paths in `lcov` and `cobertura` relative to the
   repository, which most CI services expect.
 
-In this example the `lcov` and `cobertura` reporters are 2.5x to 2.6x faster
-than `istanbul-reports`. See the benchmarks in the root README. The `html` report
-shows the source code without syntax colors.
+On five library builds, the `lcov` and `cobertura` reporters are 2.5x to 2.6x
+faster than `istanbul-reports`. See the
+[benchmarks](../../README.md#benchmarks-per-component) in the root README. The
+`html` report shows the source code without syntax colors.
 
 ## Run
 
