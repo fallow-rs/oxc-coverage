@@ -236,22 +236,22 @@ struct CoverageContext<'a> {
 }
 
 impl CoverageContext<'_> {
-    /// The count of the statement at `[start, end)`: the count of the smallest
-    /// range that contains its start.
+    /// The range that counts the runs of the statement or expression at
+    /// `[start, end)`: the smallest range that contains its start.
     ///
     /// After a `throw`, `return`, `break` or `continue` in a nested block, V8
     /// starts a new range that ends before the end of the function. It can end
     /// inside the statement, for example before the last arm of
     /// `return a ? b : c`, so no range has to contain the whole statement.
     ///
-    /// A function that starts with the statement and ends in it is the value
-    /// of the statement, as in `const f = () => 1`. Its count is the number of
-    /// calls, not the number of times that the statement ran.
+    /// A function that starts with the code and ends in it is a value, as in
+    /// `const f = () => 1` or `function () {} || g`. Its count is the number of
+    /// calls, not the number of times that the code ran.
     ///
     /// The range of the script is not a value: a script can be one statement.
     /// V8 leaves out the script record when the script did not run after the
-    /// last reset of the counters. A statement with no other range then gets 0.
-    fn count_for_statement(&self, start: u32, end: u32) -> u32 {
+    /// last reset of the counters. Code with no other range then has no range.
+    fn container_at_start(&self, start: u32, end: u32) -> Option<CoverageRangeWithMode> {
         // An empty span is in a range that ends at the span.
         let head_end = end.min(start.saturating_add(1));
         self.narrowest_container(start, |entry| {
@@ -269,7 +269,6 @@ impl CoverageContext<'_> {
                     .initializer
                     .is_none_or(|initializer| self.initializer_runs(initializer, range, start, end))
         })
-        .map_or(0, |entry| entry.range.count)
     }
 
     /// The count of the function with the given body.
@@ -532,13 +531,16 @@ impl CoverageContext<'_> {
 ///   the count of that range.
 /// - The first operand of a `binary-expr` runs each time the expression does. It
 ///   gets the count of the smallest range that contains the start of the
-///   expression, and 0 in a statement that never ran.
+///   operand, and 0 in a statement that never ran. A function that is the
+///   operand does not count, and neither does a statement around the function
+///   that contains the expression.
 /// - An `if` body, a `switch` case, a later `binary-expr` operand and a
 ///   `default-arg` value get the count of the smallest range that contains the
 ///   arm.
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
-/// count of its function, not the number of calls that used the default. When
+/// count of its function, not the number of calls that used the default. The
+/// first operand of a `binary-expr` in a default value has the same limit. When
 /// the default value is itself a function, the arm gets the number of calls of
 /// that function. An
 /// `optional-chain` arm with no range gets 0. V8 has no range for the right
@@ -663,7 +665,9 @@ fn apply_statement_counts(
     let mut statements = Vec::with_capacity(file_coverage.statement_map.len());
     for (id, loc) in &file_coverage.statement_map {
         let (start_offset, end_offset) = context.location_utf16_span(loc);
-        let count = context.count_for_statement(start_offset, end_offset);
+        let count = context
+            .container_at_start(start_offset, end_offset)
+            .map_or(0, |entry| entry.range.count);
         if let Some(slot) = file_coverage.s.get_mut(id) {
             *slot = count;
         }
@@ -751,20 +755,28 @@ fn apply_branch_counts(
             // expression does, so V8 has no range for it: a range there is one
             // of its parts, such as an optional chain.
             if arm_idx == 0 && matches!(mode, ArmMatch::Operand) {
-                let (start, _) = context.location_utf16_span(&branch_entry.loc);
-                let at_start = context
-                    .smallest_block_range_count(start, start.saturating_add(1), false)
-                    .unwrap_or(0);
+                // A pragma can remove the first operand. This arm is then a later
+                // operand, and its own range contains its start.
+                let (start, end) = context.location_utf16_span(loc);
+                let container =
+                    context.container_at_start(start, end).filter(|entry| entry.is_block_coverage);
                 // The expression does not run more often than a statement
-                // around it that never ran.
-                let never_ran = at_start > 0
-                    && statement_index.as_ref().is_some_and(|index| {
-                        // Not a statement that ends there, as in `if (a)b();c||d`.
-                        index
-                            .narrowest_containing(start, |id| statements[id].end_offset > start)
-                            .is_some_and(|id| statements[id].count == 0)
-                    });
-                counts.push(Some(if never_ran { 0 } else { at_start }));
+                // around it that never ran. A range that starts in the
+                // statement is an exception: it can be a function that runs
+                // after a reset of the counters, when the statement does not.
+                let ran = container.map(|entry| entry.range).filter(|range| {
+                    range.count > 0
+                        && !statement_index.as_ref().is_some_and(|index| {
+                            // Not a statement that ends there, as in `if (a)b();c||d`.
+                            index
+                                .narrowest_containing(start, |id| statements[id].end_offset > start)
+                                .is_some_and(|id| {
+                                    statements[id].count == 0
+                                        && range.start_offset < statements[id].start_offset
+                                })
+                        })
+                });
+                counts.push(Some(ran.map_or(0, |range| range.count)));
                 continue;
             }
             let count =
