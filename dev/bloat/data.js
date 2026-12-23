@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798055716575,
+  "lastUpdate": 1798055953639,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bartwaardenburg@gmail.com",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "2f635f4e3baaa44c67c50e06debb373767c744ce",
-          "message": "chore: release v0.14.0\n\nRelease v0.14.0.",
-          "timestamp": "2026-10-15T11:07:58+02:00",
-          "tree_id": "7ba71de7ec023abb7b4ad08fd086462c28908286",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/2f635f4e3baaa44c67c50e06debb373767c744ce"
-        },
-        "date": 1792055455108,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 97438928,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3329,6 +3300,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 51078224,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "78af5cf78bd9587b70114ef04c67f4ffcf42cfa5",
+          "message": "fix(transform): read an ignore comment with the whitespace of JavaScript (#490)\n\nIstanbul reads an ignore comment with `\\s`, and Babel skips the\nwhitespace of JavaScript between the comment and the next token. The\ntransform used the whitespace of Rust. That set does not have the byte\norder mark U+FEFF, and it has U+0085, which JavaScript does not have.\n\nA build that joins files can put a byte order mark after a comment. The\ncomment then had no effect:\n\n    /* istanbul ignore next */<U+FEFF>function f() {}\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T20:55:29+01:00",
+          "tree_id": "cd7065613669363c253e8c60a645971f956b3235",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/78af5cf78bd9587b70114ef04c67f4ffcf42cfa5"
+        },
+        "date": 1798055952760,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 115532440,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45314096,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 51062432,
             "unit": "bytes"
           }
         ]
