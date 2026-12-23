@@ -407,7 +407,11 @@ mod markup {
         let out_dir = dir.path().join("html");
         write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
         let detail = fs::read_to_string(out_dir.join("a.js.html")).unwrap();
-        assert!(detail.contains("stok-"), "expected syntect token spans in detail page:\n{detail}");
+        assert_eq!(
+            detail.contains("stok-"),
+            cfg!(feature = "highlight"),
+            "only the `highlight` feature adds token spans:\n{detail}",
+        );
         assert!(detail.contains("line partial"), "partial branch row class missing:\n{detail}");
         assert!(detail.contains("branch-arm--hit"), "hit arm marker missing:\n{detail}");
         assert!(detail.contains("true=12"), "true-arm count missing:\n{detail}");
@@ -417,6 +421,29 @@ mod markup {
             detail.contains("true arm hit 12 times, false arm missed 0 times"),
             "aria label should expose branch-arm detail:\n{detail}",
         );
+    }
+
+    /// The escaped source text and the line count of a page without token spans.
+    #[cfg(not(feature = "highlight"))]
+    #[test]
+    fn source_without_highlight_is_escaped_text_with_one_row_per_line() {
+        let dir = tempfile::TempDir::new().unwrap();
+        fs::write(dir.path().join("a.js"), "if (x < 1 && y) z = \"it's\";\n</pre><script>\n")
+            .unwrap();
+        let map = parse_coverage_map(DAMAGED_BRANCH).unwrap();
+        let out_dir = dir.path().join("html");
+        write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
+        let detail = fs::read_to_string(out_dir.join("a.js.html")).unwrap();
+        let cells: Vec<&str> = detail
+            .split("<td class=\"src\"><pre>")
+            .skip(1)
+            .map(|cell| cell.split("</pre>").next().unwrap())
+            .collect();
+        assert_eq!(
+            cells,
+            ["if (x &lt; 1 &amp;&amp; y) z = \"it's\";", "&lt;/pre&gt;&lt;script&gt;", ""],
+        );
+        assert!(detail.contains("<tr class=\"line partial\" id=\"L1\""), "got:\n{detail}");
     }
 
     #[test]

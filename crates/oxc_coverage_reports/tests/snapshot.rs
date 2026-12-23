@@ -6,8 +6,7 @@
 mod common;
 
 use common::TWO_FILE_MAP;
-use oxc_coverage_report::summarize;
-use oxc_coverage_reports::{Format, cobertura, json_summary, lcov};
+use oxc_coverage_reports::{Format, cobertura, json_summary, lcov, summarize};
 use oxc_coverage_types::parse_coverage_map;
 use std::path::Path;
 

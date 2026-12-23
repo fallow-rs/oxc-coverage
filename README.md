@@ -228,7 +228,7 @@ example in a CI step that writes the reports, and in tools that you build.
 | 1. Instrument | Adds a counter to each statement, function, and branch. | `instrument()`, `createOxcInstrumenter()`, `oxc-coverage-instrument/babel` | [`oxc_coverage_instrument`](crates/oxc_coverage_instrument/README.md) | `istanbul-lib-instrument`, `babel-plugin-istanbul`, `swc-plugin-coverage-instrument` |
 | 2. Coverage data | Sets the format of the counts: `coverage-final.json`. | plain JSON, `mergeCoverageMaps()` | [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) | the data model and the merge of `istanbul-lib-coverage` |
 | 3. Remap | Moves the positions from the built JavaScript back to your source files. | `remapCoverageMap()` | [`oxc_coverage_source_maps`](crates/oxc_coverage_source_maps/README.md) | `istanbul-lib-source-maps` |
-| 4. Summary | Calculates the totals and the percentages, per file and for the project. | `summarizeCoverage()` | [`oxc_coverage_report`](crates/oxc_coverage_report/README.md) | the summaries of `istanbul-lib-coverage` and `istanbul-lib-report` |
+| 4. Summary | Calculates the totals and the percentages, per file and for the project. | `summarizeCoverage()` | [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) | the summaries of `istanbul-lib-coverage` and `istanbul-lib-report` |
 | 5. Reports | Writes `text`, `lcov`, `cobertura`, `html`, and other formats. | `createReport()`, `writeHtmlReport()` | [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) | a part of `istanbul-reports` |
 | 6. V8 conversion | Turns the coverage that V8 records into the format of part 2. | `v8ToIstanbul()`, `mergeV8Functions()` | [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `ast-v8-to-istanbul`; more detail than `v8-to-istanbul` |
 
@@ -637,10 +637,9 @@ node scripts/replacement-benchmarks.mjs --runs=15
   replaces `istanbul-lib-source-maps`.
 - [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) replaces
   `v8-to-istanbul`.
-- [`oxc_coverage_report`](crates/oxc_coverage_report/README.md) replaces
-  `istanbul-lib-report`, and
-  [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) provides a
-  selected set of `istanbul-reports`-compatible formats.
+- [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) replaces
+  `istanbul-lib-report` and provides a selected set of
+  `istanbul-reports`-compatible formats.
 - `examples/` carries runnable projects for Vitest with TypeScript, Node with
   WebAssembly, and Cloudflare Workers.
 

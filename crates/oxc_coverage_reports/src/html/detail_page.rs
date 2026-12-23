@@ -1,4 +1,4 @@
-//! File detail page: the highlighted source view with its per-line hit
+//! File detail page: the source view with its per-line hit
 //! gutter, branch notes, and the notice shown when the source file
 //! cannot be read from disk.
 
@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use oxc_coverage_report::ReportNode;
 use oxc_coverage_types::FileCoverage;
 
 use super::RenderContext;
@@ -14,6 +13,7 @@ use super::highlight;
 use super::line_coverage::{BranchSummary, compute_branched_lines, compute_fn_lines};
 use super::page::{PageInput, SummaryHeaderInput, render_page, render_summary_header};
 use super::wall_time::render_file_section;
+use crate::ReportNode;
 use crate::escape::html_text;
 use crate::projection::line_hits;
 
@@ -76,9 +76,9 @@ fn render_detail_source(
     let mut out = String::new();
     match source {
         Ok(text) => {
-            let highlighted = highlight::highlight_lines(&text, Path::new(coverage_path));
+            let source_lines = highlight::highlight_lines(&text, Path::new(coverage_path));
             out.push_str("      <table class=\"source\">\n");
-            out.push_str(&render_source_table(&highlighted, line_hits, branched_lines, fn_lines));
+            out.push_str(&render_source_table(&source_lines, line_hits, branched_lines, fn_lines));
             out.push_str("      </table>\n");
         }
         Err(missing) => {
@@ -115,8 +115,8 @@ fn render_source_table(
     out
 }
 
-/// Render one source row. `src_html` is already escaped and may carry
-/// syntect `<span class="stok-...">` markup; do not re-escape.
+/// Render one source row. `src_html` is already escaped and may carry token
+/// `<span class="stok-...">` markup; do not re-escape.
 fn render_source_row(
     line_no: u32,
     src_html: &str,

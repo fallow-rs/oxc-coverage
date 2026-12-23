@@ -13,16 +13,10 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_types::FileCoverage;
+use oxc_coverage_types::{CoverageMap, FileCoverage};
 
 use crate::summary::CoverageSummary;
 use crate::tree::{NodeKind, ReportNode};
-
-/// Alias for the deserialized `coverage-final.json` shape.
-///
-/// `BTreeMap<String, FileCoverage>` keyed by file path is what
-/// [`oxc_coverage_types::parse_coverage_map`] returns.
-pub type CoverageMap = BTreeMap<String, FileCoverage>;
 
 /// Name of the leaf for a key without a path segment, such as `""` or `"/"`.
 const UNNAMED: &str = "(unnamed)";
@@ -56,7 +50,7 @@ pub fn summarize(map: &CoverageMap) -> ReportNode {
 
     let mut root = FolderBuilder::default();
     for (segments, file) in paths.iter().zip(map.values()) {
-        insert(&mut root, &segments[prefix_len..], file.clone());
+        insert(&mut root, &segments[prefix_len..], file);
     }
 
     build_node(String::new(), String::new(), root)
@@ -83,14 +77,14 @@ fn common_prefix_len(paths: &[Vec<&str>]) -> usize {
 }
 
 #[derive(Default)]
-struct FolderBuilder {
-    subfolders: BTreeMap<String, FolderBuilder>,
+struct FolderBuilder<'a> {
+    subfolders: BTreeMap<String, FolderBuilder<'a>>,
     /// Files by leaf name. Keys that normalize to one path share an entry, in
     /// map order.
-    files: BTreeMap<String, Vec<FileCoverage>>,
+    files: BTreeMap<String, Vec<&'a FileCoverage>>,
 }
 
-fn insert(root: &mut FolderBuilder, segments: &[&str], file: FileCoverage) {
+fn insert<'a>(root: &mut FolderBuilder<'a>, segments: &[&str], file: &'a FileCoverage) {
     let (leaf, folders) =
         segments.split_last().expect("the common prefix excludes the leaf segment of every path");
     let mut folder = root;
@@ -100,31 +94,36 @@ fn insert(root: &mut FolderBuilder, segments: &[&str], file: FileCoverage) {
     folder.files.entry((*leaf).to_owned()).or_default().push(file);
 }
 
-/// Give each file of one folder its own name. A numbered name never equals the
-/// name of another file or of a subfolder.
-fn name_files(
-    mut files: BTreeMap<String, Vec<FileCoverage>>,
-    subfolders: &BTreeMap<String, FolderBuilder>,
-) -> BTreeMap<String, FileCoverage> {
-    let mut named = BTreeMap::new();
+/// Give each file of one folder its own name, in the order of the names. A
+/// numbered name never equals the name of another file or of a subfolder.
+fn name_files<'a>(
+    mut files: BTreeMap<String, Vec<&'a FileCoverage>>,
+    subfolders: &BTreeMap<String, FolderBuilder<'a>>,
+) -> Vec<(String, &'a FileCoverage)> {
+    let mut named = Vec::with_capacity(files.len());
+    let mut has_numbered_name = false;
     while let Some((name, coverages)) = files.pop_first() {
+        let mut coverages = coverages.into_iter();
+        let first = coverages.next().expect("a leaf name has at least one file");
         let mut ordinals = 2_u32..;
-        for (index, coverage) in coverages.into_iter().enumerate() {
+        for coverage in coverages {
             // A numbered name sorts after `name`, so a file that owns it is
             // still in `files`.
-            let unique = if index == 0 {
-                name.clone()
-            } else {
-                ordinals
-                    .by_ref()
-                    .map(|ordinal| format!("{name} ({ordinal})"))
-                    .find(|candidate| {
-                        !files.contains_key(candidate) && !subfolders.contains_key(candidate)
-                    })
-                    .expect("a finite folder leaves a number free")
-            };
-            named.insert(unique, coverage);
+            let unique = ordinals
+                .by_ref()
+                .map(|ordinal| format!("{name} ({ordinal})"))
+                .find(|candidate| {
+                    !files.contains_key(candidate) && !subfolders.contains_key(candidate)
+                })
+                .expect("a finite folder leaves a number free");
+            named.push((unique, coverage));
+            has_numbered_name = true;
         }
+        named.push((name, first));
+    }
+    // `files` gives the plain names in order. Only a numbered name breaks it.
+    if has_numbered_name {
+        named.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     }
     named
 }
@@ -133,7 +132,7 @@ fn join(parent: &str, segment: &str) -> String {
     if parent.is_empty() { segment.to_owned() } else { format!("{parent}/{segment}") }
 }
 
-fn build_node(name: String, rel: String, folder: FolderBuilder) -> ReportNode {
+fn build_node(name: String, rel: String, folder: FolderBuilder<'_>) -> ReportNode {
     let mut children: Vec<ReportNode> =
         Vec::with_capacity(folder.subfolders.len() + folder.files.len());
     let mut summary = CoverageSummary::default();
@@ -147,13 +146,13 @@ fn build_node(name: String, rel: String, folder: FolderBuilder) -> ReportNode {
     }
     for (file_name, coverage) in files {
         let file_rel = join(&rel, &file_name);
-        let file_summary = CoverageSummary::from_file(&coverage);
+        let file_summary = CoverageSummary::from_file(coverage);
         summary.merge(&file_summary);
         children.push(ReportNode {
             name: file_name,
             relative_path: file_rel,
             summary: file_summary,
-            kind: NodeKind::File { coverage: Box::new(coverage) },
+            kind: NodeKind::File { coverage: Box::new(coverage.clone()) },
         });
     }
 

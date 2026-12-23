@@ -2,9 +2,10 @@
 //! portable component rewriting, and the hrefs that link the pages together.
 
 use super::*;
-use oxc_coverage_report::{ReportNode, summarize};
 use oxc_coverage_types::parse_coverage_map;
 use std::path::Path;
+
+use crate::{ReportNode, summarize};
 
 const PORTABLE_COMPONENT_LIMIT: usize = 240;
 

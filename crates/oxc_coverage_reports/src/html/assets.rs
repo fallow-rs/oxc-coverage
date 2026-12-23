@@ -16,9 +16,8 @@ pub(super) const COVERAGE_TOKENS_CSS: &str = include_str!("coverage-tokens.css")
 /// toggle. Pure DOM API, never assigns HTML strings, never makes a
 /// network request, so the page stays compatible with the strict CSP
 /// emitted by [`render_page`]. Syntax highlighting is done server-side
-/// in Rust via [`syntect`] in the sibling [`highlight`] module.
+/// in Rust in the sibling [`highlight`] module.
 ///
 /// [`render_page`]: super::page::render_page
 /// [`highlight`]: super::highlight
-/// [`syntect`]: https://docs.rs/syntect
 pub(super) const BASE_JS: &str = include_str!("base.js");

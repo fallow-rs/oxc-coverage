@@ -30,8 +30,9 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use oxc_coverage_report::{CoverageSummary, Metric, NodeKind, ReportNode, Visitor, walk};
 use serde::Serialize;
+
+use crate::{CoverageSummary, Metric, NodeKind, ReportNode, Visitor, walk};
 
 /// Key of the aggregate over all files.
 const TOTAL_KEY: &str = "total";
@@ -40,9 +41,9 @@ const TOTAL_KEY: &str = "total";
 ///
 /// The outer object is hand-assembled so `total` stays first: serializing a
 /// `serde_json::Map` would sort it into alphabetical position, placing
-/// `"src/a.js"` before `"total"`. Files follow in tree-walk order, which is
-/// alphabetical because the [`oxc_coverage_report`] summarizer uses
-/// `BTreeMap`.
+/// `"src/a.js"` before `"total"`. Files follow in the order of their keys,
+/// because the collector keeps them in a `BTreeMap`. The tree walk has another
+/// order: it visits the folder `z/` before the file `a.js`.
 ///
 /// # Errors
 /// Returns [`io::Error`] if `out` fails to accept a write.
@@ -177,7 +178,7 @@ impl Visitor for FileCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxc_coverage_report::summarize;
+    use crate::summarize;
     use oxc_coverage_types::parse_coverage_map;
 
     fn render(json: &str) -> String {

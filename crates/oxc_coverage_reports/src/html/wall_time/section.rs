@@ -6,10 +6,9 @@
 
 use std::fmt::Write as _;
 
-use oxc_coverage_report::ReportNode;
-
 use super::index::{FunctionTiming, WallTimeIndex};
 use super::store::BUCKETS;
+use crate::ReportNode;
 use crate::escape::{html_attr, html_text};
 use crate::html::paths::PhysicalPaths;
 

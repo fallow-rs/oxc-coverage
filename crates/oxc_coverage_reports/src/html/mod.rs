@@ -29,12 +29,15 @@
 //! - **Progressive enhancement**: without JS the report still renders
 //!   correctly; JS adds sortable index tables and an explicit
 //!   auto/light/dark toggle that overrides `prefers-color-scheme`.
-//! - **Server-side syntax highlighting**: detail-page source views are
-//!   tokenized in Rust via [`syntect`] (extended with [`two_face`] for
+//! - **Server-side syntax highlighting**: with the `highlight` feature,
+//!   detail-page source views are tokenized in Rust via
+//!   [`syntect`][syntect] (extended with [`two_face`][two_face] for
 //!   TypeScript / TSX / JSX coverage) and emitted as
 //!   `<span class="stok-...">` markup. No client-side tokenizer, no
-//!   flash of unstyled source, works with JS off. Tokenization is
-//!   CPU-bound, so per-file rendering fans out across cores via [`rayon`].
+//!   flash of unstyled source, works with JS off. Without the feature the
+//!   source view is escaped text in the same table.
+//! - **Parallel pages**: per-file rendering is CPU-bound, so it fans out
+//!   across cores via [`rayon`].
 //! - **Opt-in wall time**: a store from [`HtmlOptions::with_wall_time`] adds a
 //!   hot-function table to the pages with sampled functions, plus
 //!   `wall-time.css` and `wall-time.js`. Without a matching sample, no byte
@@ -57,12 +60,13 @@ mod options;
 mod output;
 mod page;
 mod paths;
+#[cfg(feature = "highlight")]
+mod syntax;
 mod wall_time;
 
 use std::io;
 use std::path::{Component, Path};
 
-use oxc_coverage_report::{CoverageMap, NodeKind, ReportNode, summarize};
 use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_map};
 use rayon::prelude::*;
 
@@ -74,6 +78,8 @@ use paths::PhysicalPaths;
 
 pub use options::{HtmlOptions, HtmlOptionsError};
 use wall_time::WallTimeIndex;
+
+use crate::{CoverageMap, NodeKind, ReportNode, summarize};
 pub use wall_time::WallTimeStore;
 
 /// Render a complete HTML coverage report into `output_dir` and return the
@@ -224,9 +230,9 @@ fn render_node(
             let html = render_folder_index(node, children, ctx, depth);
             output.write(ctx.physical_paths.output_path(node), html.as_bytes())?;
 
-            // Detail pages are CPU-bound on syntect tokenization, so fanning
-            // the children out scales with the cores a CI runner has. Folder
-            // children re-enter here and parallelize their own subtrees.
+            // Detail pages are CPU-bound, mostly on syntax tokenization, so
+            // fanning the children out scales with the cores a CI runner has.
+            // Folder children re-enter here and parallelize their own subtrees.
             children
                 .par_iter()
                 .map(|child| {

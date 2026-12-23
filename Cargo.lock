@@ -1238,7 +1238,6 @@ name = "oxc_coverage_instrument_cli"
 version = "0.2.0"
 dependencies = [
  "oxc_coverage_instrument",
- "oxc_coverage_report",
  "oxc_coverage_reports",
  "oxc_coverage_types",
  "serde_json",
@@ -1253,7 +1252,6 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "oxc_coverage_instrument",
- "oxc_coverage_report",
  "oxc_coverage_reports",
  "oxc_coverage_source_maps",
  "oxc_coverage_types",
@@ -1262,13 +1260,6 @@ dependencies = [
  "serde",
  "serde_json",
  "srcmap-generator",
-]
-
-[[package]]
-name = "oxc_coverage_report"
-version = "0.2.7"
-dependencies = [
- "oxc_coverage_types",
 ]
 
 [[package]]
@@ -1281,7 +1272,6 @@ dependencies = [
  "criterion2",
  "insta",
  "lcov",
- "oxc_coverage_report",
  "oxc_coverage_source_maps",
  "oxc_coverage_types",
  "rayon",

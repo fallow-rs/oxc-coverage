@@ -63,7 +63,7 @@ assert.throws(() => parseManifestDependencies(manifest([]), 'oxc_coverage_absent
 // A build that satisfies its rule gives no message.
 assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'serde_json'])), []);
 
-// The core instrumenter must not reach `sha2` or a reporter crate.
+// The core instrumenter must not reach `sha2` or the reporter crate.
 assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'sha2'])), [
   "core instrumenter: found 'sha2', which must be absent",
 ]);
@@ -82,7 +82,7 @@ assert.deepEqual(violations(rule('instrumenter with the Fallow extensions'), has
 ]);
 
 // The reporters without html must not reach the highlighter.
-assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverage_report', 'syntect'])), [
+assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverage_types', 'syntect'])), [
   "reporters without html: found 'syntect', which must be absent",
 ]);
 
@@ -90,7 +90,7 @@ assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverag
 assert.deepEqual(
   violations(
     rule('reporters without html'),
-    hasAny(['oxc_coverage_report', 'oxc_coverage_source_maps', 'url']),
+    hasAny(['oxc_coverage_types', 'oxc_coverage_source_maps', 'url']),
   ),
   [
     "reporters without html: found 'oxc_coverage_source_maps', which must be absent",
@@ -98,10 +98,26 @@ assert.deepEqual(
   ],
 );
 
+// The html reporter without `highlight` must not reach the highlighter.
+assert.deepEqual(
+  violations(
+    rule('reporters with html'),
+    hasAny(['cap-std', 'oxc_coverage_source_maps', 'syntect', 'two-face']),
+  ),
+  [
+    "reporters with html: found 'syntect', which must be absent",
+    "reporters with html: found 'two-face', which must be absent",
+  ],
+);
+
 // The reporters must not reach the instrumenter in any feature set.
-assert.deepEqual(violations(rule('reporters with html'), hasAny(['syntect', 'oxc_coverage_instrument'])), [
-  "reporters with html: found 'oxc_coverage_instrument', which must be absent",
-]);
+assert.deepEqual(
+  violations(
+    rule('reporters with html and highlight'),
+    hasAny(['cap-std', 'syntect', 'two-face', 'oxc_coverage_instrument']),
+  ),
+  ["reporters with html and highlight: found 'oxc_coverage_instrument', which must be absent"],
+);
 
 // Each rule can fail in both directions that it declares.
 for (const candidate of DEPENDENCY_RULES) {

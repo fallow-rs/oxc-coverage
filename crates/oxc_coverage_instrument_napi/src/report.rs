@@ -1,5 +1,4 @@
-//! Report and summary bindings over `oxc_coverage_report` and
-//! `oxc_coverage_reports`.
+//! Report and summary bindings over `oxc_coverage_reports`.
 //!
 //! Every function takes a `coverage-final.json`-shaped string, the same input
 //! as `remapCoverageMap`. None of them remap: a map whose entries carry an
@@ -7,13 +6,17 @@
 //! html report, which remaps internally like `oxc-coverage-instrument report`
 //! and returns the totals of the remapped map.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use napi_derive::napi;
-use oxc_coverage_report::{
-    CoverageMap, CoverageSummary as CoreCoverageSummary, Metric as CoreMetric, summarize,
+#[cfg(not(target_family = "wasm"))]
+use oxc_coverage_reports::html::{self, HtmlOptions};
+use oxc_coverage_reports::{
+    CoverageMap, CoverageSummary as CoreCoverageSummary, Format, Metric as CoreMetric, summarize,
 };
-use oxc_coverage_reports::Format;
 
 use crate::{generic_failure, invalid_coverage_json_error};
 
@@ -172,38 +175,44 @@ pub fn write_html_report(
     let map = parse_map(&coverage_json)?;
     let (root_dir, green_threshold) =
         options.map_or((None, None), |o| (o.root_dir, o.green_threshold));
-    let html_options = match green_threshold {
-        Some(value) => oxc_coverage_reports::html::HtmlOptions::new(value)
-            .map_err(|e| napi::Error::new(napi::Status::InvalidArg, e.to_string()))?,
-        None => oxc_coverage_reports::html::HtmlOptions::default(),
-    };
     write_html(
         &map,
         &PathBuf::from(root_dir.unwrap_or_default()),
         &PathBuf::from(output_dir),
-        &html_options,
+        green_threshold,
     )
 }
 
 #[cfg(not(target_family = "wasm"))]
 fn write_html(
     map: &CoverageMap,
-    root_dir: &std::path::Path,
-    output_dir: &std::path::Path,
-    options: &oxc_coverage_reports::html::HtmlOptions,
+    root_dir: &Path,
+    output_dir: &Path,
+    green_threshold: Option<f64>,
 ) -> napi::Result<CoverageSummary> {
-    let root =
-        Format::Html.write_to_dir(map, root_dir, output_dir, options).map_err(generic_failure)?;
+    let options = match green_threshold {
+        Some(value) => HtmlOptions::new(value)
+            .map_err(|e| napi::Error::new(napi::Status::InvalidArg, e.to_string()))?,
+        None => HtmlOptions::default(),
+    };
+    let root = html::write(map, root_dir, output_dir, &options).map_err(generic_failure)?;
     Ok((&root.summary).into())
 }
 
+/// The threshold check gives the same error as the native binding.
 #[cfg(target_family = "wasm")]
 fn write_html(
     _map: &CoverageMap,
-    _root_dir: &std::path::Path,
-    _output_dir: &std::path::Path,
-    _options: &oxc_coverage_reports::html::HtmlOptions,
+    _root_dir: &Path,
+    _output_dir: &Path,
+    green_threshold: Option<f64>,
 ) -> napi::Result<CoverageSummary> {
+    if let Some(value) = green_threshold.filter(|value| !(0.0..=100.0).contains(value)) {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            format!("html green threshold must be a finite number in [0, 100], got {value}"),
+        ));
+    }
     Err(napi::Error::new(
         napi::Status::GenericFailure,
         "the html report needs the native binding; the WebAssembly binding does not include it",
@@ -217,7 +226,7 @@ fn stream_format(name: &str) -> napi::Result<Format> {
             "html writes a directory; use writeHtmlReport instead of createReport",
         ));
     }
-    Format::parse(name).filter(|format| !format.is_multi_file()).ok_or_else(|| {
+    Format::parse(name).ok_or_else(|| {
         napi::Error::new(
             napi::Status::InvalidArg,
             format!(

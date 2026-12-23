@@ -18,6 +18,33 @@ use crate::tree::{NodeKind, ReportNode};
 /// All methods default to no-ops returning `Ok(())`. Override only what you
 /// need; future callbacks added to this trait will not break implementations
 /// that rely on defaults.
+///
+/// # Example
+///
+/// ```
+/// use oxc_coverage_reports::{ReportNode, Visitor, summarize, walk};
+/// use oxc_coverage_types::parse_coverage_map;
+///
+/// struct Counter { files: usize, folders: usize }
+/// impl Visitor for Counter {
+///     fn on_detail(&mut self, _node: &ReportNode) -> std::io::Result<()> {
+///         self.files += 1;
+///         Ok(())
+///     }
+///     fn on_summary(&mut self, _node: &ReportNode) -> std::io::Result<()> {
+///         self.folders += 1;
+///         Ok(())
+///     }
+/// }
+///
+/// let json = r#"{"a/b.js": {"path":"a/b.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+/// let map = parse_coverage_map(json).unwrap();
+/// let root = summarize(&map);
+/// let mut visitor = Counter { files: 0, folders: 0 };
+/// walk(&root, &mut visitor).unwrap();
+/// assert_eq!(visitor.files, 1);
+/// assert_eq!(visitor.folders, 1);
+/// ```
 pub trait Visitor {
     /// Called once at the start of traversal with the root node.
     ///
