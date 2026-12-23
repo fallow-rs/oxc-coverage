@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798050238105,
+  "lastUpdate": 1798050799135,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "3f61b5afe041f4e91b1f6f06f4e7954ce1b03a0f",
-          "message": "chore(deps-dev): bump @napi-rs/cli from 3.9.0 to 3.10.5 in napi-toolchain (#251)\n\n* chore(deps-dev): bump @napi-rs/cli\n\nBumps the napi-toolchain group with 1 update in the /crates/oxc_coverage_instrument_napi directory: [@napi-rs/cli](https://github.com/napi-rs/napi-rs).\n\n\nUpdates `@napi-rs/cli` from 3.9.0 to 3.10.5\n- [Release notes](https://github.com/napi-rs/napi-rs/releases)\n- [Commits](https://github.com/napi-rs/napi-rs/compare/@napi-rs/cli@3.9.0...@napi-rs/cli@3.10.5)\n\n---\nupdated-dependencies:\n- dependency-name: \"@napi-rs/cli\"\n  dependency-version: 3.10.5\n  dependency-type: direct:development\n  update-type: version-update:semver-minor\n  dependency-group: napi-toolchain\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\n\n* fix(napi): stamp wasm32-wasi binding target on renamed loaders\n\n---------\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Bart Waardenburg <bart@waardenburg.dev>",
-          "timestamp": "2026-10-08T12:55:27+02:00",
-          "tree_id": "145b07ec7a584b28ce9b8d40969447ac78061d92",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/3f61b5afe041f4e91b1f6f06f4e7954ce1b03a0f"
-        },
-        "date": 1791457123395,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92444816,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3309,6 +3280,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 51066552,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "450b6eef3e6db78a0d44b990c61768af1dd48872",
+          "message": "fix(napi): give an if the paths that the position of its body permits (#487)\n\n`@vitest/coverage-v8` gives an `if` without an `else` two paths when the body\nof the `if` has a position in the original source. The V8 provider of this\npackage examined only the end of the body. A compiler can write a closing\nbrace without a mapping, for example the Vue compiler. The report then had one\npath less, and the branch total was too low. An `ignore start` comment inside\nthe body had the same effect. With an explicit `else`, the provider kept two\npaths when the body had no position. `@vitest/coverage-v8` keeps one.\n\nThe provider now examines the full location of the body before the remap. The\nnew option `V8ToIstanbulOptions::if_body_location` gives that location, and\n`PositionRemapper::mapped_start` gives its original file and line.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T18:29:32Z",
+          "tree_id": "c3977457da1072183c04a9b8a458225e990dbd66",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/450b6eef3e6db78a0d44b990c61768af1dd48872"
+        },
+        "date": 1798050798515,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 115481208,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45307328,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 51066544,
             "unit": "bytes"
           }
         ]
