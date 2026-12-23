@@ -384,9 +384,10 @@ read(null); read({}); read({ a: { b: 1 } }); read({ a: {} });`,
     code: `function guard(x){if(x||1)g()}function g(){}
 function both(x){for(const i of [0,1]){if(x+i)x;else x=0;}}
 function pick(x,y=x?1:2){return y}
+function join(x){return x ? 123:45678}
 function update(n){for(let i=0;i<n;i+=i?1:2);}
 function test(n){while(n?n--:0);}
-guard(0);guard(1);guard(1);both(0);pick(1);pick(0);pick(0,1);update(3);update(3);test(3);test(0);`,
+guard(0);guard(1);guard(1);both(0);pick(1);pick(0);pick(0,1);join(1);join(0);update(3);update(3);test(3);test(0);`,
   },
   {
     name: 'optional chains inside operands',

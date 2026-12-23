@@ -174,8 +174,10 @@ fn assigns_branch_arm_counts_from_block_coverage() {
 
 #[test]
 fn ternary_arm_without_a_range_gets_the_parent_count() {
-    // V8 removes an arm range whose count equals the count of its parent
-    // range. With no range, each arm therefore gets the parent count.
+    // V8 removes an arm range only when its count equals the count of its
+    // parent range. With no range, each arm therefore gets the parent count. This
+    // report is written by hand: for `f(true)`, V8 also reports a range with
+    // count 0 for the second arm.
     let source = "function f(x) { return x ? a() : b(); }\nf(true);\n";
     let end = byte_len(source);
     let functions = vec![function("f", vec![range(0, end, 1)], true)];
@@ -1706,6 +1708,20 @@ fn real_v8_joined_if_arms_inside_a_loop_body() {
             function("f", vec![range(0, 56, 1), range(35, 55, 2), range(43, 54, 1)], true),
         ],
         &[(1, "if", vec![1, 1])],
+    );
+}
+
+#[test]
+fn real_v8_joined_ternary_arms_after_a_space() {
+    // V8 joins the ranges of the two arms. The joined range starts at the `?`,
+    // after the space that is part of the body span of the first arm.
+    assert_real_v8_branches(
+        "function f(x){return x ? 123:45678}f(1);f(0);",
+        &[
+            function("", vec![range(0, 45, 1)], true),
+            function("f", vec![range(0, 35, 2), range(23, 34, 1)], true),
+        ],
+        &[(1, "cond-expr", vec![1, 1])],
     );
 }
 

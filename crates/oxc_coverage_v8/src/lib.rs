@@ -354,7 +354,7 @@ impl CoverageContext<'_> {
                     && member.start >= range.start_offset
                     && member.end <= range.end_offset
             })
-            .max_by_key(|member| member.end - member.start)
+            .max_by_key(|member| member.end.saturating_sub(member.start))
             .map_or(initializer == Initializer::Instance, |member| {
                 member.code == MemberCode::Initializer(initializer)
             })
@@ -547,7 +547,8 @@ impl CoverageContext<'_> {
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
 /// count of its function, not the number of calls that used the default. The
-/// first operand of a `binary-expr` in a default value has the same limit. When
+/// first operand of a `binary-expr` in a default value has the same limit, and
+/// so has the `optional-chain` arm for `null` or `undefined`. When
 /// the default value is itself a function, the arm gets the number of calls of
 /// that function.
 ///
@@ -699,6 +700,10 @@ fn apply_function_counts(file_coverage: &mut FileCoverage, context: &CoverageCon
 enum MissingArmRule {
     /// The arm gets the count of the smallest range that contains it.
     Inherit,
+    /// As `Inherit` for a `cond-expr` arm, with the arm [`Location`]. The body
+    /// span also has the gap before the arm, and V8 can start the range in that
+    /// gap: in `x ? 1:2`, the range starts at the `?`.
+    InheritLocation,
     /// As `Inherit`, but the arm can be a function. The function then gives
     /// the count.
     InheritOrCalls,
@@ -712,19 +717,24 @@ enum MissingArmRule {
 impl MissingArmRule {
     /// `complete` is false when a pragma removed an arm of an `if`. The count
     /// of a removed arm is unknown, so the other arm cannot take the remainder.
-    fn for_arm(branch_type: &str, body_byte_span: Option<(u32, u32)>, complete: bool) -> Self {
+    fn for_arm(
+        branch_type: &str,
+        arm_idx: usize,
+        body_byte_span: Option<(u32, u32)>,
+        complete: bool,
+    ) -> Self {
         let empty_body = body_byte_span.is_some_and(|(start, end)| start >= end);
         match branch_type {
             // A synthetic `else` has no source text, so it cannot inherit.
             "if" if empty_body && complete => Self::Remainder,
-            // The arm for a value that is `null` or `undefined`. The other arm
-            // always has a count, see [`ArmMatch::LinkEnd`].
-            "optional-chain" => Self::Remainder,
+            // The arm for a value that is `null` or `undefined`.
+            "optional-chain" if arm_idx == 0 => Self::Remainder,
             // The `if` arm location is the whole statement, so only a body
             // span gives a range to inherit from.
             "if" if body_byte_span.is_some() && !empty_body => Self::Inherit,
             "default-arg" if !empty_body => Self::InheritOrCalls,
-            "cond-expr" | "binary-expr" | "switch" if !empty_body => Self::Inherit,
+            "cond-expr" if !empty_body => Self::InheritLocation,
+            "binary-expr" | "switch" if !empty_body => Self::Inherit,
             _ => Self::Zero,
         }
     }
@@ -795,10 +805,14 @@ fn apply_branch_counts(
             let count =
                 context.tight_arm_count(loc, body, mode).or_else(|| match MissingArmRule::for_arm(
                     &branch_entry.branch_type,
+                    arm_idx,
                     body,
                     complete,
                 ) {
                     MissingArmRule::Inherit => Some(context.inherited_arm_count(loc, body, true)),
+                    MissingArmRule::InheritLocation => {
+                        Some(context.inherited_arm_count(loc, None, true))
+                    }
                     MissingArmRule::InheritOrCalls => {
                         Some(context.inherited_arm_count(loc, body, false))
                     }

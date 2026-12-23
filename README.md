@@ -457,7 +457,8 @@ own therefore gets a count from the code around it:
 - Each other path gets the count of the code around it.
 
 V8 has no range for a default value, so a default parameter gets the call
-count of its function, not the number of calls that used the default. V8 also
+count of its function, not the number of calls that used the default. A branch
+in a default value can be too high for the same reason. V8 also
 has no range for the test and the update of a loop, so a branch there can get a
 count from the code around the loop. The right side of `||=`, `&&=` and `??=`
 gets 0. When an `istanbul ignore` comment removes the body of an `if`, the
