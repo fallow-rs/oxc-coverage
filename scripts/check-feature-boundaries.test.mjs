@@ -135,10 +135,18 @@ assert.deepEqual(violations(rule('core instrumenter with the AST API'), hasAny([
   "core instrumenter with the AST API: found 'sha2', which must be absent",
 ]);
 
+// Only the default build may reach the transformer, and it must reach it.
+assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'oxc_transformer'])), [
+  "core instrumenter: found 'oxc_transformer', which must be absent",
+]);
+assert.deepEqual(violations(rule('default instrumenter'), hasAny(['oxc_parser'])), [
+  "default instrumenter: expected 'oxc_transformer', which is absent",
+]);
+
 // The binary rules cover each feature set. The core build is first and
-// forbids all extension text. Each text has a build that requires it and a
-// build of the other extension that forbids it, so one extension cannot pull
-// in the other unseen.
+// forbids the text of each optional part. Each text has a build that requires
+// it, and the builds of the other parts forbid it, so one part cannot pull in
+// another unseen.
 const binary = (features) => {
   const found = BINARY_RULES.find((candidate) => candidate.features.join(',') === features);
   assert.ok(found, `a binary rule exists for features '${features}'`);
@@ -147,20 +155,19 @@ const binary = (features) => {
 const core = binary('');
 assert.equal(BINARY_RULES[0], core);
 assert.deepEqual(core.required, []);
-assert.equal(core.forbidden.length, 2);
-assert.deepEqual(binary('fallow').required, core.forbidden);
-assert.deepEqual(binary('fallow').forbidden, []);
-assert.deepEqual(binary('function-identity').required, binary('wall-time').forbidden);
-assert.deepEqual(binary('wall-time').required, binary('function-identity').forbidden);
-assert.deepEqual(
-  [...binary('function-identity').required, ...binary('wall-time').required].sort(),
-  [...core.forbidden].sort(),
-);
+assert.equal(core.forbidden.length, 3);
+for (const candidate of BINARY_RULES) {
+  assert.deepEqual([...candidate.required, ...candidate.forbidden].sort(), [...core.forbidden].sort());
+}
+const parts = ['typescript', 'function-identity', 'wall-time'].map(binary);
+assert.deepEqual(parts.flatMap((part) => part.required).sort(), [...core.forbidden].sort());
+assert.deepEqual(binary('fallow').forbidden, binary('typescript').required);
 assert.deepEqual(violations(core, (text) => text === '__fallow_wall_time__'), [
   "core example: found '__fallow_wall_time__', which must be absent",
 ]);
 assert.deepEqual(violations(binary('function-identity'), () => true), [
   "example with function-identity only: found '__fallow_wall_time__', which must be absent",
+  "example with function-identity only: found '@oxc-project/runtime', which must be absent",
 ]);
 assert.deepEqual(violations(binary('wall-time'), () => false), [
   "example with wall-time only: expected '__fallow_wall_time__', which is absent",

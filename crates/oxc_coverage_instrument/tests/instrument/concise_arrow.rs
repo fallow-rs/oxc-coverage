@@ -10,8 +10,8 @@
 //! Two properties are easy to break and invisible in a coverage map read on
 //! its own, so both are pinned here: the instrumented arrow still returns what
 //! the source said it returns, checked by running the emitted code; and the
-//! recorded span is the one the source wrote, including when
-//! `strip_typescript` rewrites the body out from under it.
+//! recorded span is the one the source wrote, including when the TypeScript
+//! strip pass rewrites the body out from under it.
 
 use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, Location, instrument};
 
@@ -19,11 +19,6 @@ use crate::common::eval_in_node_worker;
 
 fn instrument_js(source: &str) -> InstrumentResult {
     instrument(source, "concise.js", &InstrumentOptions::default()).expect("instrument")
-}
-
-fn instrument_ts(source: &str) -> InstrumentResult {
-    let options = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
-    instrument(source, "concise.ts", &options).expect("instrument")
 }
 
 /// `((start_line, start_column), (end_line, end_column))`, in the 1-based-line
@@ -140,38 +135,6 @@ const asyncBody = async (x) => x + 1;
     );
 }
 
-/// The TypeScript-stripping path builds the block before the strip pass rather
-/// than during the traverse, so it forms the `return` from a body it wrapped
-/// earlier. Same contract, different code path.
-#[test]
-fn instrumented_typescript_concise_arrows_return_their_values() {
-    let source = "const asChain = (x: number) => x as unknown as string;
-const satisfiesBody = (x: number) => ({ a: x }) satisfies { a: number };
-const angleAssert = (x: unknown) => <string>x;
-const nonNull = (x?: number) => x!;
-const instantiate = (f: <T>(v: T) => T) => f<number>;
-const identity = <T,>(v: T): T => v;
-";
-    let options = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
-    let result = instrument(source, "returns.ts", &options).expect("instrument");
-    let report = run_node(&with_reporter(
-        &result,
-        "returns.ts",
-        "[asChain(2), satisfiesBody(3).a, angleAssert('s'), nonNull(4), \
-         instantiate(identity)(7), identity(8)]",
-    ));
-
-    assert_eq!(
-        report["results"],
-        serde_json::json!([2, 3, "s", 4, 7, 8]),
-        "a stripped TypeScript wrapper must not cost the arrow its value"
-    );
-    assert!(
-        function_counters(&report).iter().all(|count| *count > 0),
-        "every stripped concise arrow that ran must have incremented its f counter"
-    );
-}
-
 /// An ignored arrow gets no counters, but it is still rewritten into a block,
 /// so it still needs its `return`. Registering "was concise" behind the pragma
 /// gate loses that, and unbalances the record for every arrow after it.
@@ -200,92 +163,6 @@ const counted = (x) => x * 5;
         function_counters(&report).iter().all(|count| *count > 0),
         "the arrow after an ignored one must keep its own counter"
     );
-}
-
-/// `(filename, body, expression producing the results, expected results as
-/// JSON)`. Each body is instrumented with an ignore-file pragma prepended.
-type IgnoreFileCase = (&'static str, &'static str, &'static str, &'static str);
-
-/// The TypeScript case carries every concise-body shape at once: plain,
-/// object-literal, curried, and each TypeScript-only wrapper the strip pass
-/// rewrites away. The JavaScript case is here because `strip_typescript` is an
-/// option, not an extension: a `.js` bundle instrumented with stripping on
-/// takes the same path.
-const IGNORE_FILE_CASES: &[IgnoreFileCase] = &[
-    (
-        "ignored.ts",
-        "const double = (x: number): number => x * 2;
-const object = (x: number) => ({ v: x });
-const curried = (x: number) => (y: number) => x + y;
-const asChain = (x: number) => x as unknown as string;
-const satisfiesBody = (x: number) => ({ a: x }) satisfies { a: number };
-const angleAssert = (x: unknown) => <string>x;
-const nonNull = (x?: number) => x!;
-const identity = <T,>(v: T): T => v;
-const instantiate = (f: <T>(v: T) => T) => f<number>;
-",
-        "[double(2), object(6).v, curried(1)(2), asChain(3), satisfiesBody(4).a, \
-         angleAssert('s'), nonNull(5), instantiate(identity)(7), identity(8)]",
-        r#"[4, 6, 3, 3, 4, "s", 5, 7, 8]"#,
-    ),
-    (
-        "ignored.js",
-        "const double = (x) => x * 2;
-const object = (x) => ({ v: x });
-const curried = (x) => (y) => x + y;
-",
-        "[double(2), object(6).v, curried(1)(2)]",
-        "[4, 6, 3]",
-    ),
-];
-
-/// An ignore-file pragma returns before the coverage traverse, and that
-/// traverse is the only thing that turns a wrapped concise body back into a
-/// `return`. Under `strip_typescript` the wrapping happens earlier, before the
-/// pragma is acted on, so pre-expanding without that gate emits
-/// `(x) => { x * 2; }` for every arrow in the file. There is no coverage map to
-/// diff against istanbul and no counter to look wrong, only `undefined` where
-/// the value used to be, so nothing short of running the emitted code sees it.
-#[test]
-fn ignore_file_concise_arrows_still_return_their_values_under_strip_typescript() {
-    for tool in ["istanbul", "v8", "c8"] {
-        for &(filename, body, results, expected) in IGNORE_FILE_CASES {
-            let source = format!("/* {tool} ignore file */\n{body}");
-            let options =
-                InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
-            let result = instrument(&source, filename, &options)
-                .unwrap_or_else(|error| panic!("{tool} {filename}: {error}"));
-
-            // Pin that this is the ignore-file path, so the case cannot decay
-            // into an ordinary instrumented-arrow test if the pragma stops
-            // being recognised.
-            assert!(
-                result.coverage_map.fn_map.is_empty() && !result.code.contains("cov_"),
-                "{tool} {filename}: an ignored file earns no counters and no preamble: {}",
-                result.code
-            );
-
-            let compact: String = result.code.chars().filter(|c| !c.is_whitespace()).collect();
-            assert!(
-                !compact.contains("=>{"),
-                "{tool} {filename}: every body here is concise in the source, so none may be \
-                 emitted as a block: {}",
-                result.code
-            );
-
-            let report = run_node(&format!(
-                "{code}\nconsole.log(JSON.stringify({results}));",
-                code = result.code
-            ));
-            assert_eq!(
-                report,
-                serde_json::from_str::<serde_json::Value>(expected).unwrap(),
-                "{tool} {filename}: an ignored file's concise arrows must still return their \
-                 values, got {}",
-                result.code
-            );
-        }
-    }
 }
 
 // Coverage map shapes
@@ -332,24 +209,6 @@ fn concise_arrow_nested_in_a_concise_body_is_counted() {
     assert_body_span_recorded(&result, source, "y * x");
 }
 
-/// The stripping path has to reach a concise body nested inside another one:
-/// the outer body is wrapped first, and the walk must keep descending into the
-/// block it just built, or the inner arrow meets the strip pass unwrapped.
-#[test]
-fn concise_arrow_nested_in_a_stripped_body_keeps_its_span() {
-    let source =
-        "const scale = (x: number) => [1, 2].map((y: number) => (y * x) as unknown as string);";
-    let result = instrument_ts(source);
-
-    assert_eq!(result.coverage_map.fn_map.len(), 2, "outer arrow and callback");
-    assert_body_span_recorded(
-        &result,
-        source,
-        "[1, 2].map((y: number) => (y * x) as unknown as string)",
-    );
-    assert_body_span_recorded(&result, source, "(y * x) as unknown as string");
-}
-
 #[test]
 fn concise_body_that_is_a_branch_keeps_both_branch_and_function_entries() {
     let source = "const pick = (x) => (x > 0 ? 'pos' : 'neg');";
@@ -367,84 +226,231 @@ fn concise_body_that_is_a_branch_keeps_both_branch_and_function_entries() {
     );
 }
 
-// TypeScript-stripping path spans
+/// The TypeScript strip pass, which needs the `typescript` feature.
+#[cfg(feature = "typescript")]
+mod strip_pass {
+    use oxc_coverage_instrument::TypeScriptOptions;
 
-/// `(name, source, body-as-written)` for every TypeScript-only wrapper that
-/// `strip_typescript` rewrites away. The recorded span must be the wrapper's,
-/// not the inner expression the strip pass leaves behind.
-const TS_WRAPPER_BODIES: &[(&str, &str, &str)] = &[
-    ("as", "const asChain = (x: number) => x as unknown as string;", "x as unknown as string"),
-    (
-        "satisfies",
-        "const check = (x: number) => ({ a: x }) satisfies { a: number };",
-        "({ a: x }) satisfies { a: number }",
-    ),
-    ("type-assertion", "const assert = (x: unknown) => <string>x;", "<string>x"),
-    ("non-null", "const present = (x?: number) => x!;", "x!"),
-    ("instantiation", "const bind = (f: <T>(v: T) => T) => f<number>;", "f<number>"),
-];
+    use super::*;
 
-#[test]
-fn typescript_wrapper_bodies_keep_the_span_the_source_wrote() {
-    for &(name, source, body) in TS_WRAPPER_BODIES {
-        let result = instrument_ts(source);
-        assert_eq!(result.coverage_map.fn_map.len(), 1, "{name}: one arrow");
-        assert_body_span_recorded(&result, source, body);
+    fn instrument_ts(source: &str) -> InstrumentResult {
+        let options = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
+        instrument(source, "concise.ts", &options).expect("instrument")
+    }
+
+    /// The TypeScript-stripping path builds the block before the strip pass rather
+    /// than during the traverse, so it forms the `return` from a body it wrapped
+    /// earlier. Same contract, different code path.
+    #[test]
+    fn instrumented_typescript_concise_arrows_return_their_values() {
+        let source = "const asChain = (x: number) => x as unknown as string;
+const satisfiesBody = (x: number) => ({ a: x }) satisfies { a: number };
+const angleAssert = (x: unknown) => <string>x;
+const nonNull = (x?: number) => x!;
+const instantiate = (f: <T>(v: T) => T) => f<number>;
+const identity = <T,>(v: T): T => v;
+";
+        let options = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
+        let result = instrument(source, "returns.ts", &options).expect("instrument");
+        let report = run_node(&with_reporter(
+            &result,
+            "returns.ts",
+            "[asChain(2), satisfiesBody(3).a, angleAssert('s'), nonNull(4), \
+         instantiate(identity)(7), identity(8)]",
+        ));
+
+        assert_eq!(
+            report["results"],
+            serde_json::json!([2, 3, "s", 4, 7, 8]),
+            "a stripped TypeScript wrapper must not cost the arrow its value"
+        );
         assert!(
-            !result.code.contains(body),
-            "{name}: the wrapper itself must be stripped from the emitted code: {}",
-            result.code
+            function_counters(&report).iter().all(|count| *count > 0),
+            "every stripped concise arrow that ran must have incremented its f counter"
         );
     }
-}
 
-/// A wrapper spanning several lines is where the shrink is visible to a
-/// reporter: lcov and the HTML report attribute by line, so losing the
-/// wrapper's lines moves the highlight.
-#[test]
-fn multi_line_typescript_wrapper_body_keeps_every_line() {
-    let source = "const widen = (x: number) =>
+    /// `(filename, body, expression producing the results, expected results as
+    /// JSON)`. Each body is instrumented with an ignore-file pragma prepended.
+    type IgnoreFileCase = (&'static str, &'static str, &'static str, &'static str);
+
+    /// The TypeScript case carries every concise-body shape at once: plain,
+    /// object-literal, curried, and each TypeScript-only wrapper the strip pass
+    /// rewrites away. The JavaScript case is here because the strip pass is an
+    /// option, not an extension: a `.js` bundle instrumented with stripping on
+    /// takes the same path.
+    const IGNORE_FILE_CASES: &[IgnoreFileCase] = &[
+        (
+            "ignored.ts",
+            "const double = (x: number): number => x * 2;
+const object = (x: number) => ({ v: x });
+const curried = (x: number) => (y: number) => x + y;
+const asChain = (x: number) => x as unknown as string;
+const satisfiesBody = (x: number) => ({ a: x }) satisfies { a: number };
+const angleAssert = (x: unknown) => <string>x;
+const nonNull = (x?: number) => x!;
+const identity = <T,>(v: T): T => v;
+const instantiate = (f: <T>(v: T) => T) => f<number>;
+",
+            "[double(2), object(6).v, curried(1)(2), asChain(3), satisfiesBody(4).a, \
+         angleAssert('s'), nonNull(5), instantiate(identity)(7), identity(8)]",
+            r#"[4, 6, 3, 3, 4, "s", 5, 7, 8]"#,
+        ),
+        (
+            "ignored.js",
+            "const double = (x) => x * 2;
+const object = (x) => ({ v: x });
+const curried = (x) => (y) => x + y;
+",
+            "[double(2), object(6).v, curried(1)(2)]",
+            "[4, 6, 3]",
+        ),
+    ];
+
+    /// An ignore-file pragma returns before the coverage traverse, and that
+    /// traverse is the only thing that turns a wrapped concise body back into a
+    /// `return`. Under the strip pass the wrapping happens earlier, before the
+    /// pragma is acted on, so pre-expanding without that gate emits
+    /// `(x) => { x * 2; }` for every arrow in the file. There is no coverage map to
+    /// diff against istanbul and no counter to look wrong, only `undefined` where
+    /// the value used to be, so nothing short of running the emitted code sees it.
+    #[test]
+    fn ignore_file_concise_arrows_still_return_their_values_under_strip_typescript() {
+        for tool in ["istanbul", "v8", "c8"] {
+            for &(filename, body, results, expected) in IGNORE_FILE_CASES {
+                let source = format!("/* {tool} ignore file */\n{body}");
+                let options =
+                    InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
+                let result = instrument(&source, filename, &options)
+                    .unwrap_or_else(|error| panic!("{tool} {filename}: {error}"));
+
+                // Pin that this is the ignore-file path, so the case cannot decay
+                // into an ordinary instrumented-arrow test if the pragma stops
+                // being recognised.
+                assert!(
+                    result.coverage_map.fn_map.is_empty() && !result.code.contains("cov_"),
+                    "{tool} {filename}: an ignored file earns no counters and no preamble: {}",
+                    result.code
+                );
+
+                let compact: String = result.code.chars().filter(|c| !c.is_whitespace()).collect();
+                assert!(
+                    !compact.contains("=>{"),
+                    "{tool} {filename}: every body here is concise in the source, so none may be \
+                 emitted as a block: {}",
+                    result.code
+                );
+
+                let report = run_node(&format!(
+                    "{code}\nconsole.log(JSON.stringify({results}));",
+                    code = result.code
+                ));
+                assert_eq!(
+                    report,
+                    serde_json::from_str::<serde_json::Value>(expected).unwrap(),
+                    "{tool} {filename}: an ignored file's concise arrows must still return their \
+                 values, got {}",
+                    result.code
+                );
+            }
+        }
+    }
+
+    /// The stripping path has to reach a concise body nested inside another one:
+    /// the outer body is wrapped first, and the walk must keep descending into the
+    /// block it just built, or the inner arrow meets the strip pass unwrapped.
+    #[test]
+    fn concise_arrow_nested_in_a_stripped_body_keeps_its_span() {
+        let source =
+            "const scale = (x: number) => [1, 2].map((y: number) => (y * x) as unknown as string);";
+        let result = instrument_ts(source);
+
+        assert_eq!(result.coverage_map.fn_map.len(), 2, "outer arrow and callback");
+        assert_body_span_recorded(
+            &result,
+            source,
+            "[1, 2].map((y: number) => (y * x) as unknown as string)",
+        );
+        assert_body_span_recorded(&result, source, "(y * x) as unknown as string");
+    }
+
+    /// `(name, source, body-as-written)` for every TypeScript-only wrapper that
+    /// the strip pass rewrites away. The recorded span must be the wrapper's,
+    /// not the inner expression the strip pass leaves behind.
+    const TS_WRAPPER_BODIES: &[(&str, &str, &str)] = &[
+        ("as", "const asChain = (x: number) => x as unknown as string;", "x as unknown as string"),
+        (
+            "satisfies",
+            "const check = (x: number) => ({ a: x }) satisfies { a: number };",
+            "({ a: x }) satisfies { a: number }",
+        ),
+        ("type-assertion", "const assert = (x: unknown) => <string>x;", "<string>x"),
+        ("non-null", "const present = (x?: number) => x!;", "x!"),
+        ("instantiation", "const bind = (f: <T>(v: T) => T) => f<number>;", "f<number>"),
+    ];
+
+    #[test]
+    fn typescript_wrapper_bodies_keep_the_span_the_source_wrote() {
+        for &(name, source, body) in TS_WRAPPER_BODIES {
+            let result = instrument_ts(source);
+            assert_eq!(result.coverage_map.fn_map.len(), 1, "{name}: one arrow");
+            assert_body_span_recorded(&result, source, body);
+            assert!(
+                !result.code.contains(body),
+                "{name}: the wrapper itself must be stripped from the emitted code: {}",
+                result.code
+            );
+        }
+    }
+
+    /// A wrapper spanning several lines is where the shrink is visible to a
+    /// reporter: lcov and the HTML report attribute by line, so losing the
+    /// wrapper's lines moves the highlight.
+    #[test]
+    fn multi_line_typescript_wrapper_body_keeps_every_line() {
+        let source = "const widen = (x: number) =>
   x as unknown as
     string;
 ";
-    let result = instrument_ts(source);
+        let result = instrument_ts(source);
 
-    let loc = span_tuple(&result.coverage_map.fn_map["0"].loc);
-    assert_eq!(
-        loc,
-        ((2, 2), (3, 10)),
-        "the body runs from line 2 to line 3; a stripped-span read would report line 3 only"
-    );
-    let statement_spans: Vec<SpanTuple> =
-        result.coverage_map.statement_map.values().map(span_tuple).collect();
-    assert!(
-        statement_spans.contains(&((2, 2), (3, 10))),
-        "the body's statement entry must span both lines, got {statement_spans:?}"
-    );
-}
+        let loc = span_tuple(&result.coverage_map.fn_map["0"].loc);
+        assert_eq!(
+            loc,
+            ((2, 2), (3, 10)),
+            "the body runs from line 2 to line 3; a stripped-span read would report line 3 only"
+        );
+        let statement_spans: Vec<SpanTuple> =
+            result.coverage_map.statement_map.values().map(span_tuple).collect();
+        assert!(
+            statement_spans.contains(&((2, 2), (3, 10))),
+            "the body's statement entry must span both lines, got {statement_spans:?}"
+        );
+    }
 
-/// The stripping path wraps concise bodies before the strip pass and the plain
-/// path wraps them during the traverse. Sources with no TypeScript in them
-/// must not be able to tell the two apart.
-#[test]
-fn strip_typescript_leaves_plain_concise_arrow_output_unchanged() {
-    let source = "const double = (x) => x * 2;
+    /// The stripping path wraps concise bodies before the strip pass and the plain
+    /// path wraps them during the traverse. Sources with no TypeScript in them
+    /// must not be able to tell the two apart.
+    #[test]
+    fn strip_typescript_leaves_plain_concise_arrow_output_unchanged() {
+        let source = "const double = (x) => x * 2;
 const curried = (x) => (y) => x + y;
 const wrap = (x) => ({ v: x });
 const nested = (x) => [1, 2].map((y) => y * x);
 ";
-    let plain = instrument(source, "plain.js", &InstrumentOptions::default()).expect("plain");
-    let stripped = instrument(
-        source,
-        "plain.js",
-        &InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() },
-    )
-    .expect("stripped");
+        let plain = instrument(source, "plain.js", &InstrumentOptions::default()).expect("plain");
+        let stripped = instrument(
+            source,
+            "plain.js",
+            &InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new())),
+        )
+        .expect("stripped");
 
-    assert_eq!(plain.code, stripped.code, "emitted code must not depend on the wrapping site");
-    assert_eq!(
-        serde_json::to_value(&plain.coverage_map).unwrap(),
-        serde_json::to_value(&stripped.coverage_map).unwrap(),
-        "coverage map must not depend on the wrapping site"
-    );
+        assert_eq!(plain.code, stripped.code, "emitted code must not depend on the wrapping site");
+        assert_eq!(
+            serde_json::to_value(&plain.coverage_map).unwrap(),
+            serde_json::to_value(&stripped.coverage_map).unwrap(),
+            "coverage map must not depend on the wrapping site"
+        );
+    }
 }

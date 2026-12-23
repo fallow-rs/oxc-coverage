@@ -53,12 +53,17 @@ test, lint, doctest, and documentation gate:
 ./scripts/check.sh ast-api
 ```
 
-The default build of this crate is core coverage. The Fallow extensions are
-behind the `function-identity` and `wall-time` features. A workspace command
-such as `cargo test --workspace` enables both, because the CLI and the binding
-do. Only the feature matrix compiles the core build, each extension alone, and
-`fallow` with `ast-api`, and proves that no build reaches code of the other
-side:
+The default build of this crate is core coverage and the TypeScript strip pass
+(`typescript` feature). The core build is the build with
+`--no-default-features`. Gate a test that uses `InstrumentOptions::typescript`
+or `oxc_transformer` with `#[cfg(feature = "typescript")]`.
+
+The Fallow extensions are behind the `function-identity` and `wall-time`
+features. A workspace command such as `cargo test --workspace` enables both,
+because the CLI and the binding do. Only the feature matrix compiles the core
+build, the default build, each extension alone, `ast-api` without the default
+feature, and `fallow` with `ast-api`. It also proves that no build reaches code
+of the other side:
 
 ```sh
 ./scripts/check.sh feature-matrix

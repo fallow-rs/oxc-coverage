@@ -64,7 +64,7 @@ need no adjustment.
 | Coverage setup | AST, from JSON text of the host | serializes the `FileCoverage` to that JSON |
 | Scopes, symbols, references of generated code | yes | no |
 | Source maps: output map, input-map composition | no | yes |
-| Eager input-map gate (`compose_input_source_map`) | hook calls only | hook implementation |
+| Eager input-map gate (`InputMapCoverage::Compose`) | hook calls only | hook implementation |
 | `x_fallow_functionMap` overlay, wall-time instrumentation | no | yes |
 | V8-to-Istanbul conversion | records only | yes |
 
@@ -175,11 +175,13 @@ The workspace has two goals, and neither goal pays for the other.
 - **Extensions** add data for the Fallow ecosystem: the `x_fallow_functionMap`
   identity overlay and per-function wall-time sampling.
 
-Cargo features of `oxc_coverage_instrument` set the boundary. The default build
-is core coverage.
+Cargo features of `oxc_coverage_instrument` set the boundary. The core build is
+the build with `--no-default-features`. The default build adds one optional
+part, the TypeScript strip pass, and no extension.
 
 | Feature | Adds | Cost that a core build does not pay |
 |:--------|:-----|:------------------------------------|
+| `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, `DecoratorMode` | The `oxc_transformer` dependency tree. |
 | `function-identity` | `InstrumentOptions::function_identity_overlay` | The `sha2` dependency tree and one hash for each function. |
 | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, `WALL_TIME_VARIABLE` | The wall-time transform and its helper text. |
 | `fallow` | Both extensions | |
@@ -188,16 +190,16 @@ Each distribution selects its features:
 
 | Distribution | Instrumenter features | `html` reporter with `highlight` |
 |:-------------|:----------------------|:----------------|
-| `oxc_coverage_instrument` on crates.io | None by default | Not a dependency |
-| `oxc-coverage-instrument` binary | `wall-time`, for the `--wall-time` flag | Yes |
-| npm package, native bindings | `fallow` | Yes |
-| npm package, WebAssembly binding | `fallow` | No |
+| `oxc_coverage_instrument` on crates.io | `typescript` by default | Not a dependency |
+| `oxc-coverage-instrument` binary | `typescript`, and `wall-time` for the `--wall-time` flag | Yes |
+| npm package, native bindings | `typescript`, `fallow` | Yes |
+| npm package, WebAssembly binding | `typescript`, `fallow` | No |
 
 Four rules keep the boundary.
 
-1. **One gate for each extension.** The code of an extension is in one module,
-   and one `cfg` attribute gates that module: `src/function_identity.rs` and
-   `src/wall_time.rs`.
+1. **One gate for each optional part.** The code of an extension or of the
+   strip pass is in one module, and one `cfg` attribute gates that module:
+   `src/function_identity.rs`, `src/wall_time.rs`, and `src/typescript.rs`.
 2. **No extension code in the transform kernel.** `oxc_coverage_transform` has
    no Cargo feature for an extension and no extension text. The kernel calls a
    `TransformHooks` value, and `src/adapter.rs` passes the calls to the
@@ -222,28 +224,33 @@ Four rules keep the boundary.
    `Option` check for each function and no allocation.
 
 `./scripts/check.sh feature-matrix` enforces the rules. It tests and lints the
-instrumenter with no feature and with `fallow` plus `ast-api`, and lints it
-with each extension alone. The `codspeed` feature is not in the matrix: its
-benchmark target runs only under `cargo codspeed`. It then runs `scripts/check-feature-boundaries.mjs`, which
+core build, the default build, the core build with `ast-api`, and the default
+build with `fallow` and `ast-api`. It lints the core build with each extension alone. The `codspeed`
+feature is not in the matrix: its benchmark target runs only under
+`cargo codspeed`. It then runs `scripts/check-feature-boundaries.mjs`, which
 does three checks:
 
 - It compares the dependencies in the manifest of the transform kernel with an
   exact list of seven Oxc crates.
 - It reads the normal and build dependencies from `cargo tree` for each
-  feature set. A core build must not reach `sha2`, and no instrumenter build
-  may reach the reporter crate or an `html` dependency. No reporter build may
-  reach the instrumenter. A reporter build without `html` must not reach
-  `oxc_coverage_source_maps`. A reporter build without `highlight` must not reach
-  `syntect` or `two-face`. The transform kernel must not reach a parser, a
-  printer, a source-map library, or another crate of the workspace.
-- It builds the `instrument` example with no feature, with each extension
-  alone, and with the `fallow` feature. It searches each executable for
-  extension text. A build with an extension must contain the text of that
-  extension, which proves that the search can find it. No build may contain
-  the text of an extension that it did not enable.
+  feature set. A core build must not reach `sha2` or `oxc_transformer`, and the
+  default build must reach `oxc_transformer`. An extension must not add
+  `oxc_transformer`. No instrumenter build may reach the reporter crate or an
+  `html` dependency. No reporter build may reach the instrumenter. A reporter
+  build without `html` must not reach `oxc_coverage_source_maps`. A reporter
+  build without `highlight` must not reach `syntect` or `two-face`. The
+  transform kernel must not reach a parser, a printer, a source-map library, or
+  another crate of the workspace.
+- It builds the `instrument` example without the default features: with no
+  feature, with `typescript` alone, with each extension alone, and with the
+  `fallow` feature. It searches each executable for text that only one optional
+  part writes. A build with an optional part must contain the text of that
+  part, which proves that the search can find it. No build may contain the text
+  of a part that it did not enable.
 
 The Binary Size workflow tracks the size of the CLI, of the core example, and
-of the example with the extensions.
+of the core example with the extensions. Neither example has the TypeScript
+strip pass.
 
 ## Cross-Cutting Concerns
 

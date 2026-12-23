@@ -21,7 +21,9 @@ mod integration;
 mod pragma;
 mod snapshot;
 mod source_maps;
+#[cfg(feature = "typescript")]
 mod typescript_direct;
+#[cfg(feature = "typescript")]
 mod typescript_equivalence;
 mod v8_to_istanbul;
 #[cfg(feature = "wall-time")]

@@ -160,7 +160,7 @@ impl FileCoverage {
 /// The derivation lives with the instrumenter that computes it.
 ///
 /// Positions in `decl` / `loc` follow the same source as `FnEntry` in
-/// `fn_map` (original TS when `strip_typescript` is on; instrumented JS
+/// `fn_map` (original TS when the TypeScript strip pass runs; instrumented JS
 /// otherwise). The remap pipeline carries overlay entries through unchanged,
 /// so consumers that remap through `inputSourceMap` must recompute identity
 /// against the post-remap positions themselves.

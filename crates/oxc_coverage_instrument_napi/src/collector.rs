@@ -14,9 +14,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use oxc_coverage_instrument::{
-    FileCoverage, InstrumentOptions, InstrumentResult, PositionRemapper, RangeEnds, RemapOptions,
-    V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, instrument,
-    v8_to_istanbul_with_options,
+    FileCoverage, InputMapCoverage, InstrumentOptions, InstrumentResult, PositionRemapper,
+    RangeEnds, RemapOptions, V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions,
+    instrument, v8_to_istanbul_with_options,
 };
 use oxc_coverage_source_maps::insert_or_merge_coverage;
 use oxc_coverage_types::{
@@ -33,7 +33,7 @@ use crate::ignored_lines::{IgnoredLines, LineHints};
 const REMAP_OPTIONS: RemapOptions = RemapOptions::new().with_drop_unmapped(true);
 
 /// The rule that Vitest's own providers use.
-pub const RANGE_ENDS: RangeEnds = RangeEnds::Exact;
+const RANGE_ENDS: RangeEnds = RangeEnds::Exact;
 
 /// Coverage that the collector cannot read.
 #[derive(Debug)]
@@ -248,10 +248,14 @@ impl Collector {
         filename: &str,
         options: &mut InstrumentOptions,
     ) -> Result<(InstrumentResult, usize), oxc_coverage_instrument::InstrumentError> {
-        options.compose_input_source_map = true;
+        if let Some(input) = &mut options.input_source_map {
+            input.coverage = InputMapCoverage::Compose { range_ends: RANGE_ENDS };
+        }
         let mut result = instrument(source, filename, options)?;
-        if result.coverage_map.path != filename {
-            options.compose_input_source_map = false;
+        if result.coverage_map.path != filename
+            && let Some(input) = &mut options.input_source_map
+        {
+            input.coverage = InputMapCoverage::Embed;
             result = instrument(source, filename, options)?;
         }
         let shape = self.add_shape(Shape {
@@ -259,9 +263,9 @@ impl Collector {
             mapped: options.input_source_map.is_some(),
             ignored: options
                 .input_source_map
-                .as_deref()
-                .map_or_else(IgnoredLines::default, |map| {
-                    IgnoredLines::in_source_map(map, LineHints::Istanbul)
+                .as_ref()
+                .map_or_else(IgnoredLines::default, |input| {
+                    IgnoredLines::in_source_map(&input.json, LineHints::Istanbul)
                 }),
             coverage: result.coverage_map.clone(),
         });
@@ -588,6 +592,8 @@ fn merge_files(
 
 #[cfg(test)]
 mod tests {
+    use oxc_coverage_instrument::InputSourceMap;
+
     use super::*;
 
     const PATH: &str = "/app/a.js";
@@ -654,8 +660,8 @@ mod tests {
                 "sourcesContent": [format!("a();\n{comment}\nb();")],
                 "mappings": "AAAA;AAEA",
             });
-            let mut options =
-                InstrumentOptions { input_source_map: Some(map.to_string()), ..Default::default() };
+            let mut options = InstrumentOptions::default()
+                .with_input_source_map(Some(InputSourceMap::new(map.to_string())));
             let (_, shape) = collector
                 .instrument("a();\nb();", PATH, &mut options)
                 .expect("the source is valid");

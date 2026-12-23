@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Proves the boundary between core coverage and the optional extensions, and
-// the dependency set of the transform kernel.
+// Proves the boundary between core coverage and its optional parts, the
+// TypeScript strip pass and the Fallow extensions, and the dependency set of
+// the transform kernel.
 //
 // Three checks run. The manifest check compares the dependencies of the
 // transform kernel with an exact list. The dependency check reads `cargo tree`
 // for each feature set and fails when a build reaches a crate that belongs to
 // the other side. It follows normal and build dependencies, because a build
 // script also compiles its dependencies. The binary check builds one example
-// for each feature set and searches the executable for extension text. Each
-// extension build is a control: it must contain its own text, so a search that
-// finds nothing in another build is a real result.
+// for each feature set and searches the executable for the text of each
+// optional part. Each build with an optional part is a control: it must contain
+// its own text, so a search that finds nothing in another build is a real
+// result.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
@@ -20,6 +22,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Crates that only the `function-identity` feature may reach. */
 const FALLOW_CRATES = ['sha2', 'digest'];
+/** The crate that only the `typescript` feature, a default feature, may reach. */
+const TYPESCRIPT_CRATES = ['oxc_transformer'];
 /** Crates that only the `highlight` feature of the reporters may reach. */
 const HIGHLIGHT_CRATES = ['syntect', 'two-face'];
 /** Crates that only the `html` and `highlight` features of the reporters may reach. */
@@ -74,33 +78,39 @@ export const DEPENDENCY_RULES = [
   },
   {
     name: 'core instrumenter',
-    cargoArgs: ['-p', 'oxc_coverage_instrument'],
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--no-default-features'],
     required: ['oxc_parser'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...TYPESCRIPT_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'core instrumenter with the AST API',
-    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'ast-api'],
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--no-default-features', '--features', 'ast-api'],
     required: ['oxc_parser'],
+    forbidden: [...TYPESCRIPT_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+  },
+  {
+    name: 'default instrumenter',
+    cargoArgs: ['-p', 'oxc_coverage_instrument'],
+    required: ['oxc_transformer'],
     forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'instrumenter with the Fallow extensions',
-    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'fallow'],
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--no-default-features', '--features', 'fallow'],
     required: ['sha2'],
-    forbidden: [...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...TYPESCRIPT_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'instrumenter with function-identity only',
-    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'function-identity'],
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--no-default-features', '--features', 'function-identity'],
     required: ['sha2'],
-    forbidden: [...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...TYPESCRIPT_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'instrumenter with wall-time only',
-    cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'wall-time'],
+    cargoArgs: ['-p', 'oxc_coverage_instrument', '--no-default-features', '--features', 'wall-time'],
     required: ['oxc_parser'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...TYPESCRIPT_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'data model',
@@ -140,35 +150,44 @@ export const DEPENDENCY_RULES = [
   },
 ];
 
-/** Text that only the code of one extension writes into an executable. */
+/** Text that only the code of one optional part writes into an executable. */
 const WALL_TIME_TEXT = '__fallow_wall_time__';
 const FUNCTION_IDENTITY_TEXT = 'fallow:fn:';
+/** The module that a lowered decorator imports its helpers from. */
+const TYPESCRIPT_TEXT = '@oxc-project/runtime';
 
-// The core build is first. Each other build must be larger than it.
+// Each build has only the listed features, without the default ones. The core
+// build is first. Each other build must be larger than it.
 export const BINARY_RULES = [
   {
     name: 'core example',
     features: [],
     required: [],
+    forbidden: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT, TYPESCRIPT_TEXT],
+  },
+  {
+    name: 'example with typescript only',
+    features: ['typescript'],
+    required: [TYPESCRIPT_TEXT],
     forbidden: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT],
   },
   {
     name: 'example with function-identity only',
     features: ['function-identity'],
     required: [FUNCTION_IDENTITY_TEXT],
-    forbidden: [WALL_TIME_TEXT],
+    forbidden: [WALL_TIME_TEXT, TYPESCRIPT_TEXT],
   },
   {
     name: 'example with wall-time only',
     features: ['wall-time'],
     required: [WALL_TIME_TEXT],
-    forbidden: [FUNCTION_IDENTITY_TEXT],
+    forbidden: [FUNCTION_IDENTITY_TEXT, TYPESCRIPT_TEXT],
   },
   {
     name: 'example with the Fallow extensions',
     features: ['fallow'],
     required: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT],
-    forbidden: [],
+    forbidden: [TYPESCRIPT_TEXT],
   },
 ];
 
@@ -286,6 +305,7 @@ function buildExample(features) {
     'oxc_coverage_instrument',
     '--example',
     'instrument',
+    '--no-default-features',
     '--message-format',
     'json',
   ];

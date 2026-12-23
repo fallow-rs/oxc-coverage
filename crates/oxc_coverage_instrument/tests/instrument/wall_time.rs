@@ -79,7 +79,7 @@ fn off_by_default_emits_no_wall_time_code() {
         instrument(source, "wall_time.js", &InstrumentOptions::default().with_wall_time(None))
             .unwrap();
     assert_eq!(default_result.code, none_result.code);
-    assert_eq!(default_result.coverage_map_json, none_result.coverage_map_json);
+    assert_eq!(default_result.coverage_map_json(), none_result.coverage_map_json());
     assert!(!default_result.code.contains("finally"), "{}", default_result.code);
     assert!(!default_result.code.contains(WALL_TIME_VARIABLE), "{}", default_result.code);
 }

@@ -4,10 +4,12 @@
 //! method, object literal method, arrow) and that the TS-direct strip path
 //! preserves the original TypeScript positions in the identity inputs.
 
+#[cfg(feature = "typescript")]
+use oxc_coverage_instrument::TypeScriptOptions;
 use oxc_coverage_instrument::{InstrumentOptions, instrument};
 
 fn opts_with_overlay() -> InstrumentOptions {
-    InstrumentOptions { function_identity_overlay: true, ..InstrumentOptions::default() }
+    InstrumentOptions::default().with_function_identity_overlay(true)
 }
 
 #[test]
@@ -19,7 +21,7 @@ fn overlay_absent_by_default() {
         "default output must not carry the overlay; Istanbul consumers see byte-identical shape"
     );
     assert!(
-        !result.coverage_map_json.contains("x_fallow_functionMap"),
+        !result.coverage_map_json().contains("x_fallow_functionMap"),
         "the JSON form must also omit the overlay key by default"
     );
 }
@@ -117,14 +119,13 @@ fn overlay_anonymous_function_gets_id() {
     assert!(entry.id.starts_with("fallow:fn:"), "anonymous function must still get a stable id");
 }
 
+#[cfg(feature = "typescript")]
 #[test]
 fn overlay_ts_direct_preserves_original_positions() {
     let src = "function add(a: number, b: number): number {\n  return a + b;\n}\n";
-    let opts = InstrumentOptions {
-        strip_typescript: true,
-        function_identity_overlay: true,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_function_identity_overlay(true)
+        .with_typescript(Some(TypeScriptOptions::new()));
     let result = instrument(src, "app.ts", &opts).expect("instrument");
     let overlay = result.coverage_map.x_fallow_function_map.expect("overlay");
     let entry = &overlay["0"];
@@ -177,11 +178,11 @@ fn overlay_serializes_under_x_fallow_key() {
     let src = "function handler() { return 1; }\n";
     let result = instrument(src, "app.js", &opts_with_overlay()).expect("instrument");
     assert!(
-        result.coverage_map_json.contains("\"x_fallow_functionMap\""),
+        result.coverage_map_json().contains("\"x_fallow_functionMap\""),
         "serialized JSON must use the x_fallow_functionMap key so Istanbul consumers ignore it"
     );
     assert!(
-        result.coverage_map_json.contains("fallow:fn:"),
+        result.coverage_map_json().contains("fallow:fn:"),
         "serialized JSON must carry the fallow:fn: id prefix"
     );
 }

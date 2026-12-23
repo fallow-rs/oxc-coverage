@@ -194,7 +194,7 @@ mod tests {
     use oxc_coverage_types::FileCoverage;
 
     use super::{coverage_json, number};
-    use crate::{InstrumentOptions, instrument};
+    use crate::{InputSourceMap, InstrumentOptions, instrument};
 
     fn assert_equals_serde(coverage: &FileCoverage) {
         assert_eq!(coverage_json(coverage), serde_json::to_string(coverage).unwrap());
@@ -207,13 +207,11 @@ mod tests {
             r#"{"version":3,"sources":["a \"quoted\"\\path.ts"],"names":[],"mappings":"AAAA"}"#;
         let cases = [
             InstrumentOptions::default(),
-            InstrumentOptions { report_logic: true, ..InstrumentOptions::default() },
-            InstrumentOptions {
-                input_source_map: Some(input_map.to_string()),
-                ..InstrumentOptions::default()
-            },
+            InstrumentOptions::default().with_report_logic(true),
+            InstrumentOptions::default()
+                .with_input_source_map(Some(InputSourceMap::new(input_map))),
             #[cfg(feature = "function-identity")]
-            InstrumentOptions { function_identity_overlay: true, ..InstrumentOptions::default() },
+            InstrumentOptions::default().with_function_identity_overlay(true),
         ];
         for options in cases {
             let result = instrument(source, "dir/file.js", &options).unwrap();

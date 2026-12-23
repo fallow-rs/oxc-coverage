@@ -57,6 +57,12 @@ assert_eq!(result.coverage_map.fn_map["0"].name, "add");
 println!("{}", result.code);
 ```
 
+`result.coverage_map_json()` is the JSON text of the initial coverage map, in
+which each counter is zero. `result.coverage_hash` is the hash of this text. The
+setup of the instrumented code holds the same data. It passes the text to
+`JSON.parse`. When the program declares its own `JSON`, the setup normally holds
+an object literal. A file with an ignore-file comment has no setup.
+
 Existing coverage data parses back into the same model:
 
 ```rust
@@ -73,11 +79,13 @@ for (path, coverage) in &map {
 
 ### Cargo features
 
-The default build is core coverage: Istanbul-compatible instrumentation with no
-Fallow extension and no `sha2` dependency. Each extension is a feature.
+The default build is core coverage, which is Istanbul-compatible
+instrumentation, and the TypeScript strip pass. It has no Fallow extension and
+no `sha2` dependency. Each optional part is a feature.
 
 | Feature | Adds |
 |:--------|:-----|
+| `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
 | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
 | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
 | `fallow` | Both extensions. |
@@ -87,12 +95,62 @@ Fallow extension and no `sha2` dependency. Each extension is a feature.
 cargo add oxc_coverage_instrument --features fallow
 ```
 
-A feature adds fields to `InstrumentOptions`. Build the options from
-`InstrumentOptions::default()`, with the `with_*` methods or with struct update
-syntax (`..InstrumentOptions::default()`). A struct literal that names every
-field does not compile when another crate in the build enables a feature.
+A caller that supplies only JavaScript can use `default-features = false`. That
+build does not compile `oxc_transformer`.
 
-The npm package enables both extensions.
+A feature adds fields to `InstrumentOptions`. Features are additive: the struct
+is `#[non_exhaustive]`, so a new field breaks no caller.
+
+The npm package enables the strip pass and both extensions.
+
+### Options
+
+Start from `InstrumentOptions::default()` and chain the `with_*` methods, one
+for each field. The fields are public, so an assignment such as
+`options.report_logic = true` also works. A struct literal does not compile
+outside this crate.
+
+```rust
+use oxc_coverage_instrument::{
+    DecoratorMode, InputMapCoverage, InputSourceMap, InstrumentOptions, RangeEnds,
+    TypeScriptOptions,
+};
+
+// JavaScript from an earlier transform, with coverage in original positions.
+let transformed = |input_map_json: String| {
+    InstrumentOptions::default().with_source_map(true).with_input_source_map(Some(
+        InputSourceMap::new(input_map_json)
+            .with_coverage(InputMapCoverage::Compose { range_ends: RangeEnds::NextToken }),
+    ))
+};
+
+// Raw TypeScript with legacy decorators and metadata.
+let typescript = InstrumentOptions::default().with_typescript(Some(
+    TypeScriptOptions::new().with_decorators(DecoratorMode::ExperimentalWithMetadata {
+        strict_null_checks: true,
+    }),
+));
+```
+
+#### Migration from the `0.22` options
+
+| `0.22` | Now |
+|:-------|:----|
+| `InstrumentOptions { report_logic: true, ..Default::default() }` | `InstrumentOptions::default().with_report_logic(true)` |
+| `input_source_map: Some(json)` | `input_source_map: Some(InputSourceMap::new(json))` |
+| `compose_input_source_map: false` | `InputSourceMap::coverage` is `InputMapCoverage::Embed`, the default |
+| `compose_input_source_map: true` and `range_ends` | `InputSourceMap::coverage` is `InputMapCoverage::Compose { range_ends }` |
+| `compose_output_source_map` | `InputSourceMap::chain_output`, `true` by default |
+| `strip_typescript: false` | `typescript: None` |
+| `strip_typescript: true` | `typescript: Some(TypeScriptOptions::new())` |
+| `decorator_mode` | `TypeScriptOptions::decorators` |
+| a dependency with `default-features = false` that strips TypeScript | also enable the `typescript` feature |
+| `strict_null_checks` (default `true`) | `DecoratorMode::ExperimentalWithMetadata { strict_null_checks }`, without a default |
+
+The `coverage_map_json` field of `InstrumentResult` and
+`InstrumentProgramResult` is a method now: `result.coverage_map_json()`. Use
+`result.into_coverage_map_json()` for an owned `String` of an
+`InstrumentResult`.
 
 ### Experimental AST API
 
@@ -156,7 +214,7 @@ one time.
 The default flow is lazy: `instrument()` embeds the `inputSourceMap` and a
 downstream remap walks every entry back at report time. Collectors that dump
 `window.__coverage__` directly pay that round trip once per collected file. Set
-`compose_input_source_map: true` alongside `input_source_map` to fold the map in
+`InputSourceMap::coverage` to `InputMapCoverage::Compose` to fold the map in
 during instrumentation instead. The resulting coverage map is keyed by the
 original source path, carries original-source positions, and has no
 `inputSourceMap`. The runtime `__coverage__` baked into the emitted code is keyed
@@ -178,20 +236,28 @@ composition and the map-level remap APIs renumber the surviving ids contiguously
 while the single-file `remap_coverage` preserves original ids including gaps. Istanbul treats the two shapes as equivalent, because it merges
 entries by location.
 
-When the input map is unusable (no declared source, or it fails to parse),
-composition backs off and the `inputSourceMap` stays embedded so the lazy path
-still works. The flag has no effect when `input_source_map` is unset.
+Some input maps cannot compose. The coverage map then keeps the path and the
+positions of the input code, and the instrumenter returns no error:
 
-`range_ends` selects how range ends resolve in this composition
-(`RangeEnds::NextToken` by default). The output source map is also composed with
-the input map. Set `compose_output_source_map: false` when the host chains source
-maps itself, as Vite does. The output map then points to the source that the
+- **Valid JSON that is not a usable source map**, for example a map without a
+  source: the coverage map gets the JSON as `inputSourceMap`, and each entry
+  stays.
+- **A source map with several sources, whose mappings do not lead to exactly one
+  of them**: the coverage map gets the `inputSourceMap`, for a later remap.
+  Entries without a mapping are dropped.
+- **Text that is not JSON**: the coverage map has no `inputSourceMap`, so a
+  later remap needs the map from another place.
+
+`range_ends` selects how range ends resolve in this composition.
+`RangeEnds::NextToken` is the rule of `istanbul-lib-source-maps`. The output
+source map also chains through the input map. Set `InputSourceMap::chain_output`
+to `false` when the host chains source maps itself, as Vite does. The output map then points to the source that the
 instrumenter received.
 
 ### Function identity overlay
 
 This option needs the `function-identity` crate feature. Set
-`function_identity_overlay: true` to attach an `x_fallow_functionMap` to the
+`with_function_identity_overlay(true)` to attach an `x_fallow_functionMap` to the
 coverage map. The overlay carries a `fallow:fn:<8 hex>` identity per function,
 keyed by the same ids as `fnMap`, computed as
 `SHA-256(path + name + decl.start.line + "function")` truncated to the first 4
@@ -240,7 +306,7 @@ fixture.
 
 ### Strict Istanbul compatibility profile
 
-Set `compat: Some(CompatProfile::Istanbul)` in Rust or `compat: 'istanbul'` in
+Set `with_compat(Some(CompatProfile::Istanbul))` in Rust or `compat: 'istanbul'` in
 Node.js when the coverage shape must match `istanbul-lib-instrument` exactly.
 The profile disables logical-assignment and optional-chain branches, uses
 `(anonymous_N)` for inferred function names, truncates class and object method
@@ -334,7 +400,7 @@ binding. `istanbul-lib-instrument` does not track optional chains. Reporters
 that walk `branchMap` by shape pick the entries up automatically; reporters
 that hard-code the Istanbul type names need to learn the label.
 
-Set `track_optional_chain: false` to opt out. Optional chains are then left
+Set `with_track_optional_chain(false)` to opt out. Optional chains are then left
 native, with no `_oc` helper and no `optional-chain` branches, which matches
 `istanbul-lib-instrument` byte for byte on `?.` and removes the per-operand
 helper call in optional-chain-dense code. Statement, function, and other branch
@@ -350,7 +416,7 @@ Section 2 recovers names from a binding. A function passed directly as a call or
 promise `.then`, `describe`, `it`, `new Promise`) that fallback dominates the
 `fnMap`.
 
-Set `name_callback_arguments: true` to name these from the callee:
+Set `with_name_callback_arguments(true)` to name these from the callee:
 
 | Source | with the option | default |
 |---|---|---|
@@ -427,7 +493,7 @@ loses its branch.
 `istanbul-lib-instrument` records the whole `IfStatement` as the location of
 arm 0 of an `if` branch. Arm 0 then covers the condition and the `else` too, so
 a consumer cannot read from `branchMap` which lines run only when the
-condition is true. Set `if_consequent_location: true` (npm:
+condition is true. Set `with_if_consequent_location(true)` (npm:
 `ifConsequentLocation`) to record the consequent instead:
 
 | Location | default | with the option |
@@ -450,7 +516,7 @@ Pinned by `if_consequent_location.rs`.
 ### 10. Per-function wall-time instrumentation (off by default)
 
 This option needs the `wall-time` crate feature. Set
-`wall_time: Some(WallTimeOptions::default())` (npm: `wallTime: true` or
+`with_wall_time(Some(WallTimeOptions::default()))` (npm: `wallTime: true` or
 `wallTime: { sampleRate: 0.01 }`) to enable build-time wall-time sampling.
 When unset or `false`, the instrumenter emits identical code and coverage maps.
 

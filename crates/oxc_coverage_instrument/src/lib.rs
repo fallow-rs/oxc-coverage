@@ -41,26 +41,29 @@
 //!
 //! ## Cargo features
 //!
-//! The default build is core coverage. It has no Fallow extension and no
-//! `sha2` dependency.
+//! The default build is core coverage and the TypeScript strip pass. It has no
+//! Fallow extension and no `sha2` dependency. Set `default-features = false`
+//! for core coverage alone, without the `oxc_transformer` dependency.
 //!
 //! | Feature | Adds |
 //! |:--------|:-----|
+//! | `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
 //! | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
 //! | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
 //! | `fallow` | Both extensions. |
 //! | `ast-api` | The experimental host-owned AST entry point. |
 //!
-//! A feature adds fields to [`InstrumentOptions`]. Build the options from
-//! [`InstrumentOptions::default`], with the `with_*` methods or with struct
-//! update syntax. A struct literal that names every field does not compile
-//! when another crate in the build enables a feature.
+//! A feature adds fields to [`InstrumentOptions`]. Features are additive: the
+//! struct is `#[non_exhaustive]`, so callers build it from
+//! [`InstrumentOptions::default`] with the `with_*` methods, and a new field
+//! breaks no caller.
 //!
 //! ### Composing an input source map
 //!
-//! [`InstrumentOptions::compose_input_source_map`] folds
+//! [`InputMapCoverage::Compose`] folds the
 //! [`InstrumentOptions::input_source_map`] into the coverage map during
-//! instrumentation instead of embedding it for downstream composition.
+//! instrumentation. The default, [`InputMapCoverage::Embed`], stores the input
+//! map on the coverage map for downstream composition.
 //!
 //! The resulting [`FileCoverage`] (and the `coverageData` literal baked into
 //! the instrumented code's preamble, hence the runtime coverage variable)
@@ -78,13 +81,20 @@
 //! is then a pure remap of the surviving positions, and never emits past-EOF
 //! entries.
 //!
-//! If the input map is unusable (declares no source, fails to parse) the gate
-//! is off and the embedded `inputSourceMap` is left in place so the lazy remap
-//! path still works.
+//! Some input maps cannot compose. The coverage map then keeps the path and the
+//! positions of the input code, and the instrumenter returns no error:
+//!
+//! - Valid JSON that is not a usable source map, for example a map without a
+//!   source: the coverage map gets the JSON as `inputSourceMap`, and each entry
+//!   stays.
+//! - A source map with several sources, whose mappings do not lead to exactly
+//!   one of them: the coverage map gets the `inputSourceMap`, for a later remap.
+//!   Entries without a mapping are dropped.
+//! - Text that is not JSON: the coverage map has no `inputSourceMap`.
 //!
 //! ### TypeScript and decorators
 //!
-//! [`InstrumentOptions::strip_typescript`] runs `oxc_transformer`'s
+//! `InstrumentOptions::typescript` (default crate feature `typescript`) runs `oxc_transformer`'s
 //! TypeScript-strip pass on the parsed AST before coverage instrumentation.
 //! Set it when passing raw TypeScript that has not been pre-transformed by
 //! Babel / tsc / esbuild. The output is instrumented JavaScript whose
@@ -99,12 +109,12 @@
 //! alike) flows through unchanged. NestJS / Angular / TypeORM users who need
 //! `@Injectable()` / `@Controller()` classes lowered into `_decorate(...)`
 //! calls, with or without `design:type` / `design:paramtypes` metadata, set
-//! [`InstrumentOptions::decorator_mode`] to [`DecoratorMode::Experimental`] or
-//! [`DecoratorMode::ExperimentalWithMetadata`].
+//! `TypeScriptOptions::decorators` to `DecoratorMode::Experimental` or
+//! `DecoratorMode::ExperimentalWithMetadata`.
 //!
-//! [`InstrumentOptions::strict_null_checks`] is only consulted under
-//! [`DecoratorMode::ExperimentalWithMetadata`], where it decides how a
-//! nullable union is written into the emitted `design:type` metadata. With
+//! The `strict_null_checks` field of
+//! `DecoratorMode::ExperimentalWithMetadata` decides how a nullable union is
+//! written into the emitted `design:type` metadata. With
 //! `true`, `foo: string | null` emits `Object`, matching what `tsc` does under
 //! `strictNullChecks`. With `false`, `null` and `undefined` are elided from
 //! the union first, so the same property emits `String`. Getting this wrong is
@@ -189,8 +199,11 @@ mod coverage_builder;
 mod coverage_json;
 #[cfg(feature = "function-identity")]
 mod function_identity;
+mod input_source_map;
 mod instrument;
 mod source_text;
+#[cfg(feature = "typescript")]
+mod typescript;
 mod v8_to_istanbul;
 mod vite_code;
 // The wall-time transform is a Fallow extension. A core build compiles the
@@ -201,9 +214,10 @@ mod wall_time;
 #[path = "wall_time_disabled.rs"]
 mod wall_time;
 
+pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
-    CompatProfile, DecoratorMode, InstrumentError, InstrumentOptions, InstrumentResult,
-    InstrumentSourceType, instrument,
+    CompatProfile, InstrumentError, InstrumentOptions, InstrumentResult, InstrumentSourceType,
+    instrument,
 };
 #[cfg(feature = "ast-api")]
 pub use instrument::{InstrumentProgramResult, instrument_program};
@@ -217,6 +231,8 @@ pub use oxc_coverage_types::{
     BranchEntry, CoverageMapValidationError, FileCoverage, FnEntry, Location, Position,
     UnhandledPragma, parse_coverage_map, parse_coverage_map_validated,
 };
+#[cfg(feature = "typescript")]
+pub use typescript::{DecoratorMode, TypeScriptOptions};
 pub use v8_to_istanbul::{
     V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, v8_to_istanbul,
     v8_to_istanbul_with_loader, v8_to_istanbul_with_options,
