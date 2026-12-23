@@ -8,7 +8,7 @@ name: Dependabot
 
 on:
   workflow_run:
-    workflows: [CI, Benchmarks, 'Binary Size', Commitlint, Cross-Architecture, 'Require issue link']
+    workflows: [CI, Benchmarks, 'Binary Size', Commitlint, Cross-Architecture]
     types: [completed]
     branches: ['dependabot/**']
   schedule:

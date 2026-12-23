@@ -506,7 +506,7 @@ print_ci_only() {
 [check:all-local] Not run locally by this profile:
   CI-only: OS and target matrices, MSRV, clean-worktree validation, WASM builds and tests, native-vs-WASM parity, example platform smokes, coverage generation and upload, release publication
   Action-owned: crate-ci typos and cargo-deny-action
-  Workflow-owned: artifact uploads, caches, permissions, job aggregation, commit messages, and issue-link policy
+  Workflow-owned: artifact uploads, caches, permissions, job aggregation, and commit messages
 CI_ONLY
 }
 
