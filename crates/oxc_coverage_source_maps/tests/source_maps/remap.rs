@@ -181,8 +181,9 @@ fn remap_skips_positions_with_unknown_line() {
 #[test]
 fn dot_sources_resolve_against_the_generated_file() {
     let path_of = |generated: &str, source: &str, root: Option<&str>| {
-        let mut map = identity_three_line_map(root);
+        let mut map = identity_three_line_map(None);
         map["sources"] = serde_json::json!([source]);
+        map["sourceRoot"] = serde_json::json!(root);
         let mut fc = full_shape_file_coverage(Some(map));
         fc.path = generated.to_string();
         remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds").path
@@ -204,6 +205,12 @@ fn dot_sources_resolve_against_the_generated_file() {
         ("./dist/i.js", "../src/i.ts", None, "src/i.ts"),
         ("/r/dist/i.js", "src/i.ts", None, "src/i.ts"),
         ("/r/dist/i.js", "webpack://p/./i.ts", None, "webpack://p/./i.ts"),
+        ("/r/dist/i.js", "../src/i.ts", Some("/r/dist"), "/r/src/i.ts"),
+        ("/r/dist/i.js", "./i.ts", Some("/r/src/"), "/r/src/i.ts"),
+        (r"C:\r\dist\i.js", "../src/i.ts", Some(r"C:\r\dist"), r"C:\r\src\i.ts"),
+        ("/r/dist/i.js", "../i.ts", Some(r"\\host\share\a"), r"\\host\share\i.ts"),
+        ("/r/dist/i.js", "../i.ts", Some("webpack://p/a"), "webpack://p/a/../i.ts"),
+        ("/r/dist/i.js", "../i.ts", Some("//host/share"), "//host/share/../i.ts"),
     ] {
         assert_eq!(path_of(generated, source, root), expected, "{generated} {source} {root:?}");
     }

@@ -18,11 +18,25 @@ pub fn has_resolved_source(sm: &SourceMap) -> bool {
 /// A path that starts with a `.` or `..` segment is relative to the directory of
 /// the generated file, as in `istanbul-lib-source-maps`. Without this step,
 /// `../src/index.ts` of two packages is one path, and the remap adds the counters
-/// of two files. Any other path stays as the map gives it.
+/// of two files. With an absolute `sourceRoot`, such a path is relative to that
+/// root. Any other path stays as the map gives it.
 pub fn resolve_source_path(sm: &SourceMap, source: u32, generated_path: &str) -> Option<String> {
     let path = join_source_root(sm, source)?;
-    let is_dot_path = matches!(path.split(SEPARATORS).next(), Some("." | ".."));
-    Some(if is_dot_path { resolve_dot_path(&path, generated_path) } else { path })
+    Some(if is_dot_path(&path) { resolve_dot_path(&path, generated_path) } else { path })
+}
+
+fn is_dot_path(path: &str) -> bool {
+    matches!(path.split(SEPARATORS).next(), Some("." | ".."))
+}
+
+/// Whether `root` is `/...`, `C:\...` or `\\server\...`. A path that starts with `//`
+/// can be a server name, so it does not count.
+fn is_absolute_path(root: &str) -> bool {
+    let path = match root.as_bytes() {
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => &root[2..],
+        _ => root,
+    };
+    path.starts_with(SEPARATORS) && !path.starts_with("//")
 }
 
 fn join_source_root(sm: &SourceMap, source: u32) -> Option<String> {
@@ -41,6 +55,11 @@ fn join_source_root(sm: &SourceMap, source: u32) -> Option<String> {
     // and re-join with Istanbul's separator rule so coverage paths match what
     // existing reporters expect.
     let bare = source.strip_prefix(root).unwrap_or(source.as_str());
+    // `/r/dist/../src/index.ts` and `/r/src/index.ts` are one file.
+    if is_dot_path(bare) && is_absolute_path(root) {
+        let separator = if root.contains('\\') { '\\' } else { '/' };
+        return Some(resolve_dot_path(bare, &format!("{root}{separator}")));
+    }
     if root.ends_with('/') || bare.starts_with('/') {
         Some(format!("{root}{bare}"))
     } else {
