@@ -6,7 +6,7 @@ use std::{fs, process::Command};
 
 use rustc_hash::FxHashSet;
 
-use oxc_coverage_instrument::{InstrumentOptions, instrument};
+use oxc_coverage_instrument::{InputSourceMap, InstrumentOptions, TypeScriptOptions, instrument};
 
 use crate::common::{
     NodeEvalResult, assert_coverage_map_well_formed, assert_reparses, eval_in_node_worker,
@@ -283,7 +283,7 @@ fn track_optional_chain_false_leaves_chain_native() {
     // `optional-chain` branch and no `_oc` helper, matching
     // istanbul-lib-instrument.
     let source = "function f(e, cb) { return e?.stderr?.['k']?.replace(/x/, 'y') ?? cb?.(1); }";
-    let opts = InstrumentOptions { track_optional_chain: false, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_track_optional_chain(false);
     let r = instrument(source, "test.js", &opts).unwrap();
 
     let oc_count =
@@ -301,7 +301,7 @@ fn track_optional_chain_false_leaves_chain_native() {
 fn track_optional_chain_toggle_leaves_statement_and_function_counts_alone() {
     let source = "function f(e) { return e?.stderr?.replace(/x/, 'y'); }";
     let tracked = instrument_js(source);
-    let opts = InstrumentOptions { track_optional_chain: false, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_track_optional_chain(false);
     let untracked = instrument(source, "test.js", &opts).unwrap();
     assert_eq!(
         tracked.coverage_map.statement_map.len(),
@@ -592,7 +592,7 @@ fn source_map_disabled_by_default() {
 #[test]
 fn source_map_accounts_for_preamble_offset() {
     let source = "console.log('mapped');";
-    let opts = InstrumentOptions { source_map: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_source_map(true);
     let result = instrument(source, "test.js", &opts).unwrap();
     let sm_json = result.source_map.as_ref().unwrap();
     let sm = oxc_sourcemap::SourceMap::from_json_string(sm_json).unwrap();
@@ -619,7 +619,7 @@ fn source_map_accounts_for_preamble_offset() {
 fn source_map_preserves_mappings_before_preamble_insertion() {
     let source =
         "#!/usr/bin/env node\n/*! retained */\n\"use strict\";\nconsole.log(object?.mapped);";
-    let opts = InstrumentOptions { source_map: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_source_map(true);
     let result = instrument(source, "test.js", &opts).unwrap();
     let lines: Vec<_> = result.code.lines().collect();
     assert_eq!(lines[0], "#!/usr/bin/env node");
@@ -716,10 +716,7 @@ fn positions_are_1_based_line_0_based_column() {
 
 #[test]
 fn custom_coverage_variable() {
-    let opts = InstrumentOptions {
-        coverage_variable: "__custom_cov__".to_string(),
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_coverage_variable("__custom_cov__".to_string());
     let result = instrument("const x = 1;", "test.js", &opts).unwrap();
     assert!(result.code.contains("__custom_cov__"));
 }
@@ -740,10 +737,7 @@ fn inherited_object_property_names_are_rejected_as_coverage_variables() {
         "__lookupGetter__",
         "__lookupSetter__",
     ] {
-        let options = InstrumentOptions {
-            coverage_variable: name.to_string(),
-            ..InstrumentOptions::default()
-        };
+        let options = InstrumentOptions::default().with_coverage_variable(name.to_string());
         let error = instrument("const x = 1;", "test.js", &options)
             .expect_err("inherited Object property must be rejected");
         assert!(error.to_string().contains("invalid coverage variable"), "{name}: {error}");
@@ -844,12 +838,9 @@ fn deeply_nested_arrows() {
 
 #[test]
 fn input_source_map_stored_on_coverage() {
-    let opts = InstrumentOptions {
-        input_source_map: Some(
-            r#"{"version":3,"sources":["test.ts"],"mappings":"AAAA"}"#.to_string(),
-        ),
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_input_source_map(Some(InputSourceMap::new(
+        r#"{"version":3,"sources":["test.ts"],"mappings":"AAAA"}"#.to_string(),
+    )));
     let result = instrument("const x = 1;", "test.js", &opts).unwrap();
     let json = serde_json::to_value(&result.coverage_map).unwrap();
     assert!(json["inputSourceMap"].is_object());
@@ -884,11 +875,9 @@ fn composed_source_map_resolves_positions_to_original_source() {
         r#"{{"version":3,"sources":["original.ts"],"sourcesContent":[{original_ts:?}],"mappings":"AAAA;AACA;AACA","names":[]}}"#,
     );
 
-    let opts = InstrumentOptions {
-        source_map: true,
-        input_source_map: Some(input_sm),
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_source_map(true)
+        .with_input_source_map(Some(InputSourceMap::new(input_sm)));
     let result = instrument(intermediate_js, "intermediate.js", &opts).unwrap();
 
     let raw = result.source_map.expect("output source map present");
@@ -942,10 +931,8 @@ fn composed_source_map_resolves_positions_to_original_source() {
 
 #[test]
 fn input_source_map_invalid_json_ignored() {
-    let opts = InstrumentOptions {
-        input_source_map: Some("not valid json".to_string()),
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_input_source_map(Some(InputSourceMap::new("not valid json".to_string())));
     let result = instrument("const x = 1;", "test.js", &opts).unwrap();
     let json = serde_json::to_value(&result.coverage_map).unwrap();
     assert!(json.get("inputSourceMap").is_none());
@@ -955,10 +942,7 @@ fn input_source_map_invalid_json_ignored() {
 
 #[test]
 fn invalid_coverage_variable_returns_error() {
-    let opts = InstrumentOptions {
-        coverage_variable: "it's_broken".to_string(),
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_coverage_variable("it's_broken".to_string());
     let result = instrument("const x = 1;", "test.js", &opts);
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("invalid coverage variable"));
@@ -966,10 +950,7 @@ fn invalid_coverage_variable_returns_error() {
 
 #[test]
 fn valid_coverage_variable_with_dollar() {
-    let opts = InstrumentOptions {
-        coverage_variable: "$coverage".to_string(),
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_coverage_variable("$coverage".to_string());
     let result = instrument("const x = 1;", "test.js", &opts);
     assert!(result.is_ok());
     assert!(result.unwrap().code.contains("$coverage"));
@@ -1041,7 +1022,7 @@ fn unknown_extension_treated_as_js() {
 
 #[test]
 fn source_map_with_ignore_file() {
-    let opts = InstrumentOptions { source_map: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_source_map(true);
     let result =
         instrument("/* istanbul ignore file */\nfunction f() { return 1; }", "test.js", &opts)
             .unwrap();
@@ -1053,11 +1034,9 @@ fn source_map_with_ignore_file() {
 
 #[test]
 fn source_map_with_invalid_input_still_works() {
-    let opts = InstrumentOptions {
-        source_map: true,
-        input_source_map: Some("not valid json".to_string()),
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_source_map(true)
+        .with_input_source_map(Some(InputSourceMap::new("not valid json".to_string())));
     let result = instrument("function f() { return 1; }", "test.js", &opts).unwrap();
     // Should still produce a source map (just not composed)
     assert!(result.source_map.is_some());
@@ -1243,7 +1222,7 @@ fn stripped_type_only_binding_does_not_force_coverage_suffix() {
     let filename = "type-only-collision.ts";
     let base = base_coverage_binding(filename);
     let source = format!("type {base} = number; console.log('ok');");
-    let options = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
+    let options = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
     let result = instrument(&source, filename, &options).unwrap();
 
     assert!(result.code.starts_with(&format!("function {base}()")));
@@ -1276,10 +1255,8 @@ fn private_class_property_initializer_gets_statement() {
 
 #[test]
 fn ignore_class_methods_skips_function_counter() {
-    let opts = InstrumentOptions {
-        ignore_class_methods: vec!["render".to_string(), "componentDidMount".to_string()],
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_ignore_class_methods(vec!["render".to_string(), "componentDidMount".to_string()]);
     let result = instrument(
         "class App { render() { return 1; } update() { return 2; } componentDidMount() { return 3; } }",
         "test.js",
@@ -1296,10 +1273,7 @@ fn ignore_class_methods_skips_function_counter() {
 
 #[test]
 fn ignore_class_methods_skips_method_body() {
-    let opts = InstrumentOptions {
-        ignore_class_methods: vec!["render".to_string()],
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_ignore_class_methods(vec!["render".to_string()]);
     let result =
         instrument("class App { render() { const x = 1; return x; } }", "test.js", &opts).unwrap();
     // Istanbul's ignoreClassMethods skips the whole matched method body.
@@ -1309,10 +1283,8 @@ fn ignore_class_methods_skips_method_body() {
 
 #[test]
 fn ignore_class_methods_skips_named_function_expression_body() {
-    let opts = InstrumentOptions {
-        ignore_class_methods: vec!["testMethod".to_string()],
-        ..InstrumentOptions::default()
-    };
+    let opts =
+        InstrumentOptions::default().with_ignore_class_methods(vec!["testMethod".to_string()]);
     let result = instrument(
         "function TestClass() {}\n\
          TestClass.prototype.testMethod = function testMethod(i) { return i; };\n\
@@ -1340,10 +1312,7 @@ fn ignore_class_methods_skips_named_function_expression_body() {
 
 #[test]
 fn ignore_class_methods_string_literal_key() {
-    let opts = InstrumentOptions {
-        ignore_class_methods: vec!["render".to_string()],
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_ignore_class_methods(vec!["render".to_string()]);
     // String-literal method key should also be matched
     let result = instrument(
         "class App { \"render\"() { return 1; } update() { return 2; } }",
@@ -1359,7 +1328,7 @@ fn ignore_class_methods_string_literal_key() {
 
 #[test]
 fn report_logic_adds_bt_field() {
-    let opts = InstrumentOptions { report_logic: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_report_logic(true);
     let result = instrument("const x = a && b;", "test.js", &opts).unwrap();
     assert!(result.coverage_map.b_t.is_some(), "bT should be present when report_logic is enabled");
     let b_t = result.coverage_map.b_t.unwrap();
@@ -1380,7 +1349,7 @@ fn report_logic_disabled_no_bt_field() {
 
 #[test]
 fn report_logic_wraps_with_helper() {
-    let opts = InstrumentOptions { report_logic: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_report_logic(true);
     let result = instrument("const x = a || b;", "test.js", &opts).unwrap();
     // The code should contain calls to the truthy tracking helper
     assert!(result.code.contains("_bt("), "Should contain truthy tracking helper calls");
@@ -1406,7 +1375,7 @@ fn report_logic_wraps_with_helper() {
 
 #[test]
 fn report_logic_only_for_logical_expressions() {
-    let opts = InstrumentOptions { report_logic: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_report_logic(true);
     let result = instrument("if (x) { a(); } else { b(); }", "test.js", &opts).unwrap();
     // Only logical expressions get bT entries; an if/else branch never does.
     assert!(
@@ -1417,7 +1386,7 @@ fn report_logic_only_for_logical_expressions() {
 
 #[test]
 fn report_logic_chained_logical() {
-    let opts = InstrumentOptions { report_logic: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_report_logic(true);
     let result = instrument("const x = a && b && c;", "test.js", &opts).unwrap();
     let b_t = result.coverage_map.b_t.unwrap();
     assert_eq!(b_t.len(), 1);
@@ -1427,7 +1396,7 @@ fn report_logic_chained_logical() {
 
 #[test]
 fn report_logic_nullish_coalescing() {
-    let opts = InstrumentOptions { report_logic: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_report_logic(true);
     let result = instrument("const x = a ?? b;", "test.js", &opts).unwrap();
     let b_t = result.coverage_map.b_t.unwrap();
     assert_eq!(b_t.len(), 1, "Nullish coalescing should have bT entry");
@@ -1682,13 +1651,9 @@ fn source_map_composition_with_partial_input_map() {
     // have no corresponding entry. The composed map must not misattribute those
     // unmapped positions to the wrong original source: the fallback emits a
     // position-only token instead of reusing the output map's source id.
-    let opts = InstrumentOptions {
-        source_map: true,
-        input_source_map: Some(
+    let opts = InstrumentOptions::default().with_source_map(true).with_input_source_map(Some(InputSourceMap::new(
             r#"{"version":3,"sources":["original.ts"],"sourcesContent":["const x: number = 1;\nconst y: number = 2;"],"mappings":"AAAA"}"#.to_string(),
-        ),
-        ..InstrumentOptions::default()
-    };
+        )));
     let result = instrument("const x = 1;\nconst y = 2;", "test.js", &opts).unwrap();
     let sm_json = result.source_map.as_ref().unwrap();
     let sm: serde_json::Value = serde_json::from_str(sm_json).unwrap();
@@ -1711,14 +1676,10 @@ fn source_map_composition_preserves_input_names() {
     // Input mappings (on intermediate source `const foo = bar;`):
     //   gen 0:0  -> src 0:0  name "foo" (idx 0)  -> "AAAAA"
     //   gen 0:6  -> src 0:6  name "bar" (idx 1)  -> delta [6,0,0,6,1] -> "MAAMC"
-    let opts = InstrumentOptions {
-        source_map: true,
-        input_source_map: Some(
+    let opts = InstrumentOptions::default().with_source_map(true).with_input_source_map(Some(InputSourceMap::new(
             r#"{"version":3,"sources":["original.ts"],"sourcesContent":["const foo = bar;"],"names":["foo","bar"],"mappings":"AAAAA,MAAMC"}"#
                 .to_string(),
-        ),
-        ..InstrumentOptions::default()
-    };
+        )));
     let result = instrument("const foo = bar;", "test.js", &opts).unwrap();
     let sm: serde_json::Value = serde_json::from_str(result.source_map.as_ref().unwrap()).unwrap();
     let names: Vec<&str> =
@@ -1773,12 +1734,10 @@ fn hoisted_function_runs_before_module_body_in_esm_cycle() {
         ("default", InstrumentOptions::default()),
         (
             "istanbul",
-            InstrumentOptions {
-                compat: Some(oxc_coverage_instrument::CompatProfile::Istanbul),
-                ..InstrumentOptions::default()
-            },
+            InstrumentOptions::default()
+                .with_compat(Some(oxc_coverage_instrument::CompatProfile::Istanbul)),
         ),
-        ("logic", InstrumentOptions { report_logic: true, ..InstrumentOptions::default() }),
+        ("logic", InstrumentOptions::default().with_report_logic(true)),
     ];
     for (label, options) in profiles {
         let output = run_cyclic_esm(label, &options);

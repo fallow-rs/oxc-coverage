@@ -18,16 +18,16 @@ use oxc_coverage_v8::ClassMemberSpans;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::{GetSpan, SourceType, Span};
-use oxc_transformer::{
-    DecoratorOptions, JsxOptions, TransformOptions, Transformer, TypeScriptOptions,
-};
+use oxc_transformer::{DecoratorOptions, JsxOptions, TransformOptions, Transformer};
 
 use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
 use crate::coverage_builder::build_file_coverage;
 use crate::coverage_json::coverage_json;
 #[cfg(feature = "function-identity")]
 use crate::function_identity::build_function_identity_map;
+use crate::input_source_map::{InputMapCoverage, InputSourceMap};
 use crate::source_text::LineIndex;
+use crate::typescript::{DecoratorMode, TypeScriptOptions};
 use crate::v8_to_istanbul::V8ToIstanbulOptions;
 use crate::vite_code::ViteCode;
 use crate::wall_time::{HelperSite, WallTimePass, hooks as wall_time_hooks};
@@ -75,7 +75,13 @@ pub enum CompatProfile {
 }
 
 /// Options for the `instrument` function.
+///
+/// Start from [`InstrumentOptions::default`] and chain the `with_*` methods,
+/// one for each field. The fields are public, so `options.report_logic = true`
+/// also works. The struct is `#[non_exhaustive]`: a crate feature can add a
+/// field, and the caller still compiles.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct InstrumentOptions {
     /// Optional compatibility preset. Defaults to the native Oxc behavior.
     pub compat: Option<CompatProfile>,
@@ -87,34 +93,12 @@ pub struct InstrumentOptions {
     pub coverage_variable: String,
     /// Whether to generate a source map for the instrumented output.
     pub source_map: bool,
-    /// Input source map JSON string from a prior transformation (e.g., TypeScript -> JS).
-    /// When provided, this is stored on the `FileCoverage` as `inputSourceMap` so
-    /// downstream tools (nyc, istanbul-reports) can chain back to the original source.
-    pub input_source_map: Option<String>,
-    /// When true AND [`InstrumentOptions::input_source_map`] is set, compose the
-    /// input source map into the coverage map during instrumentation instead of
-    /// embedding it for downstream composition. Has no effect when
-    /// `input_source_map` is `None`.
+    /// The source map of an earlier transform of the input, and what to do with
+    /// it: embed it in the coverage map or compose the two, and chain the
+    /// output source map through it or not.
     ///
-    /// See [Composing an input source map](crate#composing-an-input-source-map)
-    /// for what this changes about the emitted map and counters.
-    ///
-    /// Defaults to `false`.
-    pub compose_input_source_map: bool,
-    /// When true (the default), the output source map is composed with
-    /// [`InstrumentOptions::input_source_map`], so it maps the instrumented
-    /// code to the original source.
-    ///
-    /// Set to false when the host chains source maps itself, as Vite and
-    /// Rollup do. The output map then maps the instrumented code to `source`.
-    /// A host that chains an already composed map applies the input map twice.
-    pub compose_output_source_map: bool,
-    /// How range ends resolve when
-    /// [`InstrumentOptions::compose_input_source_map`] is set.
-    ///
-    /// Defaults to [`RangeEnds::NextToken`], the rule of
-    /// `istanbul-lib-source-maps`.
-    pub range_ends: RangeEnds,
+    /// Defaults to `None`, for an input that no earlier transform produced.
+    pub input_source_map: Option<InputSourceMap>,
     /// When true, adds truthy-value tracking (`bT`) for logical expression operands.
     /// This enables nyc-style logic coverage that tracks not just which branch was
     /// taken, but whether each operand evaluated to a truthy value.
@@ -137,38 +121,18 @@ pub struct InstrumentOptions {
     /// Matches Istanbul's `ignoreClassMethods` behavior for class methods and
     /// named function expressions with a matching id.
     pub ignore_class_methods: Vec<String>,
-    /// When true, run `oxc_transformer`'s TypeScript-strip pass on the parsed
-    /// AST before coverage instrumentation. Set this when passing raw
-    /// TypeScript source that has not been pre-transformed by Babel / tsc /
-    /// esbuild.
+    /// Remove TypeScript syntax before coverage instrumentation, with
+    /// `oxc_transformer`'s TypeScript-strip pass. `None` leaves the program as
+    /// the parser gives it. Set this when passing raw TypeScript source that
+    /// has not been pre-transformed by Babel / tsc / esbuild.
     ///
     /// See [TypeScript and decorators](crate#typescript-and-decorators) for the
     /// positions the stripped output reports and what happens to raw TypeScript
     /// when this is left off.
     ///
-    /// Defaults to `false`, for callers that supply JavaScript already
+    /// Defaults to `None`, for callers that supply JavaScript already
     /// transformed by Babel / tsc / esbuild.
-    pub strip_typescript: bool,
-    /// How decorator syntax is handled by the strip pass. See
-    /// [`DecoratorMode`] for the variants and their semantics. Has no effect
-    /// unless `strip_typescript` is also true.
-    ///
-    /// Defaults to [`DecoratorMode::PassThrough`]: decorator syntax flows
-    /// through verbatim and a downstream tool is responsible for lowering it.
-    pub decorator_mode: DecoratorMode,
-    /// Whether the source is compiled under [`strictNullChecks`]. Only
-    /// consulted when `decorator_mode` is
-    /// [`DecoratorMode::ExperimentalWithMetadata`], where it decides how a
-    /// nullable union is written into the emitted `design:type` metadata.
-    ///
-    /// See [TypeScript and decorators](crate#typescript-and-decorators) for the
-    /// consumers that read that metadata and why a mismatch is silent.
-    ///
-    /// Defaults to `true`, matching both the oxc default and `tsc` under
-    /// `strict`.
-    ///
-    /// [`strictNullChecks`]: https://www.typescriptlang.org/tsconfig#strictNullChecks
-    pub strict_null_checks: bool,
+    pub typescript: Option<TypeScriptOptions>,
     /// When true, attach an optional `x_fallow_functionMap` overlay to the
     /// resulting `FileCoverage`. The overlay carries a stable
     /// `fallow:fn:<hex>` identity per function, keyed by the same ids as
@@ -215,64 +179,6 @@ pub struct InstrumentOptions {
     pub wall_time: Option<WallTimeOptions>,
 }
 
-/// How `strip_typescript` handles decorator syntax.
-///
-/// The Rust API uses a single enum so invalid combinations (e.g. "emit
-/// metadata without lowering decorators") are unrepresentable; the
-/// upstream `oxc_transformer` decorator pass is gated on legacy-mode being
-/// on, and metadata emission is only meaningful when lowering is active.
-///
-/// The napi surface keeps the two-optional-boolean shape
-/// (`experimentalDecorators` + `emitDecoratorMetadata`) familiar from
-/// `tsconfig.json` and reconstructs this enum on the adapter side,
-/// returning a JS `Error` for the invalid combination instead of silently
-/// promoting it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DecoratorMode {
-    /// Decorator syntax flows through verbatim. A downstream tool (Babel,
-    /// tsc, esbuild) is expected to lower it.
-    #[default]
-    PassThrough,
-    /// Lower TypeScript `experimentalDecorators` syntax (the
-    /// `@Injectable()` / `@Controller()` style used by NestJS, Angular,
-    /// class-validator, TypeORM) into runtime `_decorate(...)` calls. No
-    /// `design:type` / `design:paramtypes` / `design:returntype` metadata
-    /// is emitted. Mirrors `experimentalDecorators: true` +
-    /// `emitDecoratorMetadata: false` in `tsconfig.json`.
-    ///
-    /// The transformer emits ES module imports from
-    /// `@oxc-project/runtime/helpers/*` at the top of the file; consumers
-    /// must install `@oxc-project/runtime` (or provide an equivalent
-    /// shim). See the README for details and troubleshooting.
-    Experimental,
-    /// Lower experimental decorators AND emit TypeScript-style decorator
-    /// metadata (`design:type`, `design:paramtypes`, `design:returntype`)
-    /// as `_decorateMetadata(...)` calls alongside each decorated class /
-    /// method / property / accessor. Required for NestJS dependency
-    /// injection, TypeORM column type inference, and class-validator's
-    /// metadata-driven validation. Mirrors `experimentalDecorators: true`
-    /// + `emitDecoratorMetadata: true` in `tsconfig.json`.
-    ///
-    /// Same `@oxc-project/runtime` requirement as [`Self::Experimental`].
-    ExperimentalWithMetadata,
-}
-
-impl DecoratorMode {
-    /// Whether legacy decorator lowering should be enabled on the upstream
-    /// transformer (i.e. `DecoratorOptions::legacy`).
-    #[must_use]
-    pub const fn legacy(self) -> bool {
-        matches!(self, Self::Experimental | Self::ExperimentalWithMetadata)
-    }
-
-    /// Whether `design:type` / `design:paramtypes` / `design:returntype`
-    /// metadata should be emitted alongside lowered decorators.
-    #[must_use]
-    pub const fn emit_metadata(self) -> bool {
-        matches!(self, Self::ExperimentalWithMetadata)
-    }
-}
-
 impl Default for InstrumentOptions {
     fn default() -> Self {
         Self {
@@ -281,15 +187,10 @@ impl Default for InstrumentOptions {
             coverage_variable: "__coverage__".to_string(),
             source_map: false,
             input_source_map: None,
-            compose_input_source_map: false,
-            compose_output_source_map: true,
-            range_ends: RangeEnds::default(),
             report_logic: false,
             track_optional_chain: true,
             ignore_class_methods: Vec::new(),
-            strip_typescript: false,
-            decorator_mode: DecoratorMode::PassThrough,
-            strict_null_checks: true,
+            typescript: None,
             #[cfg(feature = "function-identity")]
             function_identity_overlay: false,
             name_callback_arguments: false,
@@ -302,14 +203,13 @@ impl Default for InstrumentOptions {
 
 /// Consuming builder over [`InstrumentOptions::default`], one method per field.
 ///
-/// Struct-literal construction stays available, but it breaks whenever a new
-/// option is added; chaining off `default()` does not.
-///
 /// ```
-/// use oxc_coverage_instrument::InstrumentOptions;
+/// use oxc_coverage_instrument::{InputSourceMap, InstrumentOptions};
 ///
 /// let options = InstrumentOptions::default()
 ///     .with_coverage_variable("__my_coverage__".to_string())
+///     .with_source_map(true)
+///     .with_input_source_map(Some(InputSourceMap::new(r#"{"version":3}"#)))
 ///     .with_report_logic(true);
 ///
 /// assert_eq!(options.coverage_variable, "__my_coverage__");
@@ -346,29 +246,8 @@ impl InstrumentOptions {
 
     /// Set [`InstrumentOptions::input_source_map`].
     #[must_use]
-    pub fn with_input_source_map(mut self, input_source_map: Option<String>) -> Self {
+    pub fn with_input_source_map(mut self, input_source_map: Option<InputSourceMap>) -> Self {
         self.input_source_map = input_source_map;
-        self
-    }
-
-    /// Set [`InstrumentOptions::compose_input_source_map`].
-    #[must_use]
-    pub fn with_compose_input_source_map(mut self, compose: bool) -> Self {
-        self.compose_input_source_map = compose;
-        self
-    }
-
-    /// Set [`InstrumentOptions::compose_output_source_map`].
-    #[must_use]
-    pub fn with_compose_output_source_map(mut self, compose: bool) -> Self {
-        self.compose_output_source_map = compose;
-        self
-    }
-
-    /// Set [`InstrumentOptions::range_ends`].
-    #[must_use]
-    pub const fn with_range_ends(mut self, range_ends: RangeEnds) -> Self {
-        self.range_ends = range_ends;
         self
     }
 
@@ -393,24 +272,10 @@ impl InstrumentOptions {
         self
     }
 
-    /// Set [`InstrumentOptions::strip_typescript`].
+    /// Set [`InstrumentOptions::typescript`].
     #[must_use]
-    pub fn with_strip_typescript(mut self, strip: bool) -> Self {
-        self.strip_typescript = strip;
-        self
-    }
-
-    /// Set [`InstrumentOptions::decorator_mode`].
-    #[must_use]
-    pub fn with_decorator_mode(mut self, mode: DecoratorMode) -> Self {
-        self.decorator_mode = mode;
-        self
-    }
-
-    /// Set [`InstrumentOptions::strict_null_checks`].
-    #[must_use]
-    pub fn with_strict_null_checks(mut self, strict_null_checks: bool) -> Self {
-        self.strict_null_checks = strict_null_checks;
+    pub const fn with_typescript(mut self, typescript: Option<TypeScriptOptions>) -> Self {
+        self.typescript = typescript;
         self
     }
 
@@ -600,8 +465,8 @@ fn may_need_template_escape(coverage: &FileCoverage) -> bool {
 ///   `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
 /// - [`InstrumentError::ParseError`] if `source` cannot be parsed
 /// - [`InstrumentError::TransformError`] if
-///   [`InstrumentOptions::strip_typescript`] is set and the strip pass reports
-///   an error
+///   [`InstrumentOptions::typescript`] is set and the strip pass reports an
+///   error
 ///
 /// # Example
 ///
@@ -645,7 +510,7 @@ pub fn instrument(
     // `instrument_program_with_pragmas` before that traverse, so wrapping there
     // would emit `(x) => { x; }` and silently return `undefined`. The gate below
     // mirrors that early return: pre-expand only when the traverse will follow.
-    let pre_expanded_arrows = if options.strip_typescript && !pragmas.ignore_file {
+    let pre_expanded_arrows = if options.typescript.is_some() && !pragmas.ignore_file {
         pre_expand_concise_arrow_bodies(&allocator, &mut parsed.program)
     } else {
         PreExpandedArrows::default()
@@ -673,7 +538,7 @@ pub fn instrument(
         unhandled_pragmas,
     } = program_result;
 
-    if !instrumented && !options.strip_typescript {
+    if !instrumented && options.typescript.is_none() {
         return Ok(InstrumentResult {
             code: source.to_string(),
             coverage_map,
@@ -690,10 +555,11 @@ pub fn instrument(
         (instrumented && options.source_map).then_some(filename),
     );
     let source_map = emitted.source_map.as_deref().map(|sm| {
+        let chained = options.input_source_map.as_ref().filter(|input| input.chain_output);
         oxc_coverage_source_maps::finalize_generated_source_map(
             sm,
-            prepared_input_source_map.as_ref().filter(|_| options.compose_output_source_map),
-            options.input_source_map.as_deref().filter(|_| options.compose_output_source_map),
+            prepared_input_source_map.as_ref().filter(|_| chained.is_some()),
+            chained.map(|input| input.json.as_str()),
         )
     });
 
@@ -798,7 +664,7 @@ fn instrument_program_with_pragmas(
     let extension_suffixes = wall_time_hooks::reserved_binding_suffixes(options);
     let bindings = CoverageBindings::resolve(filename, &scoping, extension_suffixes);
     let eager_remapper =
-        options.compose_input_source_map.then_some(prepared_input_source_map).flatten();
+        prepared_input_source_map.filter(|_| composed_range_ends(options).is_some());
     let hooks = SatelliteHooks {
         eager: eager_remapper.map(|remapper| EagerGate::new(remapper, &lines)),
         wall_time: WallTimePass::new(
@@ -997,10 +863,10 @@ fn prepare_scoping<'arena>(
     // never reaches the transformer, so it does not pay for enum evaluation.
     let scoping =
         SemanticBuilder::new().with_enum_eval(true).build(program).semantic.into_scoping();
-    if !options.strip_typescript {
+    let Some(typescript) = options.typescript else {
         return Ok(scoping);
-    }
-    strip_typescript_pass(allocator, filename, program, scoping, options)
+    };
+    strip_typescript_pass(allocator, filename, program, scoping, typescript)
 }
 
 /// Run `oxc_transformer`'s TypeScript-strip pass on the parsed program in
@@ -1018,7 +884,7 @@ fn strip_typescript_pass<'arena>(
     filename: &str,
     program: &mut Program<'arena>,
     scoping: Scoping,
-    options: &InstrumentOptions,
+    options: TypeScriptOptions,
 ) -> Result<Scoping, InstrumentError> {
     // `JsxOptions::default()` calls `JsxOptions::enable()`, which would
     // rewrite `<div>` to `React.createElement` / `_jsx` on `.tsx` input.
@@ -1030,15 +896,18 @@ fn strip_typescript_pass<'arena>(
     // `decorator` defaults to `legacy: false, emit_decorator_metadata: false`,
     // which makes the decorator pass a no-op (syntax flows through verbatim).
     // Callers can opt into legacy lowering and metadata emission via
-    // `InstrumentOptions::decorator_mode`, and control how nullable unions are
-    // written into that metadata via `InstrumentOptions::strict_null_checks`.
+    // `TypeScriptOptions::decorators`. The transformer reads
+    // `strict_null_checks` only while it emits metadata.
     let transform_options = TransformOptions {
-        typescript: TypeScriptOptions::default(),
+        typescript: oxc_transformer::TypeScriptOptions::default(),
         jsx: JsxOptions::disable(),
         decorator: DecoratorOptions {
-            legacy: options.decorator_mode.legacy(),
-            emit_decorator_metadata: options.decorator_mode.emit_metadata(),
-            strict_null_checks: options.strict_null_checks,
+            legacy: options.decorators.legacy(),
+            emit_decorator_metadata: options.decorators.emit_metadata(),
+            strict_null_checks: !matches!(
+                options.decorators,
+                DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false }
+            ),
         },
         ..TransformOptions::default()
     };
@@ -1093,15 +962,28 @@ fn empty_coverage(filename: &str) -> FileCoverage {
 fn prepare_input_source_map(
     options: &InstrumentOptions,
 ) -> Option<oxc_coverage_source_maps::PositionRemapper> {
-    let composes_output = options.source_map && options.compose_output_source_map;
-    if !options.compose_input_source_map && !composes_output {
+    let input = options.input_source_map.as_ref()?;
+    let range_ends = composed_range_ends(options);
+    let composes_output = options.source_map && input.chain_output;
+    if range_ends.is_none() && !composes_output {
         return None;
     }
-    options
-        .input_source_map
-        .as_deref()
-        .and_then(oxc_coverage_source_maps::PositionRemapper::from_json)
-        .map(|remapper| remapper.with_range_ends(options.range_ends))
+    let remapper = oxc_coverage_source_maps::PositionRemapper::from_json(&input.json)?;
+    Some(match range_ends {
+        Some(range_ends) => remapper.with_range_ends(range_ends),
+        None => remapper,
+    })
+}
+
+/// The range-end rule of [`InputMapCoverage::Compose`], or `None` when the
+/// options compose no input map into the coverage map.
+const fn composed_range_ends(options: &InstrumentOptions) -> Option<RangeEnds> {
+    match &options.input_source_map {
+        Some(InputSourceMap { coverage: InputMapCoverage::Compose { range_ends }, .. }) => {
+            Some(*range_ends)
+        }
+        _ => None,
+    }
 }
 
 /// Add the `x_fallow_functionMap` overlay when
@@ -1133,8 +1015,8 @@ const fn add_function_identity_overlay(
 ) {
 }
 
-/// Compose `coverage_map` with the input source map when
-/// [`InstrumentOptions::compose_input_source_map`] is set.
+/// Compose `coverage_map` with the input source map for
+/// [`InputMapCoverage::Compose`], and embed the input map otherwise.
 fn compose_coverage_map(
     mut coverage_map: FileCoverage,
     options: &InstrumentOptions,
@@ -1148,16 +1030,15 @@ fn compose_coverage_map(
     // produces (the remap pipeline does not rewrite the overlay). An unusable
     // input map yields `None` here, leaving the embedded map in place for the
     // lazy remap path.
-    if options.compose_input_source_map
-        && options.input_source_map.is_some()
+    if composed_range_ends(options).is_some()
         && let Some(composed) =
             prepared_input_source_map.and_then(|prepared| prepared.remap_coverage(&coverage_map))
     {
         return composed;
     }
 
-    if let Some(input_sm) = options.input_source_map.as_deref() {
-        coverage_map.input_source_map = serde_json::from_str(input_sm).ok();
+    if let Some(input) = &options.input_source_map {
+        coverage_map.input_source_map = serde_json::from_str(&input.json).ok();
     }
 
     coverage_map
@@ -1395,7 +1276,7 @@ pub enum InstrumentError {
     #[cfg(feature = "wall-time")]
     InvalidWallTimeSampleRate(f64),
     /// The TypeScript strip pass produced diagnostics. Only emitted when
-    /// `InstrumentOptions::strip_typescript` is enabled. The vector
+    /// `InstrumentOptions::typescript` is set. The vector
     /// contains one entry per transformer diagnostic so callers can
     /// surface them individually instead of string-scraping a joined
     /// message.

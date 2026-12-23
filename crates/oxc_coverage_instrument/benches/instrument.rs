@@ -7,7 +7,9 @@ use std::fmt::Write as _;
 use cow_utils::CowUtils;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 
-use oxc_coverage_instrument::{InstrumentOptions, instrument};
+use oxc_coverage_instrument::{
+    InputMapCoverage, InputSourceMap, InstrumentOptions, RangeEnds, instrument,
+};
 
 const FIXTURES: &[(&str, &str)] = &[
     ("small_pragma", "pragmas.js"),
@@ -52,7 +54,7 @@ fn bench_instrument_fixtures(c: &mut Criterion) {
 fn bench_instrument_with_source_map(c: &mut Criterion) {
     let source = read_fixture("medium-app.js");
     let opts_no_sm = InstrumentOptions::default();
-    let opts_sm = InstrumentOptions { source_map: true, ..InstrumentOptions::default() };
+    let opts_sm = InstrumentOptions::default().with_source_map(true);
 
     let mut group = c.benchmark_group("source_map");
 
@@ -90,12 +92,12 @@ fn bench_eager_input_source_map(c: &mut Criterion) {
         let input_source_map = identity_source_map(&source, "original.ts");
 
         for &source_map in &[false, true] {
-            let options = InstrumentOptions {
-                source_map,
-                input_source_map: Some(input_source_map.clone()),
-                compose_input_source_map: true,
-                ..InstrumentOptions::default()
-            };
+            let options =
+                InstrumentOptions::default().with_source_map(source_map).with_input_source_map(
+                    Some(InputSourceMap::new(input_source_map.clone()).with_coverage(
+                        InputMapCoverage::Compose { range_ends: RangeEnds::default() },
+                    )),
+                );
             let output = if source_map { "with_output_map" } else { "coverage_only" };
             group.bench_with_input(
                 BenchmarkId::new(format!("{label}_{output}"), count),
@@ -154,7 +156,7 @@ fn bench_flat_statement_scaling(c: &mut Criterion) {
 /// the coverage map to the caller. The two benches separate serializing the
 /// map a second time from reusing the string `instrument` already produced.
 fn bench_napi_path(c: &mut Criterion) {
-    let opts = InstrumentOptions { source_map: true, ..InstrumentOptions::default() };
+    let opts = InstrumentOptions::default().with_source_map(true);
     let mut group = c.benchmark_group("napi_path");
 
     for (label, filename) in NAPI_FIXTURES {

@@ -201,10 +201,7 @@ fn pragma_ignore_next_skips_class_property_initializer_subtree() {
 fn ignore_class_methods_with_pragma_no_leak() {
     // When both ignoreClassMethods AND a pragma target the same method,
     // skip_next must not leak to the next statement after the method.
-    let opts = InstrumentOptions {
-        ignore_class_methods: vec!["render".to_string()],
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_ignore_class_methods(vec!["render".to_string()]);
     let result = instrument(
         "class App { /* istanbul ignore next */ render() { return 1; } update() { return 2; } }",
         "test.js",

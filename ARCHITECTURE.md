@@ -64,7 +64,7 @@ need no adjustment.
 | Coverage setup | AST, from JSON text of the host | serializes the `FileCoverage` to that JSON |
 | Scopes, symbols, references of generated code | yes | no |
 | Source maps: output map, input-map composition | no | yes |
-| Eager input-map gate (`compose_input_source_map`) | hook calls only | hook implementation |
+| Eager input-map gate (`InputMapCoverage::Compose`) | hook calls only | hook implementation |
 | `x_fallow_functionMap` overlay, wall-time instrumentation | no | yes |
 | V8-to-Istanbul conversion | records only | yes |
 

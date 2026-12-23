@@ -1,8 +1,7 @@
 use oxc_coverage_instrument::{CompatProfile, InstrumentOptions, instrument};
 
 fn istanbul(source: &str) -> oxc_coverage_instrument::InstrumentResult {
-    let options =
-        InstrumentOptions { compat: Some(CompatProfile::Istanbul), ..InstrumentOptions::default() };
+    let options = InstrumentOptions::default().with_compat(Some(CompatProfile::Istanbul));
     instrument(source, "compat.js", &options).expect("instrument with Istanbul profile")
 }
 
@@ -42,11 +41,9 @@ fn istanbul_profile_keeps_explicit_function_names() {
 
 #[test]
 fn istanbul_profile_overrides_callback_name_extension() {
-    let options = InstrumentOptions {
-        compat: Some(CompatProfile::Istanbul),
-        name_callback_arguments: true,
-        ..InstrumentOptions::default()
-    };
+    let options = InstrumentOptions::default()
+        .with_compat(Some(CompatProfile::Istanbul))
+        .with_name_callback_arguments(true);
     let result = instrument("items.map(() => 1);", "compat.js", &options).expect("instrument");
 
     assert_eq!(result.coverage_map.fn_map["0"].name, "(anonymous_0)");
@@ -308,8 +305,7 @@ fn istanbul_profile_counts_a_computed_key_function_on_its_own_counter() {
 
 #[test]
 fn istanbul_profile_registers_a_typescript_method_before_its_decorator_function() {
-    let options =
-        InstrumentOptions { compat: Some(CompatProfile::Istanbul), ..InstrumentOptions::default() };
+    let options = InstrumentOptions::default().with_compat(Some(CompatProfile::Istanbul));
     let source = "class C {\n  @dec(() => 2)\n  m(@p(function () {}) a) {}\n}";
     let result = instrument(source, "compat.ts", &options).expect("instrument");
 
@@ -495,7 +491,7 @@ fn istanbul_profile_keeps_a_default_whose_pragma_belongs_to_the_property() {
 
 #[test]
 fn parameter_default_location_starts_at_the_binding() {
-    let options = |compat| InstrumentOptions { compat, ..InstrumentOptions::default() };
+    let options = |compat| InstrumentOptions::default().with_compat(compat);
     for compat in [Some(CompatProfile::Istanbul), None] {
         for (source, start) in [
             ("class A { constructor(public a = () => 1) {} }", 29),
@@ -560,10 +556,7 @@ fn ignore_next_after_export_targets_the_declarator_or_the_class() {
     ];
     for source in sources {
         for options in [
-            InstrumentOptions {
-                compat: Some(CompatProfile::Istanbul),
-                ..InstrumentOptions::default()
-            },
+            InstrumentOptions::default().with_compat(Some(CompatProfile::Istanbul)),
             InstrumentOptions::default(),
         ] {
             let map = instrument(source, "compat.js", &options).expect("instrument").coverage_map;
@@ -585,7 +578,7 @@ fn profile_shape(
     filename: &str,
     compat: Option<CompatProfile>,
 ) -> (usize, usize, Vec<usize>) {
-    let options = InstrumentOptions { compat, ..InstrumentOptions::default() };
+    let options = InstrumentOptions::default().with_compat(compat);
     let map = instrument(source, filename, &options).expect("instrument").coverage_map;
     let branches = map.branch_map.values().map(|branch| branch.locations.len()).collect();
     (map.statement_map.len(), map.fn_map.len(), branches)

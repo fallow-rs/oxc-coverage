@@ -26,9 +26,9 @@ use std::{collections::HashMap, fmt};
 use napi::bindgen_prelude::Either;
 use napi_derive::napi;
 use oxc_coverage_instrument::{
-    CompatProfile as CoreCompatProfile, DecoratorMode,
-    InstrumentSourceType as CoreInstrumentSourceType, RemapOptions as CoreRemapOptions, SourceMaps,
-    WallTimeOptions as CoreWallTimeOptions,
+    CompatProfile as CoreCompatProfile, DecoratorMode, InputMapCoverage, InputSourceMap,
+    InstrumentSourceType as CoreInstrumentSourceType, RangeEnds, RemapOptions as CoreRemapOptions,
+    SourceMaps, TypeScriptOptions, WallTimeOptions as CoreWallTimeOptions,
 };
 
 /// Compatibility preset for the generated coverage shape.
@@ -635,16 +635,21 @@ fn looks_like_single_file_coverage(coverage_json: &str) -> bool {
         && obj.contains_key("branchMap")
 }
 
-/// Map the two JS-facing decorator booleans onto [`DecoratorMode`].
+/// Map the JS-facing decorator booleans onto [`DecoratorMode`].
 ///
 /// `(experimental = false, metadata = true)` is rejected: the upstream
 /// `oxc_transformer` decorator pass is gated on legacy mode, so metadata without
-/// decorator lowering has no effect.
-fn decorator_mode_from_flags(experimental: bool, metadata: bool) -> napi::Result<DecoratorMode> {
+/// decorator lowering has no effect. `strict_null_checks` applies to metadata
+/// only, and the other modes ignore it.
+fn decorator_mode_from_flags(
+    experimental: bool,
+    metadata: bool,
+    strict_null_checks: bool,
+) -> napi::Result<DecoratorMode> {
     match (experimental, metadata) {
         (false, false) => Ok(DecoratorMode::PassThrough),
         (true, false) => Ok(DecoratorMode::Experimental),
-        (true, true) => Ok(DecoratorMode::ExperimentalWithMetadata),
+        (true, true) => Ok(DecoratorMode::ExperimentalWithMetadata { strict_null_checks }),
         (false, true) => Err(napi::Error::new(
             napi::Status::InvalidArg,
             "emitDecoratorMetadata: true requires experimentalDecorators: true",
@@ -666,27 +671,42 @@ fn core_instrument_options_from(
 
     let experimental = options.experimental_decorators.unwrap_or(false);
     let metadata = options.emit_decorator_metadata.unwrap_or(false);
-    let decorator_mode = decorator_mode_from_flags(experimental, metadata)?;
-    Ok(oxc_coverage_instrument::InstrumentOptions {
-        compat: options.compat.map(Into::into),
-        source_type: options.source_type.map(Into::into),
-        coverage_variable: options.coverage_variable.unwrap_or_else(|| "__coverage__".to_string()),
-        source_map: options.source_map.unwrap_or(false),
-        input_source_map: options.input_source_map,
-        compose_input_source_map: options.compose_input_source_map.unwrap_or(false),
-        compose_output_source_map: options.compose_output_source_map.unwrap_or(true),
-        range_ends: oxc_coverage_instrument::RangeEnds::default(),
-        report_logic: options.report_logic.unwrap_or(false),
-        track_optional_chain: options.track_optional_chain_branches.unwrap_or(true),
-        ignore_class_methods: options.ignore_class_methods.unwrap_or_default(),
-        strip_typescript: options.strip_typescript.unwrap_or(false),
-        decorator_mode,
-        strict_null_checks: options.strict_null_checks.unwrap_or(true),
-        function_identity_overlay: options.function_identity_overlay.unwrap_or(false),
-        name_callback_arguments: options.name_callback_arguments.unwrap_or(false),
-        if_consequent_location: options.if_consequent_location.unwrap_or(false),
-        wall_time: wall_time_options_from(options.wall_time)?,
-    })
+    // The flags are checked also without `stripTypescript`, so an invalid pair
+    // is an error in each call.
+    let decorators = decorator_mode_from_flags(
+        experimental,
+        metadata,
+        options.strict_null_checks.unwrap_or(true),
+    )?;
+    let typescript = options
+        .strip_typescript
+        .unwrap_or(false)
+        .then(|| TypeScriptOptions::new().with_decorators(decorators));
+    let coverage = if options.compose_input_source_map.unwrap_or(false) {
+        InputMapCoverage::Compose { range_ends: RangeEnds::default() }
+    } else {
+        InputMapCoverage::Embed
+    };
+    let chain_output = options.compose_output_source_map.unwrap_or(true);
+    let input_source_map = options.input_source_map.map(|json| {
+        InputSourceMap::new(json).with_coverage(coverage).with_chain_output(chain_output)
+    });
+    Ok(oxc_coverage_instrument::InstrumentOptions::default()
+        .with_compat(options.compat.map(Into::into))
+        .with_source_type(options.source_type.map(Into::into))
+        .with_coverage_variable(
+            options.coverage_variable.unwrap_or_else(|| "__coverage__".to_string()),
+        )
+        .with_source_map(options.source_map.unwrap_or(false))
+        .with_input_source_map(input_source_map)
+        .with_report_logic(options.report_logic.unwrap_or(false))
+        .with_track_optional_chain(options.track_optional_chain_branches.unwrap_or(true))
+        .with_ignore_class_methods(options.ignore_class_methods.unwrap_or_default())
+        .with_typescript(typescript)
+        .with_function_identity_overlay(options.function_identity_overlay.unwrap_or(false))
+        .with_name_callback_arguments(options.name_callback_arguments.unwrap_or(false))
+        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false))
+        .with_wall_time(wall_time_options_from(options.wall_time)?))
 }
 
 fn wall_time_options_from(
@@ -721,7 +741,9 @@ fn wall_time_options_from(
 mod tests {
     use std::collections::HashMap;
 
-    use oxc_coverage_instrument::{CompatProfile as CoreCompatProfile, DecoratorMode};
+    use oxc_coverage_instrument::{
+        CompatProfile as CoreCompatProfile, DecoratorMode, InputMapCoverage, RangeEnds,
+    };
 
     use super::{
         InstrumentOptions, RemapOptions, core_instrument_options_from, core_remap_options_from,
@@ -898,16 +920,16 @@ mod tests {
     #[test]
     fn decorator_flags_map_to_core_modes() {
         assert_eq!(
-            decorator_mode_from_flags(false, false).expect("pass-through mode"),
+            decorator_mode_from_flags(false, false, true).expect("pass-through mode"),
             DecoratorMode::PassThrough,
         );
         assert_eq!(
-            decorator_mode_from_flags(true, false).expect("experimental mode"),
+            decorator_mode_from_flags(true, false, true).expect("experimental mode"),
             DecoratorMode::Experimental,
         );
         assert_eq!(
-            decorator_mode_from_flags(true, true).expect("metadata mode"),
-            DecoratorMode::ExperimentalWithMetadata,
+            decorator_mode_from_flags(true, true, false).expect("metadata mode"),
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false },
         );
     }
 
@@ -930,13 +952,11 @@ mod tests {
         assert_eq!(opts.compat, None);
         assert_eq!(opts.coverage_variable, "__coverage__");
         assert!(!opts.source_map);
-        assert!(!opts.compose_input_source_map);
-        assert!(opts.compose_output_source_map);
+        assert!(opts.input_source_map.is_none());
         assert!(!opts.report_logic);
         assert!(opts.track_optional_chain);
         assert_eq!(opts.ignore_class_methods, Vec::<String>::new());
-        assert!(!opts.strip_typescript);
-        assert_eq!(opts.decorator_mode, DecoratorMode::PassThrough);
+        assert!(opts.typescript.is_none());
         assert!(!opts.function_identity_overlay);
         assert!(!opts.name_callback_arguments);
         assert!(!opts.if_consequent_location);
@@ -957,6 +977,7 @@ mod tests {
         input.strip_typescript = Some(true);
         input.experimental_decorators = Some(true);
         input.emit_decorator_metadata = Some(true);
+        input.strict_null_checks = Some(false);
         input.function_identity_overlay = Some(true);
         input.name_callback_arguments = Some(true);
         input.if_consequent_location = Some(true);
@@ -965,17 +986,48 @@ mod tests {
         assert_eq!(opts.compat, Some(CoreCompatProfile::Istanbul));
         assert_eq!(opts.coverage_variable, "__cov");
         assert!(opts.source_map);
-        assert_eq!(opts.input_source_map.as_deref(), Some(r#"{"version":3}"#));
-        assert!(opts.compose_input_source_map);
-        assert!(!opts.compose_output_source_map);
+        let input_map = opts.input_source_map.expect("the input source map is set");
+        assert_eq!(input_map.json, r#"{"version":3}"#);
+        assert_eq!(
+            input_map.coverage,
+            InputMapCoverage::Compose { range_ends: RangeEnds::NextToken },
+        );
+        assert!(!input_map.chain_output);
         assert!(opts.report_logic);
         assert!(!opts.track_optional_chain);
         assert_eq!(opts.ignore_class_methods, ["render", "toJSON"]);
-        assert!(opts.strip_typescript);
-        assert_eq!(opts.decorator_mode, DecoratorMode::ExperimentalWithMetadata);
+        assert_eq!(
+            opts.typescript.expect("the strip pass is on").decorators,
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false },
+        );
         assert!(opts.function_identity_overlay);
         assert!(opts.name_callback_arguments);
         assert!(opts.if_consequent_location);
+    }
+
+    #[test]
+    fn absent_strict_null_checks_means_true() {
+        let mut input = empty_options();
+        input.strip_typescript = Some(true);
+        input.experimental_decorators = Some(true);
+        input.emit_decorator_metadata = Some(true);
+
+        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
+        assert_eq!(
+            opts.typescript.expect("the strip pass is on").decorators,
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: true },
+        );
+    }
+
+    #[test]
+    fn absent_compose_output_source_map_means_true() {
+        let mut input = empty_options();
+        input.input_source_map = Some(r#"{"version":3}"#.to_string());
+
+        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
+        let input_map = opts.input_source_map.expect("the input source map is set");
+        assert!(input_map.chain_output);
+        assert_eq!(input_map.coverage, InputMapCoverage::Embed);
     }
 
     #[test]

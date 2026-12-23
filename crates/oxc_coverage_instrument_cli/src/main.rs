@@ -33,7 +33,8 @@ use std::{
 };
 
 use oxc_coverage_instrument::{
-    CompatProfile, InstrumentOptions, InstrumentResult, WallTimeOptions, instrument,
+    CompatProfile, InstrumentOptions, InstrumentResult, TypeScriptOptions, WallTimeOptions,
+    instrument,
 };
 use oxc_coverage_reports::{
     CoverageMap, Format, ReportNode,
@@ -504,14 +505,12 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
         }
     };
 
-    let opts = InstrumentOptions {
-        coverage_variable: cli.flags.coverage_variable.clone(),
-        source_map: cli.flags.source_map,
-        compat: cli.flags.compat,
-        strip_typescript: cli.flags.strip_typescript,
-        wall_time: cli.flags.wall_time,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_coverage_variable(cli.flags.coverage_variable.clone())
+        .with_source_map(cli.flags.source_map)
+        .with_compat(cli.flags.compat)
+        .with_typescript(cli.flags.strip_typescript.then(TypeScriptOptions::new))
+        .with_wall_time(cli.flags.wall_time);
 
     let result = match instrument(&source, &cli.filename, &opts) {
         Ok(r) => r,

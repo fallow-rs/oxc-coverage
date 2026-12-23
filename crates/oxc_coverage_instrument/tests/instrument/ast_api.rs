@@ -486,10 +486,7 @@ fn ast_api_rejects_an_invalid_coverage_variable() {
     let mut parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
     assert!(!parsed.diagnostics.has_errors());
     let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
-    let options = InstrumentOptions {
-        coverage_variable: "not.valid".to_string(),
-        ..InstrumentOptions::default()
-    };
+    let options = InstrumentOptions::default().with_coverage_variable("not.valid".to_string());
 
     let result = instrument_program(
         &allocator,

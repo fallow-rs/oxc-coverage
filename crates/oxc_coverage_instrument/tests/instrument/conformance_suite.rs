@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, instrument};
+use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, TypeScriptOptions, instrument};
 
 /// Deserialized Istanbul reference data (from generate-reference.mjs output).
 ///
@@ -73,12 +73,11 @@ fn load_fixture(filename: &str) -> String {
 
 fn instrument_fixture(filename: &str) -> InstrumentResult {
     let source = load_fixture(filename);
-    let options = InstrumentOptions {
-        strip_typescript: std::path::Path::new(filename)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("ts")),
-        ..InstrumentOptions::default()
-    };
+    let is_typescript = std::path::Path::new(filename)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("ts"));
+    let options =
+        InstrumentOptions::default().with_typescript(is_typescript.then(TypeScriptOptions::new));
     instrument(&source, filename, &options)
         .unwrap_or_else(|e| panic!("Instrumentation failed for {filename}: {e}"))
 }

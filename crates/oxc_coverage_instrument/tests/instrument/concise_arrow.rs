@@ -10,10 +10,12 @@
 //! Two properties are easy to break and invisible in a coverage map read on
 //! its own, so both are pinned here: the instrumented arrow still returns what
 //! the source said it returns, checked by running the emitted code; and the
-//! recorded span is the one the source wrote, including when
-//! `strip_typescript` rewrites the body out from under it.
+//! recorded span is the one the source wrote, including when the TypeScript
+//! strip pass rewrites the body out from under it.
 
-use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, Location, instrument};
+use oxc_coverage_instrument::{
+    InstrumentOptions, InstrumentResult, Location, TypeScriptOptions, instrument,
+};
 
 use crate::common::eval_in_node_worker;
 
@@ -22,7 +24,7 @@ fn instrument_js(source: &str) -> InstrumentResult {
 }
 
 fn instrument_ts(source: &str) -> InstrumentResult {
-    let options = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
+    let options = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
     instrument(source, "concise.ts", &options).expect("instrument")
 }
 
@@ -152,7 +154,7 @@ const nonNull = (x?: number) => x!;
 const instantiate = (f: <T>(v: T) => T) => f<number>;
 const identity = <T,>(v: T): T => v;
 ";
-    let options = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
+    let options = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
     let result = instrument(source, "returns.ts", &options).expect("instrument");
     let report = run_node(&with_reporter(
         &result,
@@ -208,7 +210,7 @@ type IgnoreFileCase = (&'static str, &'static str, &'static str, &'static str);
 
 /// The TypeScript case carries every concise-body shape at once: plain,
 /// object-literal, curried, and each TypeScript-only wrapper the strip pass
-/// rewrites away. The JavaScript case is here because `strip_typescript` is an
+/// rewrites away. The JavaScript case is here because the strip pass is an
 /// option, not an extension: a `.js` bundle instrumented with stripping on
 /// takes the same path.
 const IGNORE_FILE_CASES: &[IgnoreFileCase] = &[
@@ -241,7 +243,7 @@ const curried = (x) => (y) => x + y;
 
 /// An ignore-file pragma returns before the coverage traverse, and that
 /// traverse is the only thing that turns a wrapped concise body back into a
-/// `return`. Under `strip_typescript` the wrapping happens earlier, before the
+/// `return`. Under the strip pass the wrapping happens earlier, before the
 /// pragma is acted on, so pre-expanding without that gate emits
 /// `(x) => { x * 2; }` for every arrow in the file. There is no coverage map to
 /// diff against istanbul and no counter to look wrong, only `undefined` where
@@ -252,7 +254,7 @@ fn ignore_file_concise_arrows_still_return_their_values_under_strip_typescript()
         for &(filename, body, results, expected) in IGNORE_FILE_CASES {
             let source = format!("/* {tool} ignore file */\n{body}");
             let options =
-                InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
+                InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
             let result = instrument(&source, filename, &options)
                 .unwrap_or_else(|error| panic!("{tool} {filename}: {error}"));
 
@@ -370,7 +372,7 @@ fn concise_body_that_is_a_branch_keeps_both_branch_and_function_entries() {
 // TypeScript-stripping path spans
 
 /// `(name, source, body-as-written)` for every TypeScript-only wrapper that
-/// `strip_typescript` rewrites away. The recorded span must be the wrapper's,
+/// the strip pass rewrites away. The recorded span must be the wrapper's,
 /// not the inner expression the strip pass leaves behind.
 const TS_WRAPPER_BODIES: &[(&str, &str, &str)] = &[
     ("as", "const asChain = (x: number) => x as unknown as string;", "x as unknown as string"),
@@ -437,7 +439,7 @@ const nested = (x) => [1, 2].map((y) => y * x);
     let stripped = instrument(
         source,
         "plain.js",
-        &InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() },
+        &InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new())),
     )
     .expect("stripped");
 

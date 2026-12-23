@@ -1,16 +1,19 @@
-//! Tests for `InstrumentOptions::strip_typescript`. Verifies that raw
+//! Tests for `InstrumentOptions::typescript`. Verifies that raw
 //! TypeScript source can be instrumented in one shot: the output is valid
 //! JavaScript (type annotations removed), and statementMap / branchMap
 //! positions still refer to the original TypeScript source offsets.
 
 use oxc_coverage_instrument::{
-    DecoratorMode, InstrumentError, InstrumentOptions, InstrumentSourceType, instrument,
+    DecoratorMode, InstrumentError, InstrumentOptions, InstrumentSourceType, TypeScriptOptions,
+    instrument,
 };
 
 use crate::common::assert_reparses;
 
 fn ts_opts() -> InstrumentOptions {
-    InstrumentOptions { source_map: true, strip_typescript: true, ..InstrumentOptions::default() }
+    InstrumentOptions::default()
+        .with_source_map(true)
+        .with_typescript(Some(TypeScriptOptions::new()))
 }
 
 #[test]
@@ -23,11 +26,9 @@ fn ts_query_id_uses_extension_before_query_for_source_type() {
 
 #[test]
 fn explicit_ts_source_type_handles_query_id() {
-    let options = InstrumentOptions {
-        source_type: Some(InstrumentSourceType::Ts),
-        strip_typescript: true,
-        ..InstrumentOptions::default()
-    };
+    let options = InstrumentOptions::default()
+        .with_source_type(Some(InstrumentSourceType::Ts))
+        .with_typescript(Some(TypeScriptOptions::new()));
     let result = instrument("const value: number = 1;", "/src/a.ts?raw", &options)
         .expect("explicit TypeScript source type instruments");
 
@@ -163,7 +164,7 @@ fn ts_direct_tsx_jsx_is_preserved_in_output() {
     let result = instrument(src, "app.tsx", &ts_opts()).expect("instrument");
     assert!(
         result.code.contains("<div>"),
-        "JSX must survive strip_typescript on .tsx, got: {}",
+        "JSX must survive the strip pass on .tsx, got: {}",
         result.code
     );
     assert!(!result.code.contains(": string"), "TS annotation must be stripped on .tsx");
@@ -203,11 +204,10 @@ fn ts_direct_decorator_metadata_emits_helper_imports() {
     // `_decorateMetadata("design:returntype", ...)` for every decorated
     // member that carries TypeScript type annotations. The helpers are
     // imported from `@oxc-project/runtime`.
-    let opts = InstrumentOptions {
-        strip_typescript: true,
-        decorator_mode: DecoratorMode::ExperimentalWithMetadata,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_typescript(Some(TypeScriptOptions::new().with_decorators(
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: true },
+        )));
     let result = instrument(NESTJS_SAMPLE, "foo.service.ts", &opts).expect("instrument");
     assert!(
         result.code.contains("import _decorate from \"@oxc-project/runtime/helpers/decorate\""),
@@ -250,11 +250,10 @@ export class C {\n\
 
 #[test]
 fn ts_direct_strict_null_checks_widens_nullable_design_type() {
-    let opts = InstrumentOptions {
-        strip_typescript: true,
-        decorator_mode: DecoratorMode::ExperimentalWithMetadata,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_typescript(Some(TypeScriptOptions::new().with_decorators(
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: true },
+        )));
     let result = instrument(NULLABLE_PROPERTY_SAMPLE, "c.ts", &opts).expect("instrument");
     assert!(
         result.code.contains("_decorateMetadata(\"design:type\", Object)"),
@@ -265,12 +264,10 @@ fn ts_direct_strict_null_checks_widens_nullable_design_type() {
 
 #[test]
 fn ts_direct_without_strict_null_checks_elides_null_from_design_type() {
-    let opts = InstrumentOptions {
-        strip_typescript: true,
-        decorator_mode: DecoratorMode::ExperimentalWithMetadata,
-        strict_null_checks: false,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_typescript(Some(TypeScriptOptions::new().with_decorators(
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false },
+        )));
     let result = instrument(NULLABLE_PROPERTY_SAMPLE, "c.ts", &opts).expect("instrument");
     assert!(
         result.code.contains("_decorateMetadata(\"design:type\", String)"),
@@ -287,11 +284,10 @@ fn ts_direct_decorator_metadata_statement_counters_land_on_real_lines() {
     // must never land at synthetic line 0 or beyond the original source end.
     // The typeof guards `emit_decorator_metadata` inserts carry a synthetic
     // span and register no branch, so they cannot appear here.
-    let opts = InstrumentOptions {
-        strip_typescript: true,
-        decorator_mode: DecoratorMode::ExperimentalWithMetadata,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_typescript(Some(TypeScriptOptions::new().with_decorators(
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: true },
+        )));
     let result = instrument(NESTJS_SAMPLE, "foo.service.ts", &opts).expect("instrument");
     let source_line_count = u32::try_from(NESTJS_SAMPLE.matches('\n').count()).unwrap();
 
@@ -328,11 +324,9 @@ fn ts_direct_experimental_decorators_only_no_metadata() {
     // class-validator and decorator-using libraries that DON'T need runtime
     // type metadata should be able to lower decorators without paying the
     // design:type / design:paramtypes / design:returntype emission cost.
-    let opts = InstrumentOptions {
-        strip_typescript: true,
-        decorator_mode: DecoratorMode::Experimental,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_typescript(Some(
+        TypeScriptOptions::new().with_decorators(DecoratorMode::Experimental),
+    ));
     let result = instrument(NESTJS_SAMPLE, "foo.service.ts", &opts).expect("instrument");
     assert!(
         result.code.contains("_decorate("),
@@ -350,8 +344,8 @@ fn ts_direct_experimental_decorators_only_no_metadata() {
 fn ts_direct_decorators_default_pass_through() {
     // The default mode emits the decorator syntax verbatim and imports no
     // helpers.
-    let opts = InstrumentOptions { strip_typescript: true, ..InstrumentOptions::default() };
-    assert_eq!(opts.decorator_mode, DecoratorMode::PassThrough);
+    let opts = InstrumentOptions::default().with_typescript(Some(TypeScriptOptions::new()));
+    assert_eq!(TypeScriptOptions::new().decorators, DecoratorMode::PassThrough);
     let result = instrument(NESTJS_SAMPLE, "foo.service.ts", &opts).expect("instrument");
     assert!(
         result.code.contains("@Injectable()"),
@@ -381,11 +375,10 @@ fn ts_direct_decorator_metadata_does_not_emit_synthetic_branches() {
     // user who enables metadata. The branch instrumenter must filter
     // these synthetic nodes out the same way it already filters the
     // synthesized else-arm of a transformed enum IIFE.
-    let opts = InstrumentOptions {
-        strip_typescript: true,
-        decorator_mode: DecoratorMode::ExperimentalWithMetadata,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default()
+        .with_typescript(Some(TypeScriptOptions::new().with_decorators(
+            DecoratorMode::ExperimentalWithMetadata { strict_null_checks: true },
+        )));
     let result = instrument(NESTJS_SAMPLE, "foo.service.ts", &opts).expect("instrument");
     for (key, entry) in &result.coverage_map.branch_map {
         let degenerate = (entry.loc.start.line, entry.loc.start.column)
