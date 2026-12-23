@@ -291,6 +291,23 @@ mod tests {
     }
 
     #[test]
+    fn backslashes_and_dot_segments_build_the_same_tree_as_plain_paths() {
+        let paths = [r"C:\\p\\src\\a.js", r"C:\\p\\.\\lib\\b.js", "C:/p/src/a.js"];
+        let entries: Vec<String> =
+            paths.iter().map(|path| format!("\"{path}\":{}", empty_file(path, true))).collect();
+        let map = parse_coverage_map(&format!("{{{}}}", entries.join(","))).unwrap();
+        let root = summarize(&map);
+        assert_eq!(
+            leaves(&root),
+            [
+                ("lib/b.js", r"C:\p\.\lib\b.js", 1),
+                ("src/a.js", "C:/p/src/a.js", 1),
+                ("src/a.js (2)", r"C:\p\src\a.js", 1),
+            ]
+        );
+    }
+
+    #[test]
     fn keys_without_a_path_segment_count_in_the_totals() {
         let json = format!("{{\"\":{},\"/\":{}}}", empty_file("", false), empty_file("/", true));
         let map = parse_coverage_map(&json).unwrap();

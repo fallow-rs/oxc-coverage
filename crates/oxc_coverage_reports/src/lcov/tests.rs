@@ -230,3 +230,11 @@ fn lf_lh_counts_unique_lines() {
     assert!(out.contains("LF:2"), "got:\n{out}");
     assert!(out.contains("LH:1"), "got:\n{out}");
 }
+
+#[test]
+fn line_breaks_in_names_do_not_start_a_record() {
+    let json = r#"{"a\nend_of_record.js":{"path":"a\nend_of_record.js","statementMap":{},"fnMap":{"0":{"name":"x\r\nLH:9","decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"loc":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"line":1}},"branchMap":{},"s":{},"f":{"0":1},"b":{}}}"#;
+    let out = render(json);
+    assert!(out.contains("SF:a_end_of_record.js\n"), "got:\n{out}");
+    assert!(out.contains("FN:1,x__LH:9\n") && out.contains("FNDA:1,x__LH:9\n"), "got:\n{out}");
+}

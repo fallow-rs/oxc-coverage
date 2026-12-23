@@ -82,6 +82,11 @@ mod tests {
     }
 
     #[test]
+    fn xml_attr_keeps_white_space_that_a_parser_normalizes() {
+        assert_eq!(xml_attr("a\tb\nc\rd e"), "a&#9;b&#10;c&#13;d e");
+    }
+
+    #[test]
     fn xml_attr_escapes_quotes_and_replaces_illegal_control_chars() {
         assert_eq!(xml_attr("a\u{0} ' \" & < >"), "a\u{FFFD} &apos; &quot; &amp; &lt; &gt;");
     }

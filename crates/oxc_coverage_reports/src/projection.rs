@@ -136,6 +136,20 @@ mod tests {
     }
 
     #[test]
+    fn a_relative_root_dir_starts_at_the_working_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let path = cwd.join("src").join("a.js");
+        let path = path.to_str().unwrap();
+        assert_eq!(relative_source_path(path, Path::new(".")), "src/a.js");
+        assert_eq!(relative_source_path(path, Path::new("lib/../src")), "a.js");
+        assert_eq!(relative_source_path(path, &cwd.join("lib/..")), "src/a.js");
+        assert_eq!(relative_source_path("src/a.js", Path::new(".")), "src/a.js");
+        let verbatim = path.replace('\\', "/");
+        assert_eq!(relative_source_path(path, Path::new("lib")), verbatim);
+        assert_eq!(relative_source_path(path, Path::new("")), verbatim);
+    }
+
+    #[test]
     fn line_hits_ignore_statement_map_entries_without_counters() {
         let json = r#"{"a.js":{"path":"a.js","statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":5}},"1":{"start":{"line":7,"column":0},"end":{"line":7,"column":5}}},"fnMap":{},"branchMap":{},"s":{"0":3},"f":{},"b":{}}}"#;
         let map = parse_coverage_map(json).unwrap();
