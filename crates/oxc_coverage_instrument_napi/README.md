@@ -488,6 +488,10 @@ import { writeHtmlReport } from 'oxc-coverage-instrument';
 writeHtmlReport(JSON.stringify(coverageMap), 'coverage/html', { rootDir: process.cwd() });
 ```
 
+`writeHtmlReport` returns the total metrics that the pages show, in the shape of
+`summarizeCoverage().total`. Use them for a threshold when the map carries an
+`inputSourceMap`.
+
 The html reporter is only in the native bindings. The WebAssembly binding returns
 an error for `writeHtmlReport` and keeps the other reports.
 

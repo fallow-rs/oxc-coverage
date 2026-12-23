@@ -2704,7 +2704,8 @@ globalThis.__result = {
     assert.throws(() => writeHtmlReport(coverageJson, outDir, { rootDir: root }), /native/);
     console.log('  [PASS] writeHtmlReport reports that it needs the native binding under WASI');
   } else {
-    writeHtmlReport(coverageJson, outDir, { rootDir: root, greenThreshold: 90 });
+    const shown = writeHtmlReport(coverageJson, outDir, { rootDir: root, greenThreshold: 90 });
+    assert.deepEqual(pick(shown), pick(summary.total), 'without a source map, the html totals match the summary');
     assert(existsSync(join(outDir, 'index.html')), 'html report writes index.html');
     // The page tree starts at the common path prefix (here `src/`), as in Istanbul.
     assert(existsSync(join(outDir, 'math.js.html')), 'html report writes one page per file');
@@ -2715,6 +2716,38 @@ globalThis.__result = {
       'an out-of-range greenThreshold is rejected',
     );
     console.log('  [PASS] writeHtmlReport writes the html tree');
+
+    // The source map puts both generated lines on one original line.
+    const position = (line, column) => ({ line, column });
+    const mapped = {
+      'a.js': {
+        path: 'a.js',
+        statementMap: {
+          0: { start: position(1, 0), end: position(1, 1) },
+          1: { start: position(2, 0), end: position(2, 1) },
+        },
+        fnMap: {},
+        branchMap: {},
+        s: { 0: 0, 1: 1 },
+        f: {},
+        b: {},
+        inputSourceMap: {
+          version: 3,
+          names: [],
+          sources: ['a.ts'],
+          sourcesContent: ['a;b;'],
+          mappings: 'AAAA,CAAC;AAAC,CAAC',
+        },
+      },
+    };
+    const mappedDir = join(root, 'html-mapped');
+    const { lines } = writeHtmlReport(JSON.stringify(mapped), mappedDir);
+    assert.deepEqual([lines.covered, lines.total], [1, 1]);
+    assert.match(
+      readFileSync(join(mappedDir, 'index.html'), 'utf8'),
+      /\[ Lines \]<\/span><span class="kpi-cell__value">100\.00%/,
+    );
+    console.log('  [PASS] writeHtmlReport returns the totals that the pages show');
   }
   rmSync(root, { recursive: true, force: true });
 }

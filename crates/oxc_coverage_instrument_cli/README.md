@@ -64,6 +64,17 @@ an `inputSourceMap` are remapped through `oxc_coverage_source_maps`, so
 TypeScript and JSX projects show original source rather than instrumented
 JavaScript.
 
+The other formats (`text`, `text-summary`, `json-summary`, `lcov`, and
+`cobertura`) do not remap. When the coverage map carries an `inputSourceMap`,
+they show the paths, positions, and totals of the generated code. To get original
+positions there, remap the coverage map first, for example with
+`remapCoverageMap` of the npm package.
+
+`--fail-under` compares the aggregate line percentage that the selected report
+shows. For a coverage map with an `inputSourceMap`, that is the percentage of the
+original source for `html`, and of the generated code for the other formats. The
+result can therefore depend on the format.
+
 `--wall-time-file` adds per-function wall time to the `html` report. The file is
 the JSON form of `globalThis.__fallow_wall_time__`, which code instrumented with
 `--wall-time` fills. Save it in the same run as the coverage file:

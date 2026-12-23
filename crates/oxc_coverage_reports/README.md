@@ -72,7 +72,10 @@ Single-file reporters implement `oxc_coverage_report::Visitor` and write into an
 buffer. The `html` reporter is the exception: it emits a directory tree rather
 than a stream, so it is driven through `Format::write_to_dir`, and calling
 `Format::write` on that variant returns an error instead of producing a
-half-formed report.
+half-formed report. `Format::write_to_dir` returns the `ReportNode` tree that the
+pages show. Use that tree for a coverage threshold: the `html` reporter applies
+each `inputSourceMap` before it summarizes, so its totals can differ from
+`summarize` of the same coverage map.
 
 The `html` feature is on by default. It adds the syntect grammar and theme data,
 which is the largest part of a build that renders no HTML. It also adds

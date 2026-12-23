@@ -172,10 +172,12 @@ impl Format {
         }
     }
 
-    /// Render this format into `output_dir`. The full coverage map is
-    /// required (rather than a pre-summarized [`oxc_coverage_report::ReportNode`])
-    /// so that multi-file formats can apply source-map remapping internally
-    /// and reflect original TS/JSX source in their output.
+    /// Render this format into `output_dir` and return the report tree that the
+    /// output shows. The full coverage map is required (rather than a
+    /// pre-summarized [`oxc_coverage_report::ReportNode`]) so that multi-file
+    /// formats can apply source-map remapping internally and reflect original
+    /// TS/JSX source in their output. A coverage threshold must use the returned
+    /// tree, because the remap can change the totals.
     ///
     /// `html_options` is consumed by the `Html` variant and ignored by every
     /// other one. The parameter is present in every feature configuration so
@@ -204,7 +206,7 @@ impl Format {
         root_dir: &Path,
         output_dir: &Path,
         html_options: &html::HtmlOptions,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<oxc_coverage_report::ReportNode> {
         match self {
             #[cfg(feature = "html")]
             Self::Html => html::write(coverage_map, root_dir, output_dir, html_options),
