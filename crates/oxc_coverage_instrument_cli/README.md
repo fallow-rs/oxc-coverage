@@ -27,6 +27,14 @@ oxc-coverage-instrument src/app.js --coverage-map           # coverage map only
 oxc-coverage-instrument src/app.js -o dist/app.js --source-map
 ```
 
+Options go before the file, after it, or both. `--` ends the options, so a file
+whose name starts with `-` is usable:
+
+```bash
+oxc-coverage-instrument --coverage-map src/app.js
+oxc-coverage-instrument --coverage-map -- -app.js
+```
+
 `--coverage-map` writes JSON to stdout and cannot be combined with `-o` or
 `--source-map`.
 

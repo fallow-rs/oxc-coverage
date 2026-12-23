@@ -104,6 +104,49 @@ fn leading_flag_shaped_token_is_rejected_as_unknown_option() {
 }
 
 #[test]
+fn option_before_the_file_gives_the_same_output_as_after_it() {
+    let src = write_temp("option_order.js", "function add(a, b) { return a + b; }");
+    let after = cli().arg(&src).arg("--coverage-map").output().unwrap();
+    assert!(after.status.success(), "stderr: {}", String::from_utf8_lossy(&after.stderr));
+
+    for prefix in [vec!["--coverage-map"], vec!["instrument", "--coverage-map"]] {
+        let before = cli().args(&prefix).arg(&src).output().unwrap();
+        assert!(before.status.success(), "stderr: {}", String::from_utf8_lossy(&before.stderr));
+        assert_eq!(before.stdout, after.stdout, "{prefix:?}");
+    }
+}
+
+#[test]
+fn double_dash_makes_a_file_name_with_a_leading_dash_usable() {
+    let dir = temp_path("double_dash");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("-x.js"), "const x = 1;").unwrap();
+
+    let out = cli().current_dir(&dir).args(["--coverage-map", "--", "-x.js"]).output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["path"], "-x.js");
+}
+
+#[test]
+fn second_positional_argument_exits_failure() {
+    // `--source-map` after `--` is a positional argument, not an option.
+    for (args, unexpected) in
+        [(vec!["a.js", "b.js"], "b.js"), (vec!["--", "a.js", "--source-map"], "--source-map")]
+    {
+        let out = cli().args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.starts_with(&format!(
+                "error: unexpected argument: {unexpected}\noxc-coverage-instrument instrument\n"
+            )),
+            "got: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn coverage_map_only_outputs_valid_json_with_expected_keys() {
     let src = write_temp("coverage_map.js", "function add(a, b) { return a + b; }");
     let out = cli().arg(&src).arg("--coverage-map").output().unwrap();
@@ -296,11 +339,13 @@ fn explicit_instrument_subcommand_works() {
 }
 
 #[test]
-fn explicit_instrument_subcommand_without_file_reports_error() {
-    let out = cli().arg("instrument").output().unwrap();
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("instrument requires a file argument"), "got: {stderr}");
+fn instrument_command_without_file_reports_error() {
+    for arg in ["instrument", "--coverage-map"] {
+        let out = cli().arg(arg).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "`{arg}`");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("instrument requires a file argument"), "got: {stderr}");
+    }
 }
 
 #[test]
