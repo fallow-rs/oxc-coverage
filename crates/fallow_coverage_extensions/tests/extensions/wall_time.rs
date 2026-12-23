@@ -969,3 +969,111 @@ fn a_program_can_declare_global_this() {
         }
     }
 }
+
+/// Every global of the host that the helpers read, except the names of the
+/// global object, which [`a_program_can_declare_global_this`] covers.
+const HELPER_GLOBALS: [&str; 8] =
+    ["Object", "Promise", "Symbol", "Math", "Date", "Float64Array", "Int32Array", "performance"];
+
+/// The helpers run before the program body, so a declaration of the program
+/// is in its temporal dead zone, is `undefined`, or is a function.
+#[test]
+fn a_program_can_declare_the_globals_of_the_helpers() {
+    for name in HELPER_GLOBALS {
+        for declaration in [
+            format!("const {name} = 42;"),
+            format!("class {name} {{}}"),
+            format!("var {name} = 42;"),
+            format!("function {name}() {{}}"),
+        ] {
+            let source = format!("{declaration}\nasync function f() {{ return await 'ok'; }}");
+            let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+            let driver = "const value = await f(); \
+                 const file = globalThis.__fallow_wall_time__['wall_time.js']; \
+                 console.log(JSON.stringify([value, Object.values(file.f)[0].samples]));";
+            // A module or a CommonJS file has a scope of its own. The wrapper
+            // gives the same scope, and a `var` in it starts as `undefined`.
+            let wrapped = format!("const f = (function () {{ {code}\nreturn f; }})();");
+            assert_eq!(run_node(&wrapped, driver), serde_json::json!(["ok", 1]), "{declaration}");
+
+            // In a script, a `var` or a function replaces the global.
+            let driver = "const value = await f(); let samples = 0; \
+                 const { f: counts } = globalThis.__fallow_wall_time__['wall_time.js']; \
+                 for (const id in counts) samples += counts[id].samples; \
+                 console.log(`[\"${value}\", ${samples}]`);";
+            assert_eq!(run_node(&code, driver), serde_json::json!(["ok", 1]), "{declaration}");
+        }
+    }
+}
+
+/// The helpers grow the shared stack after the program gave its `var` a value.
+#[test]
+fn a_program_var_does_not_break_the_growth_of_the_stack() {
+    same_result_with_and_without_wall_time(
+        "var Float64Array = 42; function f(n) { return n === 0 ? 'ok' : f(n - 1); }",
+        "console.log(JSON.stringify(f(600)));",
+    );
+}
+
+#[test]
+fn a_returned_object_keeps_its_identity_and_runs_no_trap() {
+    let throwing = "{ get(t, k) { throw new Error('get ' + String(k)); } }";
+    let forward =
+        "{ get(t, k) { const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; } }";
+    for value in [
+        &format!("new Proxy({{}}, {throwing})"),
+        &format!("new Proxy(Promise.resolve(1), {forward})"),
+        "(() => { const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); return proxy; })()",
+        "Object.create(Promise.prototype)",
+        "{ get constructor() { throw new Error('getter'); } }",
+        "Object.assign(Promise.resolve(1), { cancel() {} })",
+        "Object.assign(Promise.resolve(1), { [Symbol('tag')]: 1 })",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("const value = {value}; function f() {{ return value; }}"),
+            "console.log(JSON.stringify(f() === value));",
+        );
+    }
+    // The language reads `then` of a value that an `async` function returns
+    // once, and it runs no `has` trap.
+    same_result_with_and_without_wall_time(
+        "async function f() { return new Proxy({}, { has() { throw new Error('has'); } }); }",
+        "console.log(JSON.stringify(typeof await f()));",
+    );
+    same_result_with_and_without_wall_time(
+        "let reads = 0; async function f() { return new Proxy({}, { get(t, k) { if (k === 'then' && ++reads > 1) throw new Error('second read'); return undefined; } }); }",
+        "console.log(JSON.stringify([typeof await f(), reads]));",
+    );
+}
+
+#[test]
+fn a_program_can_replace_performance_after_the_setup() {
+    for replacement in [
+        "undefined",
+        "{}",
+        "{ now: null }",
+        "{ now() { return 10; } }",
+        "{ get now() { throw new Error('now'); } }",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("function f() {{ return 1; }} globalThis.performance = {replacement};"),
+            "console.log(JSON.stringify(f()));",
+        );
+    }
+}
+
+/// The function of an `if` with no block assigns the function-scoped name. The
+/// hint keeps the counters from adding the block.
+#[test]
+fn keeps_a_function_declaration_of_an_if_arm_intact() {
+    for arms in
+        ["if (true) function x() { return 2; }", "if (false); else function x() { return 2; }"]
+    {
+        same_result_with_and_without_wall_time(
+            &format!(
+                "function f() {{ function x() {{ return 1; }} /* istanbul ignore next */ {arms} return x(); }}"
+            ),
+            "console.log(JSON.stringify(f()));",
+        );
+    }
+}

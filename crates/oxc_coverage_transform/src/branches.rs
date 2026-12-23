@@ -12,7 +12,7 @@ use super::pragma::IgnoreType;
 
 use super::counters::{
     CounterKind, build_counter_stmt_in, dummy_expr, index_literal,
-    inject_branch_counter_into_statement, prepend_counter,
+    inject_branch_counter_into_statement, prepend_counter, prepend_named_counter,
 };
 use super::coverage_map::{PendingArm, PendingBranch, is_synthetic_span};
 use super::hooks::TransformHooks;
@@ -404,7 +404,15 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         };
         self.logical_assignments.push((expr.span.start, reg.branch_id));
-        prepend_counter(&mut expr.right, CounterKind::branch(self.cov_fn, reg.branch_id, 1), ctx);
+        let kind = CounterKind::branch(self.cov_fn, reg.branch_id, 1);
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &expr.left
+            && expr.span.start == id.span.start
+            && is_anonymous_function_definition(&expr.right)
+        {
+            prepend_named_counter(&mut expr.right, kind, id.name, ctx);
+        } else {
+            prepend_counter(&mut expr.right, kind, ctx);
+        }
     }
 
     /// Wrap the logical assignment that starts at `start` in its left counter:
@@ -530,4 +538,13 @@ fn is_logical_assignment_operator(operator: oxc_syntax::operator::AssignmentOper
             | AssignmentOperator::LogicalAnd
             | AssignmentOperator::LogicalNullish
     )
+}
+
+fn is_anonymous_function_definition(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::FunctionExpression(func) => func.id.is_none(),
+        Expression::ArrowFunctionExpression(_) => true,
+        Expression::ClassExpression(class) => class.id.is_none(),
+        _ => false,
+    }
 }

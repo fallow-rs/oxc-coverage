@@ -815,12 +815,17 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         call: &mut CallExpression<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        // Wrapping `object.method` in `_oc(...)` turns its Reference into a
-        // plain function value, so the following `?.()` would call it without
-        // `object` as `this`. Leave receiver-bound calls native.
+        // Wrapping `object.method` or an identifier inside a `with` body in
+        // `_oc(...)` turns its Reference into a plain function value, so the
+        // following `?.()` would lose its `this` receiver. Leave
+        // receiver-bound calls native.
+        let callee = call.callee.without_parentheses();
+        let receiver_bound = callee.get_member_expr().is_some()
+            || (matches!(callee, Expression::Identifier(_))
+                && ctx.ancestors().any(|a| matches!(a, Ancestor::WithStatementBody(_))));
         if self.options.track_optional_chain
             && call.optional
-            && call.callee.get_member_expr().is_none()
+            && !receiver_bound
             && !self.in_ignored_subtree()
         {
             self.wrap_optional_chain_link(&mut call.callee, call.span, ctx);

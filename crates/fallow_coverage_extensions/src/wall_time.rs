@@ -112,8 +112,8 @@ impl Default for WallTimeOptions {
 
 /// Binding suffixes appended to `cov_fn_name` by the wall-time helpers.
 const WALL_TIME_BINDING_SUFFIXES: [&str; 22] = [
-    "_wt", "_st", "_now", "_P", "_push", "_pop", "_clz", "_rec", "_ts", "_te", "_tr", "_as", "_ap",
-    "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_i", "_t", "_r",
+    "_O", "_wt", "_st", "_now", "_P", "_push", "_pop", "_clz", "_rec", "_ts", "_te", "_tr", "_as",
+    "_ap", "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_t", "_r",
 ];
 
 /// Wall-time sampling as an extension: it wraps each eligible function body
@@ -461,6 +461,16 @@ impl<'a> Visit<'a> for BodyScopeScanner<'a> {
     fn visit_switch_statement(&mut self, it: &SwitchStatement<'a>) {
         self.depth += 1;
         oxc_ast_visit::walk::walk_switch_statement(self, it);
+        self.depth -= 1;
+    }
+
+    fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
+        self.visit_expression(&it.test);
+        self.depth += 1;
+        self.visit_statement(&it.consequent);
+        if let Some(alt) = &it.alternate {
+            self.visit_statement(alt);
+        }
         self.depth -= 1;
     }
 
@@ -1228,12 +1238,7 @@ fn insert_wall_time_helpers<'a>(
         return;
     }
     let global = inputs.site.global_object(allocator);
-    let clock = if inputs.site.program_declares_global_this() {
-        ClockSource::GlobalObject
-    } else {
-        ClockSource::GlobalThis
-    };
-    let source = allocator.alloc_str(&wall_time_helper_source(inputs, clock));
+    let source = allocator.alloc_str(&wall_time_helper_source(inputs));
     let mut parsed = Parser::new(allocator, source, SourceType::cjs()).parse();
     debug_assert!(!parsed.diagnostics.has_errors(), "the wall-time helper text parses");
     SpanEraser.visit_program(&mut parsed.program);
@@ -1273,16 +1278,6 @@ impl<'a> VisitMut<'a> for GlobalObjectWriter<'a, '_> {
     }
 }
 
-/// Where the clock helper finds `performance`.
-#[derive(Clone, Copy)]
-enum ClockSource {
-    /// `globalThis`, which is the global object for the complete run.
-    GlobalThis,
-    /// The global object that the helper finds before the program body runs.
-    /// The program declares `globalThis`, so that name can get another value.
-    GlobalObject,
-}
-
 /// The global wall-time store setup, the shared sync stack, and the timing
 /// helpers, as source text.
 ///
@@ -1290,7 +1285,7 @@ enum ClockSource {
 /// during an ES module import cycle sees `undefined` and skips timing cleanly.
 /// Each countdown starts at a random value in `1..=sample_every` to avoid
 /// phase-locking callers and callees or always sampling the cold first call.
-fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>, clock: ClockSource) -> String {
+fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     let WallTimeHelperInputs {
         site: SetupSite { path, coverage_hash, coverage_function, function_count, .. },
         sample_every,
@@ -1308,38 +1303,34 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>, clock: ClockSource
     let var = WALL_TIME_VARIABLE;
     let p = coverage_function;
 
+    let _ = writeln!(buf, "var {p}_O = ({{}}).constructor;");
     let _ = writeln!(
         buf,
-        "var {p}_wt = (function () {{ var g = {GLOBAL_OBJECT}; var store = g.{var}; if (!store) {{ store = g.{var} = Object.create(null); }} var path = {path_json}; var hash = {hash_json}; var e = store[path]; if (!e || e.hash !== hash) {{ e = {{ path: path, hash: hash, sampleRate: {rate_json}, sampleEvery: {every}, f: {{}} }}; store[path] = e; }} return e; }})();"
+        "var {p}_wt = (function () {{ var g = {GLOBAL_OBJECT}; var store = g.{var}; if (!store) {{ store = g.{var} = {p}_O.create(null); }} var path = {path_json}; var hash = {hash_json}; var e = store[path]; if (!e || e.hash !== hash) {{ e = {{ path: path, hash: hash, sampleRate: {rate_json}, sampleEvery: {every}, f: {{}} }}; store[path] = e; }} return e; }})();"
     );
     let _ = writeln!(
         buf,
-        "var {p}_st = (function () {{ var g = {GLOBAL_OBJECT}; var store = g.{var}; var k = typeof Symbol === 'function' && typeof Symbol.for === 'function' ? Symbol.for('__fallow_wall_time_stack__') : '__fallow_wall_time_stack__'; var st = store[k]; if (!st) {{ st = {{ c: new Float64Array(256), d: 0 }}; if (typeof k === 'string') {{ Object.defineProperty(store, k, {{ value: st, enumerable: false, writable: true, configurable: true }}); }} else {{ store[k] = st; }} }} return st; }})();"
+        "var {p}_st = (function () {{ var g = {GLOBAL_OBJECT}; var store = g.{var}; var S = g.Symbol; var k = typeof S === 'function' && typeof S.for === 'function' ? S.for('__fallow_wall_time_stack__') : '__fallow_wall_time_stack__'; var st = store[k]; if (!st) {{ var F = g.Float64Array; var c = typeof F === 'function' && F.BYTES_PER_ELEMENT === 8 && F.prototype && typeof F.prototype.set === 'function' ? new F(256) : []; st = {{ c: c, d: 0 }}; if (typeof k === 'string') {{ {p}_O.defineProperty(store, k, {{ value: st, enumerable: false, writable: true, configurable: true }}); }} else {{ store[k] = st; }} }} return st; }})();"
     );
-    let _ = match clock {
-        ClockSource::GlobalThis => writeln!(
-            buf,
-            "var {p}_now = typeof globalThis !== 'undefined' && globalThis.performance && typeof globalThis.performance.now === 'function' ? function () {{ return globalThis.performance.now(); }} : typeof performance !== 'undefined' && typeof performance.now === 'function' ? function () {{ return performance.now(); }} : Date.now;"
-        ),
-        ClockSource::GlobalObject => writeln!(
-            buf,
-            "var {p}_now = (function () {{ var g = {GLOBAL_OBJECT}; return g.performance && typeof g.performance.now === 'function' ? function () {{ return g.performance.now(); }} : Date.now; }})();"
-        ),
-    };
-    let _ = writeln!(buf, "var {p}_P = typeof Promise === 'function' ? Promise : null;");
     let _ = writeln!(
         buf,
-        "function {p}_push() {{ var st = {p}_st; var d = st.d; if (d === st.c.length) {{ var next = new Float64Array(d * 2); next.set(st.c); st.c = next; }} st.c[d] = 0; st.d = d + 1; }}"
+        "var {p}_now = (function () {{ var g = {GLOBAL_OBJECT}; var perf = g.performance; if (perf && typeof perf.now === 'function') {{ var perfNow = perf.now; return function () {{ return perfNow.call(perf); }}; }} var D = g.Date; if (D && typeof D.now === 'function') {{ var dateNow = D.now; return function () {{ return dateNow.call(D); }}; }} return function () {{ return 0; }}; }})();"
+    );
+    let _ = writeln!(
+        buf,
+        "var {p}_P = (function () {{ var g = {GLOBAL_OBJECT}; var P = g.Promise; return typeof P === 'function' && P.prototype && typeof P.prototype.then === 'function' ? P : null; }})();"
+    );
+    let _ = writeln!(
+        buf,
+        "function {p}_push() {{ var st = {p}_st; var d = st.d; if (d === st.c.length && typeof st.c.set === 'function') {{ var next = new st.c.constructor(d * 2); next.set(st.c); st.c = next; }} st.c[d] = 0; st.d = d + 1; }}"
     );
     let _ = writeln!(
         buf,
         "function {p}_pop(segStart, now) {{ var seg = now - segStart; if (!(seg >= 0)) {{ seg = 0; }} var st = {p}_st; var d = st.d - 1; if (d < 0) {{ return seg; }} st.d = d; var child = st.c[d]; if (d > 0) {{ st.c[d - 1] += seg; }} var self = seg - child; return self >= 0 ? self : 0; }}"
     );
-    // A module binding named `Math` can shadow the global one, so `clz32` can be
-    // absent. A throw in `_rec` replaces the result of the instrumented call.
     let _ = writeln!(
         buf,
-        "var {p}_clz = typeof Math.clz32 === 'function' ? Math.clz32 : function (v) {{ var n = 32; while (v >= 1) {{ v /= 2; n--; }} return n; }};"
+        "var {p}_clz = (function () {{ var M = ({GLOBAL_OBJECT}).Math; return M && typeof M.clz32 === 'function' ? M.clz32 : function (v) {{ var n = 32; while (v >= 1) {{ v /= 2; n--; }} return n; }}; }})();"
     );
     let _ = writeln!(
         buf,
@@ -1355,7 +1346,7 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>, clock: ClockSource
     );
     let _ = writeln!(
         buf,
-        "function {p}_tr(id, t, v) {{ if ({p}_P && v !== null && typeof v === 'object' && v.constructor === {p}_P) {{ var now = {p}_now(); var self = {p}_pop(t, now); return {p}_P.prototype.then.call(v, function (r) {{ {p}_rec(id, {p}_now() - t, self); return r; }}, function (e) {{ {p}_rec(id, {p}_now() - t, self); throw e; }}); }} {p}_te(id, t); return v; }}"
+        "function {p}_tr(id, t, v) {{ if ({p}_P && v !== null && typeof v === 'object') {{ try {{ if ({p}_O.getPrototypeOf(v) === {p}_P.prototype && {p}_O.getOwnPropertyNames(v).length === 0 && {p}_O.getOwnPropertySymbols(v).length === 0) {{ var self = 0; var p = {p}_P.prototype.then.call(v, function (r) {{ {p}_rec(id, {p}_now() - t, self); return r; }}, function (e) {{ {p}_rec(id, {p}_now() - t, self); throw e; }}); self = {p}_pop(t, {p}_now()); return p; }} }} catch {{}} }} {p}_te(id, t); return v; }}"
     );
     let _ = writeln!(
         buf,
@@ -1379,15 +1370,15 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>, clock: ClockSource
     );
     let _ = writeln!(
         buf,
-        "function {p}_atr(id, s, v) {{ var now = {p}_now(); if (s.a) {{ s.f += {p}_pop(s.g, now); s.a = false; }} if ({p}_P && v !== null && typeof v === 'object' && v.constructor === {p}_P) {{ return {p}_P.prototype.then.call(v, function (r) {{ {p}_rec(id, {p}_now() - s.s, s.f); return r; }}, function (e) {{ {p}_rec(id, {p}_now() - s.s, s.f); throw e; }}); }} {p}_rec(id, now - s.s, s.f); return v; }}"
+        "function {p}_atr(id, s, v) {{ var now = {p}_now(); if (s.a) {{ s.f += {p}_pop(s.g, now); s.a = false; }} if ({p}_P && v !== null && typeof v === 'object') {{ try {{ if ({p}_O.getPrototypeOf(v) === {p}_P.prototype && {p}_O.getOwnPropertyNames(v).length === 0 && {p}_O.getOwnPropertySymbols(v).length === 0) {{ return {p}_P.prototype.then.call(v, function (r) {{ {p}_rec(id, {p}_now() - s.s, s.f); return r; }}, function (e) {{ {p}_rec(id, {p}_now() - s.s, s.f); throw e; }}); }} }} catch {{}} }} {p}_rec(id, now - s.s, s.f); return v; }}"
     );
     let _ = writeln!(
         buf,
-        "function {p}_isp(v) {{ return v !== null && (typeof v === 'object' || typeof v === 'function') && 'then' in v; }}"
+        "function {p}_isp(v) {{ if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {{ return false; }} try {{ for (var p = v; p !== null; p = {p}_O.getPrototypeOf(p)) {{ var d = {p}_O.getOwnPropertyDescriptor(p, 'then'); if (d) {{ return typeof d.value === 'function' || typeof d.get === 'function'; }} }} }} catch {{}} return false; }}"
     );
     let _ = writeln!(
         buf,
-        "var {p}_cd = new Int32Array({n}); for (var {p}_i = 0; {p}_i < {n}; {p}_i++) {{ {p}_cd[{p}_i] = 1 + Math.floor(Math.random() * {every}); }}"
+        "var {p}_cd = (function () {{ var g = {GLOBAL_OBJECT}; var I = g.Int32Array; var M = g.Math; var cd = typeof I === 'function' && I.BYTES_PER_ELEMENT === 4 ? new I({n}) : []; var hasRand = M && typeof M.floor === 'function' && typeof M.random === 'function'; for (var i = 0; i < {n}; i++) {{ cd[i] = hasRand ? 1 + M.floor(M.random() * {every}) : 1 + (i % {every}); }} return cd; }})();"
     );
     text
 }

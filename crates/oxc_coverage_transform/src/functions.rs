@@ -379,6 +379,10 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         prop: &ObjectProperty<'arena>,
         ctx: &TraverseCtx<'arena, CoverageState>,
     ) {
+        if is_synthetic_span(prop.span) {
+            self.push_prop_ignore_frame(false);
+            return;
+        }
         let is_method_like =
             prop.method || matches!(prop.kind, PropertyKind::Get | PropertyKind::Set);
         let is_function_valued = matches!(

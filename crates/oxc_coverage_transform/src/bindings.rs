@@ -14,9 +14,8 @@ use oxc_traverse::TraverseCtx;
 use super::{CoverageState, TransformOptions};
 
 /// The suffixes the transform itself appends to the coverage function name:
-/// the function, the truthy-value helper, the optional-chain helper, and the
-/// temporary of the truthy-value helper.
-const KERNEL_SUFFIXES: [&str; 4] = ["", "_bt", "_oc", "_temp"];
+/// the function, the truthy-value helper, and the optional-chain helper.
+const KERNEL_SUFFIXES: [&str; 3] = ["", "_bt", "_oc"];
 
 /// The names of the root bindings the transform generates for one program.
 ///
@@ -166,15 +165,9 @@ impl<'a> Binding<'a> {
 /// first use, so a program with no tracked `?.` link gets no helper.
 pub struct TransformBindings<'a> {
     coverage_function: Binding<'a>,
-    truthy: Option<TruthyBindings<'a>>,
+    truthy: Option<Binding<'a>>,
     optional_chain_name: Option<&'a str>,
     optional_chain: Option<Binding<'a>>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct TruthyBindings<'a> {
-    pub(super) helper: Binding<'a>,
-    pub(super) temp: Binding<'a>,
 }
 
 impl<'a> TransformBindings<'a> {
@@ -186,19 +179,8 @@ impl<'a> TransformBindings<'a> {
     ) -> Self {
         let base = names.coverage_function();
         let coverage_function = Binding::declare(allocator, scoping, base, SymbolFlags::Function);
-        let truthy = options.report_logic.then(|| TruthyBindings {
-            temp: Binding::declare(
-                allocator,
-                scoping,
-                &format!("{base}_temp"),
-                SymbolFlags::FunctionScopedVariable,
-            ),
-            helper: Binding::declare(
-                allocator,
-                scoping,
-                &format!("{base}_bt"),
-                SymbolFlags::Function,
-            ),
+        let truthy = options.report_logic.then(|| {
+            Binding::declare(allocator, scoping, &format!("{base}_bt"), SymbolFlags::Function)
         });
         let optional_chain_name =
             options.track_optional_chain.then(|| allocator.alloc_str(&format!("{base}_oc")));
@@ -210,8 +192,8 @@ impl<'a> TransformBindings<'a> {
     }
 
     /// The truthy-value helper. `None` unless `report_logic` is set.
-    pub(super) fn truthy_helper(&self) -> Option<Binding<'a>> {
-        self.truthy.map(|truthy| truthy.helper)
+    pub(super) const fn truthy_helper(&self) -> Option<Binding<'a>> {
+        self.truthy
     }
 
     /// The optional-chain helper, declared on the first call. `None` unless
@@ -251,7 +233,7 @@ impl<'a> TransformBindings<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct SetupBindings<'a> {
     pub(super) coverage_function: Binding<'a>,
-    pub(super) truthy: Option<TruthyBindings<'a>>,
+    pub(super) truthy: Option<Binding<'a>>,
     pub(super) optional_chain: Option<Binding<'a>>,
 }
 
