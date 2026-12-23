@@ -118,9 +118,9 @@ impl Default for WallTimeOptions {
 }
 
 /// Binding suffixes appended to `cov_fn_name` by the wall-time helpers.
-const WALL_TIME_BINDING_SUFFIXES: [&str; 22] = [
+const WALL_TIME_BINDING_SUFFIXES: [&str; 23] = [
     "_O", "_wt", "_st", "_now", "_P", "_push", "_pop", "_clz", "_rec", "_ts", "_te", "_tr", "_as",
-    "_ap", "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_t", "_r",
+    "_ap", "_aw", "_ar", "_ac", "_ae", "_atr", "_isp", "_cd", "_t", "_r",
 ];
 
 /// Wall-time sampling as an extension: it wraps each eligible function body
@@ -256,9 +256,10 @@ struct WallTimeNames<'a> {
     async_end: &'a str,
     /// `${cov_fn_name}_atr`: async return inside a user `try`.
     async_try_settle: &'a str,
-    /// `${cov_fn_name}_isp`: whether an async return can `await` the value. An
-    /// `await` of a plain `Promise` ignores its own `then`, but a `return` calls
-    /// it, so the predicate is false for that value.
+    /// `${cov_fn_name}_aw`: async pause before the `await` of a returned value.
+    async_return: &'a str,
+    /// `${cov_fn_name}_isp`: thenable predicate for async returns. It is false
+    /// for a `then` getter, because the `await` and the `return` can both read it.
     is_thenable: &'a str,
     /// `${cov_fn_name}_t`: per-call timing local.
     local: &'a str,
@@ -279,6 +280,7 @@ impl<'a> WallTimeNames<'a> {
             async_catch_resume: allocator.alloc_str(&format!("{cov_fn_name}_ac")),
             async_end: allocator.alloc_str(&format!("{cov_fn_name}_ae")),
             async_try_settle: allocator.alloc_str(&format!("{cov_fn_name}_atr")),
+            async_return: allocator.alloc_str(&format!("{cov_fn_name}_aw")),
             is_thenable: allocator.alloc_str(&format!("{cov_fn_name}_isp")),
             local: allocator.alloc_str(&format!("{cov_fn_name}_t")),
             ret_local: allocator.alloc_str(&format!("{cov_fn_name}_r")),
@@ -1029,7 +1031,7 @@ fn build_async_catch_resume_stmt<'a>(
 /// {
 ///   let cov_r = arg;
 ///   if (cov_t !== null && cov_isp(cov_r)) {
-///     return await cov_ap(cov_t, cov_r);
+///     return await cov_aw(cov_t, cov_r);
 ///   }
 ///   return cov_r;
 /// }
@@ -1076,7 +1078,7 @@ fn build_async_await_return_block<'a>(
     );
 
     let paused = call(
-        names.async_pause,
+        names.async_return,
         vec_of(
             ctx,
             [
@@ -1367,6 +1369,12 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
         buf,
         "function {p}_ap(s, v) {{ if (s !== null && s.a) {{ s.f += {p}_pop(s.g, {p}_now()); s.a = false; }} return v; }}"
     );
+    // An `await` of a promise can ignore its own or inherited `then`, but a
+    // `return` calls it. The resolve function of a new promise also calls it.
+    let _ = writeln!(
+        buf,
+        "function {p}_aw(s, v) {{ {p}_ap(s, v); return {p}_P ? new {p}_P(function (r) {{ r(v); }}) : v; }}"
+    );
     let _ = writeln!(
         buf,
         "function {p}_ar(s, v) {{ if (s !== null && !s.a) {{ {p}_push(); s.g = {p}_now(); s.a = true; }} return v; }}"
@@ -1385,7 +1393,7 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     );
     let _ = writeln!(
         buf,
-        "function {p}_isp(v) {{ if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {{ return false; }} try {{ for (var p = v; p !== null; p = {p}_O.getPrototypeOf(p)) {{ var d = {p}_O.getOwnPropertyDescriptor(p, 'then'); if (d) {{ return !(p === v && {p}_P && {p}_O.getPrototypeOf(v) === {p}_P.prototype) && (typeof d.value === 'function' || typeof d.get === 'function'); }} }} }} catch {{}} return false; }}"
+        "function {p}_isp(v) {{ if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {{ return false; }} try {{ for (var p = v; p !== null; p = {p}_O.getPrototypeOf(p)) {{ var d = {p}_O.getOwnPropertyDescriptor(p, 'then'); if (d) {{ return typeof d.value === 'function'; }} }} }} catch {{}} return false; }}"
     );
     let _ = writeln!(
         buf,
