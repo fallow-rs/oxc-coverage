@@ -139,7 +139,11 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
         if let Some(init) = &decl.init {
             let name = decl.id.get_binding_identifier().map(|id| id.name.to_string());
-            self.infer_name_for_value(init, name);
+            let value = match init {
+                Expression::AssignmentExpression(it) if is_synthetic_span(it.span) => &it.right,
+                _ => init,
+            };
+            self.infer_name_for_value(value, name);
         }
 
         // istanbul-lib-instrument's `coverVariableDeclarator` calls
@@ -147,6 +151,22 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // the init as `(++cov.s[N], init)` and a declarator without an init
         // (`let x;`) gets no statement counter.
         let Some(init) = decl.init.as_mut() else { return };
+        // The strip pass lowers `export const a = b` in a namespace to
+        // `const a = _N.a = b`. The counter goes to `b`, which is in the
+        // source. JavaScript gives no name to a function in such an
+        // assignment, so the wrap cannot remove a name.
+        if let Expression::AssignmentExpression(assignment) = init
+            && is_synthetic_span(assignment.span)
+        {
+            let value_span = self.pre_expanded_arrows.source_span(&assignment.right);
+            if !is_synthetic_span(value_span)
+                && let Some(stmt_id) = self.add_statement(value_span)
+            {
+                let kind = CounterKind::stmt(self.cov_fn, stmt_id);
+                prepend_counter(&mut assignment.right, kind, ctx);
+            }
+            return;
+        }
         // The sequence-expression wrap `(++s, fn)` defeats NamedEvaluation, so
         // `const foo = function () {}` would produce an unnamed function. For
         // those initializers the counter is hoisted to a sibling statement
@@ -168,7 +188,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
         // Babel drops parentheses from the AST, so istanbul records `x = (a, b)`
         // as `a, b`. Oxc keeps them as a node; every location strips them.
-        let init_span = init.without_parentheses().span();
+        // A TypeScript wrapper such as `x as T` is part of the location.
+        let init_span = self.pre_expanded_arrows.source_span(init);
         if is_synthetic_span(init_span) {
             return;
         }

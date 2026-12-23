@@ -46,6 +46,19 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
 
+        // The strip pass lowers an enum or a namespace to a function. The body
+        // of such a function has the span of the whole enum or no span. The
+        // source has no such function: the body of a source function starts
+        // after its parameters.
+        if func
+            .body
+            .as_ref()
+            .is_some_and(|body| is_synthetic_span(body.span) || body.span == func.span)
+        {
+            self.pending_fn_counters.push(None);
+            return;
+        }
+
         let name = self.resolve_function_name(func, ctx);
         // istanbul-lib-instrument points `decl` at the identifier itself:
         // `function foo()` gives the `foo` identifier span, and an anonymous
@@ -346,7 +359,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         // Istanbul wraps the value with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the value is lost.
         ctx.state.pragmas.consume_value(value);
-        let span = value.without_parentheses().span();
+        let span = self.pre_expanded_arrows.source_span(value);
         if is_synthetic_span(span) {
             return;
         }

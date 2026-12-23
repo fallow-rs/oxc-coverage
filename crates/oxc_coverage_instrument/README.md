@@ -576,5 +576,13 @@ profile ignores the option.
 
 Pinned by `if_consequent_location.rs`.
 
+### 10. Statements for enums and namespaces with the strip pass
+
+With `typescript` set, the strip pass lowers `enum` and `namespace` before the
+counters go in. Each lowered enum, each enum member and each lowered namespace
+then has a statement at its source location. Istanbul does not visit an enum
+and has no counter for a namespace itself. Both profiles have these statements.
+The lowered code adds no function and no branch.
+
 This crate is the entry point of the oxc-coverage suite; the source-map,
 V8, and reporting layers live in sibling crates.

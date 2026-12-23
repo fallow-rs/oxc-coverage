@@ -4,8 +4,8 @@
 //! positions still refer to the original TypeScript source offsets.
 
 use oxc_coverage_instrument::{
-    DecoratorMode, InstrumentError, InstrumentOptions, InstrumentSourceType, TypeScriptOptions,
-    instrument,
+    CompatProfile, DecoratorMode, InstrumentError, InstrumentOptions, InstrumentSourceType,
+    TypeScriptOptions, instrument,
 };
 
 use crate::common::assert_reparses;
@@ -427,4 +427,51 @@ fn ts_direct_enum_counter_spans_original_source() {
         member_lines.iter().all(|&l| l > 0),
         "no statement counter should land on synthetic line 0: {member_lines:?}"
     );
+}
+
+/// Istanbul records a type wrapper such as `x as T` as the location, and it
+/// does not flatten a logical chain in a wrapper. The strip pass removes the
+/// wrapper before the counters go in. Without the pass, the map of the strict
+/// profile is equal to the istanbul map for each source here.
+#[test]
+fn ts_direct_keeps_the_locations_of_type_wrappers() {
+    for source in [
+        "const a = b as string, c = d!, e = <T>f, g = h satisfies T, i = (j as unknown) as T;",
+        "const f = (() => 1) as Fn, c = class {} as Ctor;",
+        "x = a ? <T>b : (c as T);",
+        "x = a ? /* istanbul ignore next */ <T>b : c!;",
+        "x = (a && b)! || (c as T) || ((d || e) as T);",
+        "x = a || /* istanbul ignore next */ <T>b;",
+        "class A { x = y as T; static z = <T>w; }",
+        "function f(a = b as T, { c = d! } = e) {}",
+    ] {
+        for compat in [Some(CompatProfile::Istanbul), None] {
+            let map = |options: InstrumentOptions| {
+                let options = options.with_compat(compat);
+                let map = instrument(source, "app.ts", &options).expect("instrument").coverage_map;
+                serde_json::json!([map.statement_map, map.fn_map, map.branch_map])
+            };
+            assert_eq!(map(ts_opts()), map(InstrumentOptions::default()), "{compat:?}: {source}");
+        }
+    }
+}
+
+/// The strip pass lowers an enum and a namespace to a function call with
+/// `A || {}`. The source has no such function or branch.
+#[test]
+fn ts_direct_lowered_declarations_add_no_function_or_branch() {
+    let enumeration = instrument("enum A { B, C = 'x'.length }", "app.ts", &ts_opts())
+        .expect("instrument")
+        .coverage_map;
+    assert!(enumeration.fn_map.is_empty(), "{:?}", enumeration.fn_map);
+    assert!(enumeration.branch_map.is_empty(), "{:?}", enumeration.branch_map);
+
+    let source = "namespace N.M { export const a = b || c, f = () => 1; }";
+    let namespace = instrument(source, "app.ts", &ts_opts()).expect("instrument").coverage_map;
+    let names: Vec<_> = namespace.fn_map.values().map(|function| function.name.as_str()).collect();
+    assert_eq!(names, ["f"]);
+    assert_eq!(namespace.branch_map.len(), 1);
+    let columns: Vec<_> =
+        namespace.statement_map.values().map(|location| location.start.column).collect();
+    assert!(columns.contains(&33) && columns.contains(&45), "{columns:?}");
 }
