@@ -1,8 +1,9 @@
 //! Coverage summaries and reporters for the oxc-coverage suite.
 //!
-//! This crate is a Rust port of [`istanbul-lib-report`][lib-report] and
-//! [`istanbul-reports`][reports]. [`summarize`] turns a [`CoverageMap`] into a
-//! folder and file [`ReportNode`] tree with a [`CoverageSummary`] per node.
+//! This crate is a partial Rust port of [`istanbul-lib-report`][lib-report] and
+//! [`istanbul-reports`][reports], with only the reporters below.
+//! [`summarize`] turns a [`CoverageMap`] into a folder and file [`ReportNode`]
+//! tree with a [`CoverageSummary`] per node.
 //! Each reporter module writes such a tree in one of the Istanbul-compatible
 //! formats.
 //!
@@ -10,13 +11,14 @@
 //!
 //! Available reporters:
 //!
-//! - [`text`]: ANSI-friendly console table with per-folder / per-file rows.
-//! - [`text_summary`]: four-line metric rollup, useful for piping to a PR
-//!   comment or CI summary.
-//! - [`json_summary`]: `coverage-summary.json` shape consumed by Codecov,
-//!   Vitest, and dashboard tools.
-//! - [`lcov`]: LCOV `tracefile` consumed by Codecov, Coveralls, GitLab MR
-//!   widget, and the `lcov`/`genhtml` toolchain.
+//! - [`text`]: console table with per-folder / per-file rows, without ANSI
+//!   colors.
+//! - [`text_summary`]: one line for each of the four metrics, useful for piping
+//!   to a PR comment or CI summary.
+//! - [`json_summary`]: `coverage-summary.json` shape of Istanbul, for scripts,
+//!   badges, and dashboard tools.
+//! - [`lcov`]: LCOV `tracefile` consumed by Codecov, Coveralls, and the
+//!   `lcov`/`genhtml` toolchain.
 //! - [`cobertura`]: Cobertura XML consumed by GitLab MR widget, Jenkins,
 //!   Azure DevOps, and Codecov.
 //! - `html`: self-contained directory of HTML pages with per-file source
@@ -76,7 +78,7 @@ pub use visitor::{Visitor, walk};
 pub enum Format {
     /// Fixed-width console table, one row per folder and file. See [`text`].
     Text,
-    /// Four-line metric rollup. See [`text_summary`].
+    /// One line for each of the four metrics. See [`text_summary`].
     TextSummary,
     /// `coverage-summary.json`. See [`json_summary`].
     JsonSummary,

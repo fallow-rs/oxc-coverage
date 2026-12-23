@@ -10,9 +10,10 @@ Oxc AST.
 
 `instrument` parses a source file with `oxc_parser`, identifies every statement,
 function, and branch, injects the counter expressions Istanbul reporters expect,
-and returns the instrumented code together with the coverage map. The map
-serializes to Istanbul's `coverage-final.json` shape, so Jest, Vitest, c8, nyc,
-and Codecov consume it without a translation layer.
+and returns the instrumented code together with the coverage data of the file.
+That data serializes to one entry of Istanbul's `coverage-final.json`, which maps
+each file path to its entry. The `json` reporters of Jest, Vitest, c8, and nyc
+write this format, and nyc and Codecov read it.
 
 `swc-plugin-coverage-instrument` fills this role for SWC. Without an Oxc
 equivalent, a tool built on `oxc_parser` that needs coverage instrumentation has
@@ -92,8 +93,8 @@ instrumentation, and the TypeScript strip pass. Each optional part is a feature.
 A caller that supplies only JavaScript can use `default-features = false`. That
 build does not compile `oxc_transformer`.
 
-A feature adds fields to `InstrumentOptions`. Features are additive: the struct
-is `#[non_exhaustive]`, so a new field breaks no caller.
+The `typescript` feature adds a field to `InstrumentOptions`. Features are
+additive: the struct is `#[non_exhaustive]`, so a new field breaks no caller.
 
 ### Options
 

@@ -1,7 +1,8 @@
 # oxc_coverage_v8
 
-V8 inspector coverage to Istanbul `FileCoverage` conversion, a Rust port of
-`v8-to-istanbul`.
+V8 inspector coverage to Istanbul `FileCoverage` conversion. It does the work of
+`ast-v8-to-istanbul`: the entries come from the AST, not from the source lines as
+in `v8-to-istanbul`.
 
 ## Overview
 
@@ -9,7 +10,7 @@ V8's inspector protocol reports coverage as `[startOffset, endOffset, count]`
 ranges grouped by function. Istanbul reporters consume per-statement,
 per-function, and per-branch hit counts keyed by line and column. This crate
 takes a pre-built `FileCoverage`, typically produced by an AST-traversal pass in
-an instrumenter, and fills in its hit-count vectors from V8 ranges.
+an instrumenter, and fills in its hit-count maps from V8 ranges.
 
 The input shape is the one Node's inspector and `@vitest/coverage-v8` emit, so
 V8-collected data joins the reporting pipeline at the same point runtime-collected
@@ -44,9 +45,9 @@ let fc = v8_to_istanbul_with_loader(source, "app.js", &functions, 0, |url| {
 
 ## Architecture
 
-`apply_v8_coverage` is the core: it walks the V8 ranges once, intersects each
-against the locations already recorded in the `FileCoverage`, and writes the
-resulting hit counts into the `s`, `f`, and `b` vectors. Because the entry maps
+`apply_v8_coverage` is the core. It sorts the V8 ranges into an index. It then
+looks up the count of each location in the `FileCoverage`, and writes the counts
+into the `s`, `f`, and `b` maps. Because the entry maps
 are supplied rather than derived, the crate never parses source on the counting
 path, and the same `FileCoverage` shape is produced whether counts came from V8
 or from injected counters.

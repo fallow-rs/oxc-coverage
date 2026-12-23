@@ -224,8 +224,7 @@ function createOxcInstrumenter(options) {
       _coverageDirty = true;
       _sourceMapDirty = true;
 
-      // result.code is a Buffer (zero-copy from Rust); convert to string for
-      // istanbul-lib-instrument compatibility (instrumentSync must return string).
+      // `instrumentSync` of istanbul-lib-instrument returns a string.
       return result.code.toString();
     },
 

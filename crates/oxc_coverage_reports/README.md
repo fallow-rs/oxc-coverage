@@ -1,7 +1,8 @@
 # oxc_coverage_reports
 
-Istanbul-compatible coverage summaries and reporters for the oxc-coverage suite,
-a Rust port of `istanbul-lib-report` and `istanbul-reports`.
+Istanbul-compatible coverage summaries and reporters for the oxc-coverage suite.
+It is a partial Rust port of `istanbul-lib-report` and `istanbul-reports`: it has
+only the reporters below.
 
 ## Overview
 
@@ -13,13 +14,13 @@ selects a reporter that writes one stream, typically from a CLI flag.
 
 ## Reporters
 
-- `text`: ANSI-friendly console table with per-folder and per-file rows.
-- `text_summary`: four-line metric rollup, useful for piping to a pull-request
-  comment or a CI summary.
-- `json_summary`: the `coverage-summary.json` shape consumed by Codecov, Vitest,
-  and dashboard tools.
-- `lcov`: an LCOV tracefile consumed by Codecov, Coveralls, the GitLab
-  merge-request widget, and the `lcov` and `genhtml` toolchain.
+- `text`: console table with per-folder and per-file rows, without ANSI colors.
+- `text_summary`: one line for each of the four metrics, useful for piping to a
+  pull-request comment or a CI summary.
+- `json_summary`: the `coverage-summary.json` shape of Istanbul, for scripts,
+  badges, and dashboard tools.
+- `lcov`: an LCOV tracefile consumed by Codecov, Coveralls, and the `lcov` and
+  `genhtml` toolchain.
 - `cobertura`: Cobertura XML consumed by the GitLab merge-request widget,
   Jenkins, Azure DevOps, and Codecov.
 - `html`: a self-contained directory of HTML pages with a per-file source gutter,

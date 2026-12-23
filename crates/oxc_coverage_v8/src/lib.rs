@@ -4,7 +4,7 @@
 //! ranges grouped by function. Istanbul reporters consume per-statement,
 //! per-function, and per-branch hit counts keyed by (line, column). This crate
 //! takes a pre-built `FileCoverage` (typically produced by an AST-traversal
-//! pass in an instrumenter) and fills in its hit-count vectors from V8 ranges.
+//! pass in an instrumenter) and fills in its hit-count maps from V8 ranges.
 //!
 //! ## Position semantics
 //!

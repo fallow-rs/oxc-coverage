@@ -2,8 +2,9 @@
 //!
 //! This crate parses JS/TS source with [`oxc_parser`], identifies statements,
 //! functions, and branches, injects coverage counter expressions, and emits
-//! instrumented code. The coverage map output is compatible with Istanbul's
-//! `coverage-final.json` format (consumed by Jest, Vitest, c8, nyc, Codecov).
+//! instrumented code. The coverage data of the file is one entry of Istanbul's
+//! `coverage-final.json` format. The `json` reporters of Jest, Vitest, c8, and
+//! nyc write that format, and nyc and Codecov read it.
 //!
 //! ## Example
 //!
@@ -23,7 +24,9 @@
 //!
 //! - **Statements**: every executable statement gets a counter
 //! - **Functions**: every function declaration, expression, arrow, and method
-//! - **Branches**: if/else, ternary, switch cases, logical &&/||
+//! - **Branches**: `if`/`else`, ternary, `switch` cases, `&&`, `||`, `??`, and
+//!   default values. The default profile adds logical assignments (`??=`, `||=`,
+//!   `&&=`) and optional chains.
 //!
 //! Function names are inferred from the binding an anonymous function is
 //! attached to (declarator, property key, assignment target) where
@@ -50,8 +53,8 @@
 //! | `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
 //! | `ast-api` | The experimental host-owned AST entry point and the extension API. |
 //!
-//! A feature adds fields to [`InstrumentOptions`]. Features are additive: the
-//! struct is `#[non_exhaustive]`, so callers build it from
+//! The `typescript` feature adds a field to [`InstrumentOptions`]. Features are
+//! additive: the struct is `#[non_exhaustive]`, so callers build it from
 //! [`InstrumentOptions::default`] with the `with_*` methods, and a new field
 //! breaks no caller.
 //!

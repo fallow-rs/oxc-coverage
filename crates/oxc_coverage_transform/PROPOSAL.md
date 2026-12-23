@@ -19,7 +19,7 @@ and the home are the decision of the Oxc maintainers.
 |:--------|:-----------|:----------------|
 | Statement, function, and branch selection | yes | no |
 | Counter and helper insertion into the AST | yes | no |
-| `istanbul ignore` and `c8 ignore` hints | yes | no |
+| `istanbul ignore`, `v8 ignore`, and `c8 ignore` hints | yes | no |
 | Setup statements that install the coverage data | yes | no |
 | Symbols and references of every inserted identifier | yes | no |
 | Records as byte spans of the host source | yes | no |

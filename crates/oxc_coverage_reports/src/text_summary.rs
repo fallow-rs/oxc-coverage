@@ -1,4 +1,4 @@
-//! Compact four-line rollup reporter.
+//! Compact summary reporter, with one line for each of the four metrics.
 //!
 //! Output (header followed by one line per metric):
 //!

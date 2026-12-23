@@ -159,7 +159,7 @@ the deferred path would make. Istanbul's `Position` is a
 `original_position_for` is 0-based on both axes, so conversion happens at the
 lookup boundary rather than in the shared types. The remap functions are thin
 layers over that: they walk each `Location` in a `FileCoverage`, resolve start and
-end independently, and rebuild the entry maps and hit-count vectors under the
+end independently, and rebuild the entry maps and hit-count maps under the
 resolved source path.
 
 `oxc_coverage_instrument` re-exports this crate's surface, so depend on it

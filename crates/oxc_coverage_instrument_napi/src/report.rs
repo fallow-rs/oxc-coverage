@@ -51,7 +51,7 @@ pub struct CoverageMetric {
     pub covered: u32,
     /// Number of entries excluded by an ignore pragma.
     pub skipped: u32,
-    /// `covered / total` as a percentage, rounded to two decimals, or `100`
+    /// `covered / total` as a percentage, truncated to two decimals, or `100`
     /// when `total` is `0`.
     pub pct: f64,
 }
