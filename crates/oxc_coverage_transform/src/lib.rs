@@ -579,9 +579,19 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         self.pop_ignored_if_arms();
         // The branch counter of an arm puts the arm in a block. When the host
         // drops that counter, the arm can still be a counted statement.
-        self.inject_pending_counters_into_statement_child(&mut stmt.consequent, None, ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.consequent,
+            stmt.span.start,
+            None,
+            ctx,
+        );
         if let Some(alternate) = &mut stmt.alternate {
-            self.inject_pending_counters_into_statement_child(alternate, None, ctx);
+            self.inject_pending_counters_into_statement_child(
+                alternate,
+                stmt.span.start,
+                None,
+                ctx,
+            );
         }
     }
 
@@ -713,7 +723,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut WithStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn exit_labeled_statement(
@@ -735,7 +750,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut DoWhileStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, None, ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            None,
+            ctx,
+        );
     }
 
     fn exit_while_statement(
@@ -743,7 +763,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut WhileStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, None, ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            None,
+            ctx,
+        );
     }
 
     fn exit_for_statement(
@@ -751,7 +776,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut ForStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn exit_for_in_statement(
@@ -759,7 +789,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut ForInStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn exit_for_of_statement(
@@ -767,7 +802,12 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         stmt: &mut ForOfStatement<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.inject_pending_counters_into_statement_child(&mut stmt.body, stmt.scope_id.get(), ctx);
+        self.inject_pending_counters_into_statement_child(
+            &mut stmt.body,
+            stmt.span.start,
+            stmt.scope_id.get(),
+            ctx,
+        );
     }
 
     fn enter_formal_parameter(

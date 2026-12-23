@@ -9,6 +9,8 @@ use oxc_coverage_instrument::{
     RemapOptions, SourceMapStore, SourceMaps, instrument, remap_coverage, remap_coverage_map,
 };
 
+use crate::common::eval_in_node_worker;
+
 /// An input source map that the instrumenter composes into the coverage map.
 fn composed_input(json: impl Into<String>) -> InputSourceMap {
     InputSourceMap::new(json)
@@ -770,6 +772,16 @@ fn compose_keeps_the_statement_counter_in_an_if_arm_with_no_branch_counter() {
         result.coverage_map.statement_map.keys().map(|id| id.parse().unwrap()).collect();
     assert_eq!(statements.len(), 2, "`run()` and `stop()`");
     assert_eq!(counter_ids_in_code(&result.code, 's'), statements, "{}", result.code);
+
+    for (ready, hits) in [(true, r#"{"0":1,"1":0}"#), (false, r#"{"0":0,"1":1}"#)] {
+        let evaluated = eval_in_node_worker(&format!(
+            "const ready = {ready}, run = () => {{}}, stop = () => {{}};\n{}\n\
+             console.log(JSON.stringify(Object.values(__coverage__)[0].s));",
+            result.code,
+        ));
+        assert!(evaluated.ok, "{}", evaluated.stderr);
+        assert_eq!(evaluated.stdout.trim(), hits, "ready = {ready}");
+    }
 }
 
 #[test]
