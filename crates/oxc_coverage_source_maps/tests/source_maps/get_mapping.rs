@@ -267,6 +267,8 @@ fn exact_range_ends_match_the_vitest_source_maps_library() {
         ((1, 0, 1, 15), Some((1, 30)), Some((1, 30))),
         ((1, 0, 1, 10), Some((1, 10)), Some((1, 10))),
         ((1, 10, 2, 3), Some((1, end_of_line)), None),
+        // The search for the last mapped line does not visit each line up to this one.
+        ((1, 10, u32::MAX, 3), Some((1, end_of_line)), None),
     ];
     for (range, exact, next_token) in cases {
         assert_eq!(remapped_end(RangeEnds::Exact, range), exact, "exact end of {range:?}");
