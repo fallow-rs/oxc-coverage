@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797985884454,
+  "lastUpdate": 1797986623523,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "8a210549b14a036dbf6a7c58b59a323641369c3e",
-          "message": "chore(deps): bump srcmap-sourcemap from 0.3.8 to 0.3.9 (#143)\n\nRebased onto current main (the original dependabot branch conflicted on\nCargo.lock after the srcmap-remapping bump landed). Bumps the exact pins in\nboth consumer crates and refreshes srcmap-codec / srcmap-scopes to 0.3.9.\n\nCo-authored-by: Bart Waardenburg <bart@waardenburg.dev>",
-          "timestamp": "2026-07-01T11:57:40+02:00",
-          "tree_id": "36b6dc6be34fff2e7002a36decc05bf056a21a52",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/8a210549b14a036dbf6a7c58b59a323641369c3e"
-        },
-        "date": 1782899997484,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86984976,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2969,6 +2940,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions)",
             "value": 75063184,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "71c710afdd7350d3283002d05a9d98f3f8f67f4f",
+          "message": "feat(transform): publish the transform kernel as a crate (#419)\n\n* refactor(instrument): move the transform kernel to the oxc_coverage_transform crate\n\n`crates/oxc_coverage_transform/src/` owns the kernel sources, and\n`oxc_coverage_instrument` depends on that crate. The kernel files have no\ncontent change. Only the import paths of the adapter change, so the\ninstrumented output is the same.\n\nThe commit deletes `tests/dependency_policy.rs`. The test read the kernel\nfiles as text to find a path or a crate name from outside the kernel. The\ncrate boundary now makes the compiler reject them.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* feat(transform): publish the transform kernel as a crate\n\nA bundler or a test runner can now depend on the kernel alone. Before, it\nhad to take `oxc_coverage_instrument` with the parser, the printer, the\nsource-map crates, and the Istanbul data model.\n\n- The manifest has version 0.1.0 and no `publish = false`. The package\n  contains the sources and the README.\n- The README and the crate docs describe the host contract. The README\n  example is a complete host, and the doctests compile and run it.\n- The release workflow publishes the crate before\n  `oxc_coverage_instrument`.\n- The manifest has no cargo-shear exception. cargo-shear can read the\n  imports in the package directory.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test(transform): check the kernel dependencies in the feature matrix\n\n`scripts/check-feature-boundaries.mjs` has two rules for\n`oxc_coverage_transform`:\n\n- The full tree must not contain the parser, the printer, the transformer,\n  `serde_json`, a source-map crate, or another crate of the workspace.\n- The direct dependencies must contain the seven Oxc crates and must not\n  contain `serde`. The full tree contains `serde` through `oxc_index`.\n\nThe reporters and the data crates must not reach the kernel.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs: describe oxc_coverage_transform as the owner of the kernel\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* refactor(transform): use the visibility that clippy requires at a crate root\n\nThe parent of each kernel module is the crate root, so `pub(super)` on an\nitem has the meaning of `pub(crate)`. `clippy::redundant_pub_crate` rejects\nthat in a private module. The modules stay private and the crate root exports\nthe same items, so the public API is the same.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* feat(transform): export IgnoreType and document the bT counters\n\n`PragmaMap::get` and `PragmaMap::get_for_node` return `IgnoreType`, but a\nhost could not name that type. The crate root now exports it.\n\nWith `TransformOptions::report_logic`, the setup increments\n`bT[id][arm]`. The README and the item docs state which entries the\ncoverage data of the host needs. Without them, the instrumented program\nthrows a `TypeError`.\n\nThe README links to files outside the package use full repository URLs, so\nthey resolve on crates.io.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test(transform): compare the kernel manifest with an exact list\n\n`scripts/check-feature-boundaries.mjs` rejects each dependency of\n`oxc_coverage_transform` that is not one of the seven Oxc crates. It reads\n`cargo metadata`, so it also sees optional, target-specific and build\ndependencies.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* ci: publish oxc_coverage_transform before the other crates\n\nTrusted publishing cannot create a crate on crates.io. When the manual first\npublication is absent, the job now fails before it publishes another crate.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T00:39:21Z",
+          "tree_id": "5f70696c5a7b19fa36dccf461ea62628d362c270",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/71c710afdd7350d3283002d05a9d98f3f8f67f4f"
+        },
+        "date": 1797986622663,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 111359096,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71723160,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 75452808,
             "unit": "bytes"
           }
         ]
