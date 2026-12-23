@@ -18,7 +18,9 @@ use serde::{
 };
 
 mod merge;
-pub use merge::{MergeableCoverageMap, UnknownColumns, merge_coverage_map};
+pub use merge::{
+    MergeableCoverageMap, UnknownColumns, merge_coverage_map, rename_conflicting_functions,
+};
 
 /// A coverage pragma comment that was found but not handled.
 #[derive(Debug, Clone, Serialize, Deserialize)]

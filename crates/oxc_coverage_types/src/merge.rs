@@ -706,11 +706,22 @@ fn push_line_column(key: &mut String, position: &Position, flavor: UnknownColumn
     }
 }
 
-fn rename_conflicting_functions(fn_map: &mut BTreeMap<String, FnEntry>) {
+/// Give each function in `fn_map` its own name, in id order.
+///
+/// The second function with a name gets the suffix `_2`, the next one `_3`. A
+/// second `(anonymous_N)` gets the next free number. [`merge_coverage_map`]
+/// does this for each file that it merges. Call this function for a file whose
+/// counters were added up without that merge.
+///
+/// An LCOV report finds the count of a function by its name, so two functions
+/// with one name are not distinct there.
+pub fn rename_conflicting_functions(fn_map: &mut BTreeMap<String, FnEntry>) {
     let mut seen: FxHashSet<String> = FxHashSet::default();
     let ids: Vec<String> = ordered_ids(fn_map).into_iter().cloned().collect();
     for id in ids {
-        let entry = fn_map.get_mut(&id).expect("id comes from the map");
+        let Some(entry) = fn_map.get_mut(&id) else {
+            continue;
+        };
         if seen.insert(entry.name.clone()) {
             continue;
         }
