@@ -249,7 +249,9 @@ struct WallTimeNames<'a> {
     async_end: &'a str,
     /// `${cov_fn_name}_atr`: async return inside a user `try`.
     async_try_settle: &'a str,
-    /// `${cov_fn_name}_isp`: thenable predicate for async returns.
+    /// `${cov_fn_name}_isp`: whether an async return can `await` the value. An
+    /// `await` of a plain `Promise` ignores its own `then`, but a `return` calls
+    /// it, so the predicate is false for that value.
     is_thenable: &'a str,
     /// `${cov_fn_name}_t`: per-call timing local.
     local: &'a str,
@@ -1374,7 +1376,7 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     );
     let _ = writeln!(
         buf,
-        "function {p}_isp(v) {{ if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {{ return false; }} try {{ for (var p = v; p !== null; p = {p}_O.getPrototypeOf(p)) {{ var d = {p}_O.getOwnPropertyDescriptor(p, 'then'); if (d) {{ return typeof d.value === 'function' || typeof d.get === 'function'; }} }} }} catch {{}} return false; }}"
+        "function {p}_isp(v) {{ if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {{ return false; }} try {{ for (var p = v; p !== null; p = {p}_O.getPrototypeOf(p)) {{ var d = {p}_O.getOwnPropertyDescriptor(p, 'then'); if (d) {{ return !(p === v && {p}_P && {p}_O.getPrototypeOf(v) === {p}_P.prototype) && (typeof d.value === 'function' || typeof d.get === 'function'); }} }} }} catch {{}} return false; }}"
     );
     let _ = writeln!(
         buf,
