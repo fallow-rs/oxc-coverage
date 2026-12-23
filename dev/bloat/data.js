@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798048153704,
+  "lastUpdate": 1798048638566,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "f7f80975804117f05282c1e2976d86735e175172",
-          "message": "chore(deps): move to napi 3.12 and @napi-rs/cli 3.9\n\nLand the napi and napi-toolchain Dependabot groups together. The new\nnapi-build links against emnapi v2 archives, and the new CLI builds\nwasm32-wasip1 as its own flavor with new file names.\n\n- Bump napi 3.12.2, napi-build 2.4.2, napi-derive 3.6.6.\n- Bump @napi-rs/cli 3.9.0 and @napi-rs/wasm-runtime 1.2.4.\n- Pin emnapi, @emnapi/core and @emnapi/runtime to 2.0.0-alpha.5.\n  The CLI needs all three at one version, and the wasm needs\n  @emnapi/core v2 at runtime.\n- Declare @emnapi/core and @emnapi/runtime in the root and wasm\n  packages, because the generated loaders import them.\n- Remove the CLI link-dir patch. napi-build now selects the\n  single-threaded emnapi archive.\n- Rename the wasip1 outputs to the published file and package names\n  before the single-threaded patch runs.\n- Drop wasm32-wasip1 from napi.targets. The repo packages that flavor,\n  and napi artifacts and pre-publish otherwise expect the new layout.\n- Keep the WASI optional dependency in pre-publish, align the threaded\n  package manifest with the CLI checks, and upload wasi.d.cts.\n- Stop shipping worker shims in the single-threaded package.",
-          "timestamp": "2026-09-24T16:35:26+02:00",
-          "tree_id": "914765849e5ba44b2ed986a04e717bc28fd13bd4",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/f7f80975804117f05282c1e2976d86735e175172"
-        },
-        "date": 1790263069779,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92402008,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3259,6 +3230,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 114354648,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45094256,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 50668392,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4f196a1b28dbf8e1b7a7e67f661b5e4327972230",
+          "message": "fix(reports): write functions and branches in the numeric order of their ids (#483)\n\nThe coverage map has string keys, so the id `10` came before the id `2`.\nThe LCOV and Cobertura reporters wrote the functions and branches of a file\nin that order. istanbul-reports writes them in numeric order. A file with\nmore than ten functions or branches had its records in a different order.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T17:53:56Z",
+          "tree_id": "310af4f3173617b03a034363b29eb618bc041225",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/4f196a1b28dbf8e1b7a7e67f661b5e4327972230"
+        },
+        "date": 1798048637815,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 115167488,
             "unit": "bytes"
           },
           {
