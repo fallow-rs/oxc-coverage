@@ -4,8 +4,11 @@ use std::mem;
 
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::*;
+use oxc_ast_visit::{Visit, walk};
+use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::UpdateOperator;
+use oxc_syntax::reference::Reference;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_traverse::TraverseCtx;
 
@@ -139,14 +142,21 @@ pub fn build_counter_stmt_in<'a>(
     Statement::new_expression_statement(SPAN, expr, ctx)
 }
 
-/// Move `stmt` into a new block that starts with `counters`. The block gets
-/// its own scope below `parent`, and each scope in `stmt` becomes a child of
-/// that scope. `parent` is the scope that holds `stmt`. `None` is the current
-/// scope of the traversal. `counters` builds the counter statements for the
-/// scope of the block.
+/// Whether the traversal still has to enter a statement, or has left it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WrapTime {
+    BeforeTraversal,
+    AfterTraversal,
+}
+
+/// Move `stmt`, which is not a block, into a new block that starts with
+/// `counters`. The block gets its own scope below `parent`, and each scope in
+/// `stmt` becomes a child of that scope. `parent` is the scope that holds
+/// `stmt`. `counters` builds the counter statements for the scope of the block.
 pub fn wrap_in_block_with_counters<'a>(
     stmt: &mut Statement<'a>,
-    parent: Option<ScopeId>,
+    parent: ScopeId,
+    time: WrapTime,
     ctx: &mut TraverseCtx<'a, CoverageState>,
     counters: impl FnOnce(
         ScopeId,
@@ -154,12 +164,60 @@ pub fn wrap_in_block_with_counters<'a>(
         &mut TraverseCtx<'a, CoverageState>,
     ),
 ) {
-    let parent = parent.unwrap_or_else(|| ctx.current_scope_id());
     let scope = ctx.insert_scope_below_statement_from_scope_id(stmt, parent, ScopeFlags::empty());
+    // The traversal gives a generated reference the scope that is current at
+    // that time. A later wrap has to move the references that are in `stmt`.
+    let moved_from = (time == WrapTime::AfterTraversal).then_some(parent);
+    // A scope has the `DirectEval` flag when it or a scope in it calls `eval`.
+    // Without the flag on `parent`, `stmt` has no such call.
+    if moved_from.is_some() || ctx.scoping().scope_flags(parent).contains_direct_eval() {
+        ScopeEntry { scoping: ctx.scoping_mut(), moved_from, scope }.visit_statement(stmt);
+    }
     let mut stmts = ArenaVec::new_in(ctx);
     counters(scope, &mut stmts, ctx);
     stmts.push(mem::replace(stmt, Statement::new_empty_statement(SPAN, ctx)));
     *stmt = Statement::new_block_statement_with_scope_id(SPAN, stmts, scope, ctx);
+}
+
+/// Gives `scope` the scoping data of a statement that moves into it, as the
+/// semantic pass of Oxc does.
+///
+/// The visitor does not enter a nested block. The scope of that block has its
+/// flags and its generated references already. A nest of loops then costs
+/// linear time.
+struct ScopeEntry<'s> {
+    scoping: &'s mut Scoping,
+    /// The scope that the references of the statement leave, if they move.
+    moved_from: Option<ScopeId>,
+    scope: ScopeId,
+}
+
+impl<'a> Visit<'a> for ScopeEntry<'_> {
+    fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
+        if self.scoping.scope_flags(block.scope_id()).contains_direct_eval() {
+            self.scoping.scope_flags_mut(self.scope).insert(ScopeFlags::DirectEval);
+        }
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if !call.optional && call.callee.is_specific_id("eval") {
+            self.scoping.scope_flags_mut(self.scope).insert(ScopeFlags::DirectEval);
+        }
+        walk::walk_call_expression(self, call);
+    }
+
+    fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
+        let Some(id) = ident.reference_id.get() else { return };
+        let reference = self.scoping.get_reference_mut(id);
+        if self.moved_from != Some(reference.scope_id()) {
+            return;
+        }
+        let (node, flags) = (reference.node_id(), reference.flags());
+        *reference = match reference.symbol_id() {
+            Some(symbol) => Reference::new_with_symbol_id(node, symbol, self.scope, flags),
+            None => Reference::new(node, self.scope, flags),
+        };
+    }
 }
 
 /// Replace `target` with the sequence expression `(counter, target)`, where
@@ -239,7 +297,14 @@ pub fn inject_branch_counter_into_statement<'a>(
         return;
     }
 
-    wrap_in_block_with_counters(stmt, None, ctx, |scope, stmts, ctx| {
-        stmts.push(build_counter_stmt_in(kind, scope, ctx));
-    });
+    let parent = ctx.current_scope_id();
+    wrap_in_block_with_counters(
+        stmt,
+        parent,
+        WrapTime::BeforeTraversal,
+        ctx,
+        |scope, stmts, ctx| {
+            stmts.push(build_counter_stmt_in(kind, scope, ctx));
+        },
+    );
 }
