@@ -70,6 +70,14 @@ struct Counters {
 }
 
 impl Counters {
+    /// Whether both have the same number of counters in each position.
+    fn has_size_of(&self, other: &Self) -> bool {
+        self.s.len() == other.s.len()
+            && self.f.len() == other.f.len()
+            && self.b.len() == other.b.len()
+            && self.b.iter().zip(&other.b).all(|(arms, other_arms)| arms.len() == other_arms.len())
+    }
+
     fn add(&mut self, other: &Self) {
         add_counts(&mut self.s, &other.s);
         add_counts(&mut self.f, &other.f);
@@ -115,12 +123,6 @@ impl Shape {
                 .map(|id| vec![0; self.coverage.b[id].len()])
                 .collect(),
         }
-    }
-
-    fn fits(&self, counters: &Counters) -> bool {
-        counters.s.len() == self.coverage.s.len()
-            && counters.f.len() == self.coverage.f.len()
-            && counters.b.len() == self.coverage.b.len()
     }
 
     fn with_counters(&self, counters: Counters) -> FileCoverage {
@@ -323,7 +325,13 @@ impl Collector {
                 unknown.push(path.into_owned());
                 continue;
             };
-            if !self.shapes[shape].fits(&file.counters) {
+            // The counters of an earlier worker have the size of the shape, and
+            // the comparison with them needs no sort of the branch ids.
+            let fits = self.counters.get(&shape).map_or_else(
+                || file.counters.has_size_of(&self.shapes[shape].zero_counters()),
+                |known| file.counters.has_size_of(known),
+            );
+            if !fits {
                 return Err(CollectorError::CounterMismatch(path.into_owned()));
             }
             self.counters
@@ -634,6 +642,23 @@ mod tests {
             collector.add_counters(&payload(&hash, "[1,1]")),
             Err(CollectorError::CounterMismatch(_))
         ));
+    }
+
+    /// The merge pairs the arms by position, so a missing arm loses the counts
+    /// of every other worker for that arm.
+    #[test]
+    fn counters_need_a_count_for_each_branch_arm() {
+        for arms in ["[[1]]", "[[1,2,3]]", "[[]]"] {
+            let (mut collector, hash) = collector_with("a ? b : c;");
+            let data = format!(r#"{{"{PATH}":{{"hash":"{hash}","s":[1],"f":[],"b":{arms}}}}}"#);
+            assert!(
+                matches!(
+                    collector.add_counters(data.as_bytes()),
+                    Err(CollectorError::CounterMismatch(_))
+                ),
+                "{arms}"
+            );
+        }
     }
 
     #[test]
