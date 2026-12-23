@@ -267,9 +267,33 @@ fn exact_range_ends_match_the_vitest_source_maps_library() {
         ((1, 0, 1, 15), Some((1, 30)), Some((1, 30))),
         ((1, 0, 1, 10), Some((1, 10)), Some((1, 10))),
         ((1, 10, 2, 3), Some((1, end_of_line)), None),
+        // The search for the last mapped line does not visit each line up to this one.
+        ((1, 10, u32::MAX, 3), Some((1, end_of_line)), None),
     ];
     for (range, exact, next_token) in cases {
         assert_eq!(remapped_end(RangeEnds::Exact, range), exact, "exact end of {range:?}");
         assert_eq!(remapped_end(RangeEnds::NextToken, range), next_token, "end of {range:?}");
     }
+}
+
+/// A range mapping also maps the lines after the last line of the map. The end
+/// below is in `b.js`, but its original line does not fit in a `u32`. The search
+/// for an earlier line must not select `a.js`.
+#[test]
+fn an_exact_end_after_a_range_mapping_that_overflows_has_no_mapping() {
+    let map = serde_json::json!({
+        "version": 3,
+        "sources": ["a.js", "b.js"],
+        "sourcesContent": ["abc", "a\nb\nc\ndd"],
+        "names": [],
+        "mappings": "AAAA;ACGC",
+        "rangeMappings": ";A",
+    });
+    let remapper =
+        PositionRemapper::from_json(&map.to_string()).unwrap().with_range_ends(RangeEnds::Exact);
+    let coverage = single_statement_coverage(serde_json::Value::Null, 1, 0, u32::MAX, 3);
+    let files = remapper
+        .remap_coverage_to_map(&coverage, RemapOptions::new().with_drop_unmapped(true))
+        .unwrap_or_default();
+    assert!(files.values().all(|file| file.statement_map.is_empty()));
 }

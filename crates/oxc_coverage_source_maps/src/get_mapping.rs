@@ -114,7 +114,18 @@ fn original_end_position_for(
         if ctx.caches.range_ends == RangeEnds::NextToken {
             return None;
         }
-        (0..=gen_end_line).rev().find_map(|line| original_position_try_both(ctx.sm, line, u32::MAX))
+        // The coverage can name any line, so the scan starts inside the map. A
+        // line after the last line of the map has no mapping, unless the last
+        // mapping is a range mapping. The lookup above then failed because the
+        // original line does not fit in a `u32`.
+        let line_count = u32::try_from(ctx.sm.line_count()).unwrap_or(u32::MAX);
+        if gen_end_line >= line_count && original_position_try_both(ctx.sm, line_count, 0).is_some()
+        {
+            return None;
+        }
+        (0..line_count.min(gen_end_line.saturating_add(1)))
+            .rev()
+            .find_map(|line| original_position_try_both(ctx.sm, line, u32::MAX))
     })?;
     let source = ctx.sm.source(before.source);
 
