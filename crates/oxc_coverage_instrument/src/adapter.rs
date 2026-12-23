@@ -14,20 +14,20 @@ use oxc_span::Span;
 use oxc_traverse::TraverseCtx;
 
 use crate::coverage_builder::{build_file_coverage, keyed_by_id};
+use crate::extension::InstrumentExtension;
 use crate::source_text::LineIndex;
-use crate::wall_time::WallTimePass;
 
-/// The hooks of this crate. One type serves every entry point, so the
-/// transform is compiled once. Each part is absent unless its option is set.
-pub struct SatelliteHooks<'a, 's> {
+/// The hooks of this crate: the eager gate, which owns each admission
+/// decision, and the extension of the caller, which gets the function bodies.
+/// The compiler builds the transform one time for each extension type.
+pub struct SatelliteHooks<'s, E> {
     /// Present when the input source map is composed during instrumentation.
     pub eager: Option<EagerGate<'s>>,
-    /// The wall-time wrapper state. Zero-sized without the `wall-time`
-    /// feature.
-    pub wall_time: WallTimePass<'a>,
+    /// The extension of the run. `()` when there is none.
+    pub extension: E,
 }
 
-impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
+impl<'a, E: InstrumentExtension<'a>> TransformHooks<'a> for SatelliteHooks<'_, E> {
     #[inline]
     fn statement(&mut self, span: Span, next_id: usize) -> Admission {
         match &mut self.eager {
@@ -66,7 +66,7 @@ impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
 
     #[inline]
     fn enter_function_body(&mut self, function_id: Option<usize>) {
-        self.wall_time.enter_function_body(function_id);
+        self.extension.enter_function_body(function_id);
     }
 
     #[inline]
@@ -75,7 +75,7 @@ impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
         body: &mut FunctionBody<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.wall_time.exit_function_body(body, ctx);
+        self.extension.exit_function_body(body, ctx);
     }
 
     #[inline]
@@ -84,7 +84,7 @@ impl<'a> TransformHooks<'a> for SatelliteHooks<'a, '_> {
         arrow: &mut ArrowFunctionExpression<'a>,
         ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
-        self.wall_time.exit_arrow_function_expression(arrow, ctx);
+        self.extension.exit_arrow_function_expression(arrow, ctx);
     }
 }
 
@@ -129,11 +129,9 @@ pub struct EagerGate<'s> {
     statement_ids: BTreeMap<EagerMergeKey, usize>,
     function_ids: BTreeMap<EagerMergeKey, usize>,
     branch_ids: BTreeMap<BranchKey, usize>,
-    /// Set when two functions with different identities fold onto one
-    /// declaration. The deferred merge then drops the whole
-    /// `x_fallow_functionMap` overlay, and so does the caller of this gate.
-    #[cfg(feature = "function-identity")]
-    pub function_overlay_conflict: bool,
+    /// Set when two functions with a different name, declaration or body fold
+    /// onto one declaration.
+    pub conflicting_function_fold: bool,
 }
 
 impl<'s> EagerGate<'s> {
@@ -144,8 +142,7 @@ impl<'s> EagerGate<'s> {
             statement_ids: BTreeMap::new(),
             function_ids: BTreeMap::new(),
             branch_ids: BTreeMap::new(),
-            #[cfg(feature = "function-identity")]
-            function_overlay_conflict: false,
+            conflicting_function_fold: false,
         }
     }
 
@@ -204,15 +201,12 @@ impl<'s> EagerGate<'s> {
         Admission::New
     }
 
-    /// Record a fold of `candidate` onto `existing` when their identities
-    /// differ.
+    /// Record a fold of `candidate` onto `existing` when the two differ.
     ///
-    /// The deferred merge drops the whole `x_fallow_functionMap` overlay when
-    /// two functions fold onto one decl with differing identities
-    /// (`merge_functions` via `function_identities_equal`). Two spans are
-    /// equal exactly when their locations are, so the comparison reads the
-    /// same fields as the deferred one.
-    #[cfg(feature = "function-identity")]
+    /// The deferred merge compares the locations of two functions that fold
+    /// onto one declaration (`function_identities_equal`). Two spans are equal
+    /// exactly when their locations are, so this comparison gives the same
+    /// result.
     fn record_function_fold(
         &mut self,
         existing: Option<&FunctionRecord>,
@@ -223,24 +217,8 @@ impl<'s> EagerGate<'s> {
                 || existing.decl != candidate.decl
                 || existing.body != candidate.body)
         {
-            self.function_overlay_conflict = true;
+            self.conflicting_function_fold = true;
         }
-    }
-
-    /// A build without the `function-identity` feature has no overlay to
-    /// drop.
-    #[cfg(not(feature = "function-identity"))]
-    #[inline]
-    #[expect(
-        clippy::unused_self,
-        clippy::needless_pass_by_ref_mut,
-        reason = "keeps the signature of its counterpart"
-    )]
-    const fn record_function_fold(
-        &mut self,
-        _existing: Option<&FunctionRecord>,
-        _candidate: &FunctionRecord,
-    ) {
     }
 
     /// The id of an earlier branch whose remapped arm vector equals the one

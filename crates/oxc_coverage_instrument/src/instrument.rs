@@ -22,15 +22,14 @@ use oxc_span::{GetSpan, SourceType, Span};
 use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
 use crate::coverage_builder::build_file_coverage;
 use crate::coverage_json::coverage_json;
-#[cfg(feature = "function-identity")]
-use crate::function_identity::build_function_identity_map;
+use crate::extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
+use crate::in_tree_extensions::in_tree_extensions;
 use crate::input_source_map::{InputMapCoverage, InputSourceMap};
 use crate::source_text::LineIndex;
 #[cfg(feature = "typescript")]
 use crate::typescript::{TypeScriptOptions, strip_typescript};
 use crate::v8_to_istanbul::V8ToIstanbulOptions;
 use crate::vite_code::ViteCode;
-use crate::wall_time::{HelperSite, WallTimePass, hooks as wall_time_hooks};
 #[cfg(feature = "wall-time")]
 pub use crate::wall_time::{WALL_TIME_VARIABLE, WallTimeOptions};
 
@@ -387,9 +386,9 @@ pub struct InstrumentProgramResult {
     /// Semantic scoping of the instrumented program. Every scope, symbol and
     /// reference that the instrumentation adds is registered.
     ///
-    /// With `InstrumentOptions::wall_time`, this is the result of a new
-    /// semantic pass over the instrumented program, so the ids differ from
-    /// the ids of the scoping the host passed in.
+    /// With an extension that adds nodes without semantic data, this is the
+    /// result of a new semantic pass over the instrumented program. The ids
+    /// then differ from the ids of the scoping the host passed in.
     pub scoping: Scoping,
     /// Istanbul-compatible coverage metadata for the mutated program.
     pub coverage_map: FileCoverage,
@@ -542,9 +541,59 @@ pub fn instrument(
     options: &InstrumentOptions,
 ) -> Result<InstrumentResult, InstrumentError> {
     validate_coverage_variable(options)?;
-    wall_time_hooks::validate_options(options)?;
     let allocator = Allocator::default();
-    let mut parsed = parse_program(&allocator, source, filename, options.source_type)?;
+    instrument_with(&allocator, source, filename, options, in_tree_extensions(options)?)
+}
+
+/// Instrument a source file as [`instrument`] does, with an extension.
+///
+/// `allocator` is the arena of the program. The caller owns it, so
+/// `extension` can keep arena data for the run. An allocator per call is
+/// enough. The host calls `extension` as [`InstrumentExtension`] specifies.
+///
+/// # Errors
+///
+/// The errors of [`instrument`]. An extension cannot fail, so check its options
+/// before this call.
+///
+/// # Example
+///
+/// An extension that records the name of each function:
+///
+/// ```
+/// # #[cfg(feature = "ast-api")]
+/// # {
+/// use oxc_allocator::Allocator;
+/// use oxc_coverage_instrument::{
+///     CoverageMapFacts, FileCoverage, InstrumentExtension, InstrumentOptions, instrument_with,
+/// };
+///
+/// struct FunctionNames<'n>(&'n mut Vec<String>);
+///
+/// impl InstrumentExtension<'_> for FunctionNames<'_> {
+///     fn coverage_map(&mut self, coverage_map: &mut FileCoverage, _facts: CoverageMapFacts) {
+///         self.0.extend(coverage_map.fn_map.values().map(|entry| entry.name.clone()));
+///     }
+/// }
+///
+/// let mut names = Vec::new();
+/// let allocator = Allocator::default();
+/// let options = InstrumentOptions::default();
+/// let source = "function add(a, b) { return a + b; }";
+/// instrument_with(&allocator, source, "add.js", &options, FunctionNames(&mut names)).unwrap();
+///
+/// assert_eq!(names, ["add"]);
+/// # }
+/// ```
+pub fn instrument_with<'a, E: InstrumentExtension<'a>>(
+    allocator: &'a Allocator,
+    source: &'a str,
+    filename: &str,
+    options: &InstrumentOptions,
+    extension: E,
+) -> Result<InstrumentResult, InstrumentError> {
+    validate_coverage_variable(options)?;
+    let mut parsed = parse_program(allocator, source, filename, options.source_type)?;
     let prepared_input_source_map = prepare_input_source_map(options);
 
     let (pragmas, unhandled_pragmas) = PragmaMap::from_program(
@@ -568,21 +617,19 @@ pub fn instrument(
     // mirrors that early return: pre-expand only when the traverse will follow.
     let strips_typescript = strips_typescript(options);
     let pre_expanded_arrows = if strips_typescript && !pragmas.ignore_file {
-        pre_expand_concise_arrow_bodies(&allocator, &mut parsed.program)
+        pre_expand_concise_arrow_bodies(allocator, &mut parsed.program)
     } else {
         PreExpandedArrows::default()
     };
     #[cfg(feature = "typescript")]
     let scoping = match options.typescript {
-        Some(typescript) => {
-            strip_typescript(&allocator, filename, &mut parsed.program, typescript)?
-        }
+        Some(typescript) => strip_typescript(allocator, filename, &mut parsed.program, typescript)?,
         None => build_scoping(&parsed.program),
     };
     #[cfg(not(feature = "typescript"))]
     let scoping = build_scoping(&parsed.program);
     let program_result = instrument_program_with_pragmas(InstrumentProgramInput {
-        allocator: &allocator,
+        allocator,
         program: &mut parsed.program,
         scoping,
         pragmas,
@@ -592,6 +639,7 @@ pub fn instrument(
         filename,
         options,
         prepared_input_source_map: prepared_input_source_map.as_ref(),
+        extension,
         host_owns_scoping: false,
     })?;
     let InstrumentProgramResult {
@@ -656,7 +704,7 @@ fn locate_unhandled_pragmas(
         .collect()
 }
 
-struct InstrumentProgramInput<'src, 'arena, 'a> {
+struct InstrumentProgramInput<'src, 'arena, 'a, E> {
     allocator: &'arena Allocator,
     program: &'a mut Program<'arena>,
     scoping: Scoping,
@@ -669,14 +717,15 @@ struct InstrumentProgramInput<'src, 'arena, 'a> {
     filename: &'a str,
     options: &'a InstrumentOptions,
     prepared_input_source_map: Option<&'src oxc_coverage_source_maps::PositionRemapper>,
-    /// Whether the caller gives the returned scoping to a host. The wall-time
-    /// helpers register no semantic data, so a host gets the scoping of a new
-    /// semantic pass when they are present.
+    extension: E,
+    /// Whether the caller gives the returned scoping to a host. An extension
+    /// can add nodes without semantic data. The host then gets the scoping of
+    /// a new semantic pass.
     host_owns_scoping: bool,
 }
 
-fn instrument_program_with_pragmas(
-    input: InstrumentProgramInput<'_, '_, '_>,
+fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
+    input: InstrumentProgramInput<'_, 'arena, '_, E>,
 ) -> Result<InstrumentProgramResult, InstrumentError> {
     let InstrumentProgramInput {
         allocator,
@@ -689,10 +738,10 @@ fn instrument_program_with_pragmas(
         filename,
         options,
         prepared_input_source_map,
+        mut extension,
         host_owns_scoping,
     } = input;
     validate_coverage_variable(options)?;
-    wall_time_hooks::validate_options(options)?;
     if pragmas.ignore_file {
         // This return skips the traverse, and the traverse is what turns a
         // wrapped concise arrow body back into a `return`. Any caller that
@@ -725,18 +774,14 @@ fn instrument_program_with_pragmas(
 
     let lines = LineIndex::new(source);
     let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
-    // Empty in a build without the extension.
-    let extension_suffixes = wall_time_hooks::reserved_binding_suffixes(options);
-    let bindings = CoverageBindings::resolve(filename, &scoping, extension_suffixes);
+    let bindings =
+        CoverageBindings::resolve(filename, &scoping, extension.reserved_binding_suffixes());
+    extension.begin(allocator, &TransformSite { coverage_function: bindings.coverage_function() });
     let eager_remapper =
         prepared_input_source_map.filter(|_| composed_range_ends(options).is_some());
     let hooks = SatelliteHooks {
         eager: eager_remapper.map(|remapper| EagerGate::new(remapper, &lines)),
-        wall_time: WallTimePass::new(
-            allocator,
-            bindings.coverage_function(),
-            wall_time_hooks::is_enabled(options),
-        ),
+        extension,
     };
     let TransformOutput { mut scoping, metadata, setup, hooks } = instrument_counters(
         allocator,
@@ -750,12 +795,18 @@ fn instrument_program_with_pragmas(
         },
         hooks,
     );
+    let SatelliteHooks { eager, mut extension } = hooks;
     let transform_fn_count = metadata.functions.len();
     let mut coverage_map = file_coverage(filename, metadata, &lines);
-    // Before the composition, so the ids of the overlay come from the
-    // positions in `source`, as they do when a caller instruments and then
-    // remaps. The remap does not rewrite the overlay.
-    add_function_identity_overlay(&mut coverage_map, options, &hooks);
+    // Before the composition, so the extension reads the positions in
+    // `source`, as it does when a caller instruments and then remaps. The
+    // remap does not rewrite extension data.
+    extension.coverage_map(
+        &mut coverage_map,
+        CoverageMapFacts {
+            conflicting_function_fold: eager.is_some_and(|eager| eager.conflicting_function_fold),
+        },
+    );
     let coverage_map = compose_coverage_map(coverage_map, options, prepared_input_source_map);
     // Serialize once and reuse it for the hash guard and the coverage data of
     // the setup.
@@ -766,7 +817,7 @@ fn instrument_program_with_pragmas(
     } else {
         CoverageJson::without_template_escapes(&coverage_map_json)
     };
-    let inserted = insert_coverage_setup(
+    let index = insert_coverage_setup(
         allocator,
         program,
         &mut scoping,
@@ -778,20 +829,18 @@ fn instrument_program_with_pragmas(
             coverage_json,
         },
     );
-    let has_helpers = wall_time_hooks::insert_helpers(
+    let scoping_is_stale = extension.after_setup(
         allocator,
         program,
-        inserted,
-        options,
-        &HelperSite {
+        &SetupSite {
+            index,
             path: &coverage_map.path,
             coverage_hash: &coverage_hash,
-            cov_fn_name: bindings.coverage_function(),
+            coverage_function: bindings.coverage_function(),
             function_count: transform_fn_count.max(coverage_map.fn_map.len()),
         },
-    )?;
-    // The helpers register no scope, symbol or reference.
-    if has_helpers && host_owns_scoping {
+    );
+    if scoping_is_stale && host_owns_scoping {
         scoping = build_scoping(program);
     }
 
@@ -884,6 +933,33 @@ pub fn instrument_program<'arena>(
     filename: &str,
     options: &InstrumentOptions,
 ) -> Result<InstrumentProgramResult, InstrumentError> {
+    validate_coverage_variable(options)?;
+    let extension = in_tree_extensions(options)?;
+    instrument_program_with(allocator, program, scoping, source_text, filename, options, extension)
+}
+
+/// Instrument a host-owned Oxc program as [`instrument_program`] does, with an
+/// extension.
+///
+/// The host calls `extension` as [`InstrumentExtension`] specifies. The
+/// returned scoping describes the program with the nodes of the extension.
+/// When [`InstrumentExtension::after_setup`] returns `true`, the scoping is the
+/// result of a new semantic pass, so the ids differ from the ids of `scoping`.
+///
+/// # Errors
+///
+/// The errors of [`instrument_program`]. An extension cannot fail, so check its
+/// options before this call.
+#[cfg(feature = "ast-api")]
+pub fn instrument_program_with<'arena, E: InstrumentExtension<'arena>>(
+    allocator: &'arena Allocator,
+    program: &mut Program<'arena>,
+    scoping: Scoping,
+    source_text: &str,
+    filename: &str,
+    options: &InstrumentOptions,
+    extension: E,
+) -> Result<InstrumentProgramResult, InstrumentError> {
     let (pragmas, unhandled_pragmas) = PragmaMap::from_program(
         program,
         source_text,
@@ -904,6 +980,7 @@ pub fn instrument_program<'arena>(
         filename,
         options,
         prepared_input_source_map: prepared_input_source_map.as_ref(),
+        extension,
         host_owns_scoping: true,
     })
 }
@@ -996,35 +1073,6 @@ const fn composed_range_ends(options: &InstrumentOptions) -> Option<RangeEnds> {
     }
 }
 
-/// Add the `x_fallow_functionMap` overlay when
-/// [`InstrumentOptions::function_identity_overlay`] is set.
-///
-/// The eager gate folds two functions with different identities onto one
-/// declaration. The deferred `merge_functions` rule drops the whole overlay
-/// for that conflict, and so does this function.
-#[cfg(feature = "function-identity")]
-fn add_function_identity_overlay(
-    coverage_map: &mut FileCoverage,
-    options: &InstrumentOptions,
-    hooks: &SatelliteHooks<'_, '_>,
-) {
-    if options.function_identity_overlay {
-        let conflict = hooks.eager.as_ref().is_some_and(|eager| eager.function_overlay_conflict);
-        coverage_map.x_fallow_function_map = (!conflict)
-            .then(|| build_function_identity_map(&coverage_map.path, &coverage_map.fn_map));
-    }
-}
-
-/// A build without the `function-identity` feature writes no overlay.
-#[cfg(not(feature = "function-identity"))]
-#[inline]
-const fn add_function_identity_overlay(
-    _coverage_map: &mut FileCoverage,
-    _options: &InstrumentOptions,
-    _hooks: &SatelliteHooks<'_, '_>,
-) {
-}
-
 /// Compose `coverage_map` with the input source map for
 /// [`InputMapCoverage::Compose`], and embed the input map otherwise.
 fn compose_coverage_map(
@@ -1035,9 +1083,7 @@ fn compose_coverage_map(
     // Fold the embedded `inputSourceMap` in before the map is serialized into
     // the coverage data of the setup, so the runtime `__coverage__`
     // ships original-source positions and a later `remap_coverage` is a no-op.
-    // Ordered after the function-identity overlay so the overlay's ids stay
-    // derived from pre-remap positions, which is what instrument-then-remap
-    // produces (the remap pipeline does not rewrite the overlay). An input
+    // Ordered after the extension, which reads pre-remap positions. An input
     // map that cannot compose yields `None` here. The code below then embeds
     // it for the lazy remap path when its text is JSON.
     if composed_range_ends(options).is_some()
@@ -1143,7 +1189,7 @@ pub fn collect_for_v8_to_istanbul(
             options: transform_options,
         },
         // V8-collect composes no input source map and emits no code.
-        SatelliteHooks { eager: None, wall_time: WallTimePass::new(&allocator, "", false) },
+        SatelliteHooks { eager: None, extension: () },
     );
 
     // A branch with no arm gets no entry in the coverage map, but keeps its

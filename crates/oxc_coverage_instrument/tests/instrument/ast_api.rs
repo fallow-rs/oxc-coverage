@@ -121,7 +121,7 @@ fn instrument_as_host_with_type<'a>(
     (parsed.program, result)
 }
 
-fn print(program: &Program<'_>, scoping: Scoping, source: &str) -> String {
+pub fn print(program: &Program<'_>, scoping: Scoping, source: &str) -> String {
     Codegen::new().with_source_text(source).with_scoping(Some(scoping)).build(program).code
 }
 
@@ -147,7 +147,7 @@ fn host_output_equals_the_output_of_the_source_api() {
 /// it. Ids are left out, because two passes can number the same program
 /// differently.
 #[derive(Debug, PartialEq, Eq)]
-struct SemanticFacts {
+pub struct SemanticFacts {
     scopes: usize,
     symbols: usize,
     references: usize,
@@ -229,7 +229,7 @@ impl<'a> Visit<'a> for FactCollector<'_> {
     }
 }
 
-fn semantic_facts(program: &Program<'_>, scoping: &Scoping) -> SemanticFacts {
+pub fn semantic_facts(program: &Program<'_>, scoping: &Scoping) -> SemanticFacts {
     let mut unresolved: Vec<String> = scoping
         .root_unresolved_references()
         .iter()

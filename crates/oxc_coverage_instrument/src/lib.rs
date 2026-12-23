@@ -51,7 +51,7 @@
 //! | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
 //! | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
 //! | `fallow` | Both extensions. |
-//! | `ast-api` | The experimental host-owned AST entry point. |
+//! | `ast-api` | The experimental host-owned AST entry point and the extension API. |
 //!
 //! A feature adds fields to [`InstrumentOptions`]. Features are additive: the
 //! struct is `#[non_exhaustive]`, so callers build it from
@@ -197,8 +197,10 @@
 mod adapter;
 mod coverage_builder;
 mod coverage_json;
+mod extension;
 #[cfg(feature = "function-identity")]
 mod function_identity;
+mod in_tree_extensions;
 mod input_source_map;
 mod instrument;
 mod source_text;
@@ -206,21 +208,20 @@ mod source_text;
 mod typescript;
 mod v8_to_istanbul;
 mod vite_code;
-// The wall-time transform is a Fallow extension. A core build compiles the
-// no-op stand-in, so the callers have no `cfg` attribute.
 #[cfg(feature = "wall-time")]
 mod wall_time;
-#[cfg(not(feature = "wall-time"))]
-#[path = "wall_time_disabled.rs"]
-mod wall_time;
 
+#[cfg(feature = "ast-api")]
+pub use extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
 pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
     CompatProfile, InstrumentError, InstrumentOptions, InstrumentResult, InstrumentSourceType,
     instrument,
 };
 #[cfg(feature = "ast-api")]
-pub use instrument::{InstrumentProgramResult, instrument_program};
+pub use instrument::{
+    InstrumentProgramResult, instrument_program, instrument_program_with, instrument_with,
+};
 #[cfg(feature = "wall-time")]
 pub use instrument::{WALL_TIME_VARIABLE, WallTimeOptions};
 pub use oxc_coverage_source_maps::{

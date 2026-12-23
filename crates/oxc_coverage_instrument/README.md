@@ -91,7 +91,7 @@ no `sha2` dependency. Each optional part is a feature.
 | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
 | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
 | `fallow` | Both extensions. |
-| `ast-api` | The experimental host-owned AST entry point. |
+| `ast-api` | The experimental host-owned AST entry point and the extension API. |
 
 ```sh
 cargo add oxc_coverage_instrument --features fallow
@@ -210,6 +210,53 @@ The source-to-source `instrument` function uses the same AST pass and owns
 parsing, optional TypeScript lowering, codegen, and output source-map
 generation. It parses one time, builds the semantic data one time, and prints
 one time.
+
+### Extension API
+
+The `ast-api` crate feature also adds `InstrumentExtension`. An extension takes
+part in one instrumentation run, for example to wrap function bodies or to add
+data to the coverage map. Pass it to `instrument_with` for source text or to
+`instrument_program_with` for a parsed program.
+
+```rust
+use oxc_allocator::Allocator;
+use oxc_coverage_instrument::{
+    CoverageMapFacts, FileCoverage, InstrumentExtension, InstrumentOptions, instrument_with,
+};
+
+struct FunctionNames<'n>(&'n mut Vec<String>);
+
+impl InstrumentExtension<'_> for FunctionNames<'_> {
+    fn coverage_map(&mut self, coverage_map: &mut FileCoverage, _facts: CoverageMapFacts) {
+        self.0.extend(coverage_map.fn_map.values().map(|entry| entry.name.clone()));
+    }
+}
+
+let mut names = Vec::new();
+let allocator = Allocator::default();
+let options = InstrumentOptions::default();
+let source = "function add(a, b) { return a + b; }";
+instrument_with(&allocator, source, "add.js", &options, FunctionNames(&mut names))?;
+
+assert_eq!(names, ["add"]);
+```
+
+| Method | When the host calls it |
+|:-------|:-----------------------|
+| `reserved_binding_suffixes` | Before it picks the name of the coverage function. The program uses none of the reserved names. |
+| `begin` | After it picked that name, before it adds a counter. |
+| `enter_function_body`, `exit_function_body`, `exit_arrow_function_expression` | For each function body, with the `fnMap` id of the function. |
+| `coverage_map` | Before it composes the map with an input source map and serializes it. |
+| `after_setup` | After it inserted the coverage setup. |
+
+Each method has a default that changes nothing. The documentation of the trait
+says what each method can change. The host is generic over the extension, so
+`instrument` and `instrument_program` have no call for one. For a file with an
+ignore-file hint, the host calls no method.
+
+An extension does not decide which counters exist. A host that needs that
+decision uses the `TransformHooks` trait of
+[`oxc_coverage_transform`](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/README.md).
 
 ### Composing the input source map eagerly
 

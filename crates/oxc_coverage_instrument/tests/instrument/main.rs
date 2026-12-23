@@ -11,6 +11,8 @@ mod compat_profile;
 mod concise_arrow;
 mod conformance;
 mod conformance_suite;
+#[cfg(feature = "ast-api")]
+mod extension;
 mod fixture_validation;
 #[cfg(feature = "function-identity")]
 mod function_identity_overlay;
