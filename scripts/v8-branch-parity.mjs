@@ -376,6 +376,30 @@ read(null); read({}); read({ a: { b: 1 } }); read({ a: {} });`,
       'binary-expr 6:2-6:9': [4, 0],
     },
   },
+  {
+    name: 'optional chains inside operands',
+    code: `function read(o, x) {
+  const a = o?.p ?? 1;
+  const b = x || (o?.p && x);
+  const c = (x > 1 ? 0 : x) || o?.p;
+  const d = o?.p?.q ?? ((x ?? o?.p) || x);
+  if (o?.m?.() || o?.[0]) x++;
+  return [a, b, c, d, x ? o?.p : o?.q];
+}
+read(undefined, 0); read({ p: 0 }, 1); read({ p: { q: 1 }, 0: 1 }, 2); read(null, 3);`,
+    extensionCounts: {
+      'optional-chain 2:12-2:16': [0, 2],
+      'optional-chain 3:18-3:22': [0, 0],
+      'optional-chain 4:31-4:35': [0, 1],
+      'optional-chain 5:12-5:19': [0, 2],
+      'optional-chain 5:12-5:16': [0, 2],
+      'optional-chain 5:30-5:34': [0, 0],
+      'optional-chain 6:6-6:10': [0, 2],
+      'optional-chain 6:18-6:24': [0, 2],
+      'optional-chain 7:26-7:30': [0, 2],
+      'optional-chain 7:33-7:37': [0, 0],
+    },
+  },
 ];
 
 const sourceUrl = (index) => `oxc-coverage-instrument://v8-branch-parity-${index}.js`;

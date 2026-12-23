@@ -373,6 +373,26 @@ fn oversized_column_cannot_cross_into_a_later_line() {
     assert_eq!(fc.s["0"], 1, "invalid line-one column must clamp before line two");
 }
 
+#[test]
+fn offsets_at_the_u32_limit_do_not_overflow() {
+    // A wrapper length of `u32::MAX` moves each arm offset to the limit.
+    let source = "function f(x){if(x){}}\n";
+    let functions = [V8FunctionCoverage {
+        function_name: "f".to_string(),
+        ranges: vec![
+            V8CoverageRange { start_offset: 0, end_offset: u32::MAX, count: 5 },
+            V8CoverageRange { start_offset: u32::MAX, end_offset: u32::MAX, count: 3 },
+        ],
+        is_block_coverage: true,
+    }];
+    for branch_type in ["if", "switch", "binary-expr", "cond-expr", "optional-chain"] {
+        let mut fc = single_if_arm_coverage();
+        fc.branch_map.get_mut("0").unwrap().branch_type = branch_type.to_string();
+        let body_spans = BTreeMap::from([("0".to_string(), vec![(18, 20)])]);
+        apply_v8_coverage(&mut fc, source, &functions, u32::MAX, &body_spans);
+    }
+}
+
 /// The V8 records of Node.js 22 for a class with one instance field and one
 /// static field. Both initializers have the class body as outer range.
 fn same_span_initializers(source: &str) -> Vec<V8FunctionCoverage> {

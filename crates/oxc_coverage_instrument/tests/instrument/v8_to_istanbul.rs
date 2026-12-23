@@ -1584,3 +1584,99 @@ function kind(a) { if (a) add(a); switch (a) { case 1: return 1; } }
     let names: Vec<&str> = user_code.fn_map.values().map(|entry| entry.name.as_str()).collect();
     assert_eq!(names, ["add", "__vite_ssr_export_default__", "kind"]);
 }
+
+#[test]
+fn real_v8_optional_chain_inside_a_logical_operand() {
+    // V8 gives `?.id` its own range, inside the operand. Its count is not the
+    // count of the operand: `row?.id` and `x || …` run on every call.
+    let source = "function f(row, x) {\n  const a = row?.id ?? 1;\n  const b = x || (row?.id && x);\n  return [a, b];\n}\nf(undefined, 0); f({ id: 0 }, 1); f(null, 0);";
+    let functions = [
+        function("", vec![range(0, 144, 1)], true),
+        function(
+            "f",
+            vec![
+                range(0, 98, 3),
+                range(36, 40, 1),
+                range(41, 45, 2),
+                range(61, 78, 2),
+                range(68, 72, 0),
+                range(73, 77, 0),
+            ],
+            true,
+        ),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let logical: Vec<(u32, Vec<u32>)> = arm_counts_by_line(&fc)
+        .into_iter()
+        .filter(|(_, kind, _)| *kind == "binary-expr")
+        .map(|(line, _, counts)| (line, counts))
+        .collect();
+    assert_eq!(logical, vec![(2, vec![3, 2]), (3, vec![3, 2, 0])]);
+}
+
+#[test]
+fn real_v8_logical_expression_right_after_a_statement_that_never_ran() {
+    // `z();` ends where `x||y` starts: only the statement around the expression
+    // says whether the expression ran.
+    let source = "function f(q,x,y){if(q)z();x||y;}f(0,1,1);f(0,0,1);";
+    let functions = [
+        function("", vec![range(0, 51, 1)], true),
+        function("f", vec![range(0, 33, 2), range(23, 27, 0), range(28, 31, 1)], true),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let logical = arm_counts_by_line(&fc).into_iter().find(|(_, kind, _)| *kind == "binary-expr");
+    assert_eq!(logical.map(|(_, _, counts)| counts), Some(vec![2, 1]));
+}
+
+#[test]
+fn real_v8_function_as_the_first_logical_operand() {
+    // The function starts where the expression starts. Its calls are not the
+    // runs of the expression.
+    let source = "function g(y){ const h = function(){ return 1 }.bind(null) || y; return h; }\nconst k=g(1); g(2); k();k();k();k();";
+    let functions = [
+        function("", vec![range(0, 113, 1)], true),
+        function("g", vec![range(0, 76, 2), range(59, 63, 0)], true),
+        function("", vec![range(25, 47, 4)], true),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let logical = arm_counts_by_line(&fc).into_iter().find(|(_, kind, _)| *kind == "binary-expr");
+    assert_eq!(logical.map(|(_, _, counts)| counts), Some(vec![2, 0]));
+}
+
+#[test]
+fn real_v8_logical_default_value_after_a_counter_reset() {
+    // The second capture of a script that ran before the first one. The
+    // statement around `f` did not run again, but the default value did.
+    let source = "const f = (a, b = a || 5) => b;\nf(0);";
+    let functions = [function("f", vec![range(10, 30, 3), range(20, 24, 1)], true)];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let logical = arm_counts_by_line(&fc).into_iter().find(|(_, kind, _)| *kind == "binary-expr");
+    assert_eq!(logical.map(|(_, _, counts)| counts), Some(vec![3, 1]));
+}
+
+#[test]
+fn real_v8_logical_expression_with_an_ignored_first_operand() {
+    // The one arm that remains is the second operand, which never ran.
+    let source = "function f(a,b){return (/* istanbul ignore next */ a) || b}f(1,2);";
+    let functions = [
+        function("", vec![range(0, 66, 1)], true),
+        function("f", vec![range(0, 59, 1), range(54, 58, 0)], true),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let logical = arm_counts_by_line(&fc).into_iter().find(|(_, kind, _)| *kind == "binary-expr");
+    assert_eq!(logical.map(|(_, _, counts)| counts), Some(vec![0]));
+}
+
+#[test]
+fn real_v8_operand_range_inside_a_short_if_body() {
+    // The range of `||1` is near both ends of the `if` body, but it starts
+    // inside the body.
+    let source = "function f(x){if(x) x||1;}f(1);";
+    let functions = [
+        function("", vec![range(0, 31, 1)], true),
+        function("f", vec![range(0, 26, 1), range(21, 24, 0)], true),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let if_counts = arm_counts_by_line(&fc).into_iter().find(|(_, kind, _)| *kind == "if");
+    assert_eq!(if_counts.map(|(_, _, counts)| counts), Some(vec![1, 0]));
+}

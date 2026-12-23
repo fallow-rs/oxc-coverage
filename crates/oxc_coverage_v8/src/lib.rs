@@ -42,6 +42,7 @@ mod range_index;
 mod source_index;
 mod source_map_url;
 
+use std::cell::LazyCell;
 use std::collections::BTreeMap;
 
 use oxc_coverage_types::{FileCoverage, Location};
@@ -196,8 +197,13 @@ struct MemberSpan {
 enum ArmMatch {
     /// Both range ends sit within [`ARM_TOLERANCE`] of the arm body span.
     Near,
-    /// As `Near`, then against the arm [`Location`]. An `if` arm location is
-    /// the whole statement, so its body span comes first.
+    /// As `Near` for an operand of `&&`, `||` or `??`, except that the range
+    /// does not start inside the operand: V8 starts it at or before the
+    /// operand, and a range that starts later belongs to a part of it, such as
+    /// an optional chain.
+    Operand,
+    /// As `Operand` for an `if` arm, then against the arm [`Location`]. An `if`
+    /// arm location is the whole statement, so its body span comes first.
     NearOrLocation,
     /// A `cond-expr` arm. V8 starts the arm range at the `?` or `:` token, and
     /// a comment or a line break can come before or after that token. The
@@ -230,23 +236,22 @@ struct CoverageContext<'a> {
 }
 
 impl CoverageContext<'_> {
-    /// The count of a statement: the count of the smallest range that contains
-    /// its start.
+    /// The range that counts the runs of the statement or expression at
+    /// `[start, end)`: the smallest range that contains its start.
     ///
     /// After a `throw`, `return`, `break` or `continue` in a nested block, V8
     /// starts a new range that ends before the end of the function. It can end
     /// inside the statement, for example before the last arm of
     /// `return a ? b : c`, so no range has to contain the whole statement.
     ///
-    /// A function that starts with the statement and ends in it is the value
-    /// of the statement, as in `const f = () => 1`. Its count is the number of
-    /// calls, not the number of times that the statement ran.
+    /// A function that starts with the code and ends in it is a value, as in
+    /// `const f = () => 1` or `function () {} || g`. Its count is the number of
+    /// calls, not the number of times that the code ran.
     ///
     /// The range of the script is not a value: a script can be one statement.
     /// V8 leaves out the script record when the script did not run after the
-    /// last reset of the counters. A statement with no other range then gets 0.
-    fn count_for_statement(&self, loc: &Location) -> u32 {
-        let (start, end) = self.location_utf16_span(loc);
+    /// last reset of the counters. Code with no other range then has no range.
+    fn container_at_start(&self, start: u32, end: u32) -> Option<CoverageRangeWithMode> {
         // An empty span is in a range that ends at the span.
         let head_end = end.min(start.saturating_add(1));
         self.narrowest_container(start, |entry| {
@@ -264,7 +269,6 @@ impl CoverageContext<'_> {
                     .initializer
                     .is_none_or(|initializer| self.initializer_runs(initializer, range, start, end))
         })
-        .map_or(0, |entry| entry.range.count)
     }
 
     /// The count of the function with the given body.
@@ -363,14 +367,23 @@ impl CoverageContext<'_> {
         let (body_start, body_end) = self.arm_utf16_span(arm_loc, body_byte_span);
         let (location_start, location_end) = self.location_utf16_span(arm_loc);
         match mode {
-            ArmMatch::Near => self.best_arm_range_count(body_start, body_end),
-            ArmMatch::NearOrLocation => self
-                .best_arm_range_count(body_start, body_end)
-                .or_else(|| self.best_arm_range_count(location_start, location_end)),
+            ArmMatch::Operand => self.best_arm_range_count(body_start, body_end, body_start),
+            ArmMatch::Near => self.best_arm_range_count(
+                body_start,
+                body_end,
+                body_start.saturating_add(ARM_TOLERANCE),
+            ),
+            ArmMatch::NearOrLocation => {
+                self.best_arm_range_count(body_start, body_end, body_start).or_else(|| {
+                    self.best_arm_range_count(location_start, location_end, location_start)
+                })
+            }
             ArmMatch::Window if body_byte_span.is_some() => {
                 self.window_arm_range_count(body_start, location_start, location_end, body_end)
             }
-            ArmMatch::Window => self.best_arm_range_count(location_start, location_end),
+            ArmMatch::Window => {
+                self.best_arm_range_count(location_start, location_end, location_start)
+            }
         }
     }
 
@@ -464,16 +477,15 @@ impl CoverageContext<'_> {
         )
     }
 
-    /// The count of the nearest V8 range whose start and end both sit within
-    /// [`ARM_TOLERANCE`] code units of `[arm_start, arm_end)`, breaking ties towards
-    /// the narrower range.
-    fn best_arm_range_count(&self, arm_start: u32, arm_end: u32) -> Option<u32> {
+    /// The count of the nearest V8 range that starts at most [`ARM_TOLERANCE`]
+    /// code units before `arm_start` and not after `last_start`, and that ends
+    /// within [`ARM_TOLERANCE`] of `arm_end`. A tie goes to the narrower range.
+    fn best_arm_range_count(&self, arm_start: u32, arm_end: u32, last_start: u32) -> Option<u32> {
         let mut best: Option<(V8CoverageRange, u32)> = None;
         let lower = arm_start.saturating_sub(ARM_TOLERANCE);
-        let upper = arm_start.saturating_add(ARM_TOLERANCE);
         let start = self.arm_ranges.partition_point(|r| r.start_offset < lower);
         for r in &self.arm_ranges[start..] {
-            if r.start_offset > upper {
+            if r.start_offset > last_start {
                 break;
             }
             let dist_start = r.start_offset.abs_diff(arm_start);
@@ -517,11 +529,18 @@ impl CoverageContext<'_> {
 ///   smallest range that contains the start of the branch, minus the counts of
 ///   the other arms. When one range covers both `cond-expr` arms, each arm gets
 ///   the count of that range.
-/// - An `if` body, a `switch` case, a `binary-expr` operand and a `default-arg`
-///   value get the count of the smallest range that contains the arm.
+/// - The first operand of a `binary-expr` runs each time the expression does. It
+///   gets the count of the smallest range that contains the start of the
+///   operand, and 0 in a statement that never ran. A function that is the
+///   operand does not count, and neither does a statement around the function
+///   that contains the expression.
+/// - An `if` body, a `switch` case, a later `binary-expr` operand and a
+///   `default-arg` value get the count of the smallest range that contains the
+///   arm.
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
-/// count of its function, not the number of calls that used the default. When
+/// count of its function, not the number of calls that used the default. The
+/// first operand of a `binary-expr` in a default value has the same limit. When
 /// the default value is itself a function, the arm gets the number of calls of
 /// that function. An
 /// `optional-chain` arm with no range gets 0. V8 has no range for the right
@@ -633,18 +652,28 @@ pub fn apply_v8_coverage_with_class_members(
             .saturating_add(wrapper_length_utf16),
     };
 
-    apply_statement_counts(file_coverage, &context);
+    let statements = apply_statement_counts(file_coverage, &context);
     apply_function_counts(file_coverage, &context);
-    apply_branch_counts(file_coverage, arm_body_byte_spans, &context);
+    apply_branch_counts(file_coverage, arm_body_byte_spans, &statements, &context);
 }
 
-fn apply_statement_counts(file_coverage: &mut FileCoverage, context: &CoverageContext<'_>) {
+/// Fills in the statement counts and returns the statements with them.
+fn apply_statement_counts(
+    file_coverage: &mut FileCoverage,
+    context: &CoverageContext<'_>,
+) -> Vec<V8CoverageRange> {
+    let mut statements = Vec::with_capacity(file_coverage.statement_map.len());
     for (id, loc) in &file_coverage.statement_map {
-        let count = context.count_for_statement(loc);
+        let (start_offset, end_offset) = context.location_utf16_span(loc);
+        let count = context
+            .container_at_start(start_offset, end_offset)
+            .map_or(0, |entry| entry.range.count);
         if let Some(slot) = file_coverage.s.get_mut(id) {
             *slot = count;
         }
+        statements.push(V8CoverageRange { start_offset, end_offset, count });
     }
+    statements
 }
 
 fn apply_function_counts(file_coverage: &mut FileCoverage, context: &CoverageContext<'_>) {
@@ -693,8 +722,15 @@ impl MissingArmRule {
 fn apply_branch_counts(
     file_coverage: &mut FileCoverage,
     arm_body_byte_spans: &BTreeMap<String, Vec<(u32, u32)>>,
+    statements: &[V8CoverageRange],
     context: &CoverageContext<'_>,
 ) {
+    // Only the first operand of a logical expression looks up the statement
+    // around it, and only when some statement never ran.
+    let statement_index = LazyCell::new(|| {
+        let some_never_ran = statements.iter().any(|statement| statement.count == 0);
+        some_never_ran.then(|| RangeIndex::new(statements.iter().copied()))
+    });
     for (id, branch_entry) in &file_coverage.branch_map {
         let Some(slot) = file_coverage.b.get_mut(id) else {
             continue;
@@ -704,6 +740,7 @@ fn apply_branch_counts(
         let complete = branch_entry.locations.len() == 2;
         let mode = match branch_entry.branch_type.as_str() {
             "if" => ArmMatch::NearOrLocation,
+            "binary-expr" => ArmMatch::Operand,
             "cond-expr" => ArmMatch::Window,
             _ => ArmMatch::Near,
         };
@@ -714,6 +751,34 @@ fn apply_branch_counts(
         let mut has_remainder_arm = false;
         for (arm_idx, loc) in branch_entry.locations.iter().enumerate() {
             let body = body_span(arm_idx);
+            // The first operand of a logical expression runs each time the
+            // expression does, so V8 has no range for it: a range there is one
+            // of its parts, such as an optional chain.
+            if arm_idx == 0 && matches!(mode, ArmMatch::Operand) {
+                // A pragma can remove the first operand. This arm is then a later
+                // operand, and its own range contains its start.
+                let (start, end) = context.location_utf16_span(loc);
+                let container =
+                    context.container_at_start(start, end).filter(|entry| entry.is_block_coverage);
+                // The expression does not run more often than a statement
+                // around it that never ran. A range that starts in the
+                // statement is an exception: it can be a function that runs
+                // after a reset of the counters, when the statement does not.
+                let ran = container.map(|entry| entry.range).filter(|range| {
+                    range.count > 0
+                        && !statement_index.as_ref().is_some_and(|index| {
+                            // Not a statement that ends there, as in `if (a)b();c||d`.
+                            index
+                                .narrowest_containing(start, |id| statements[id].end_offset > start)
+                                .is_some_and(|id| {
+                                    statements[id].count == 0
+                                        && range.start_offset < statements[id].start_offset
+                                })
+                        })
+                });
+                counts.push(Some(ran.map_or(0, |range| range.count)));
+                continue;
+            }
             let count =
                 context.tight_arm_count(loc, body, mode).or_else(|| match MissingArmRule::for_arm(
                     &branch_entry.branch_type,
