@@ -87,8 +87,10 @@ impl From<InstrumentSourceType> for CoreInstrumentSourceType {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstrumentOptions {
     /// Compatibility preset. Use `istanbul` for strict Istanbul output shape.
+    #[napi(ts_type = "CompatProfile | `${CompatProfile}`")]
     pub compat: Option<CompatProfile>,
     /// Explicit parser source type. Overrides filename inference.
+    #[napi(ts_type = "InstrumentSourceType | `${InstrumentSourceType}`")]
     pub source_type: Option<InstrumentSourceType>,
     /// Safe standalone identifier for the global coverage variable. Defaults
     /// to `__coverage__`. Names inherited from `Object.prototype` are rejected.
