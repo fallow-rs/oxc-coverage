@@ -39,11 +39,12 @@ serde = { workspace = true }
 rustc-hash = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 
-# The html reporter writes a directory tree and embeds the syntax-highlighting
-# grammars. The WebAssembly binding has to stay under its size ceiling, so only
-# the native bindings carry it.
+# The html reporter writes a directory tree. The WebAssembly binding has to stay
+# under its size ceiling, so only the native bindings carry the reporter. They do
+# not enable `highlight`, which embeds the syntax grammars, so the pages show
+# escaped source text. The CLI enables it.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-oxc_coverage_reports = { workspace = true, features = ["html", "highlight"] }
+oxc_coverage_reports = { workspace = true, features = ["html"] }
 
 [build-dependencies]
 napi-build = { workspace = true }

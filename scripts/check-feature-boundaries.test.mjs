@@ -119,6 +119,19 @@ assert.deepEqual(
   ["reporters with html and highlight: found 'oxc_coverage_instrument', which must be absent"],
 );
 
+// The npm binding writes the html report without the highlighter. The CLI
+// writes it with the highlighter.
+const reportCrates = ['cap-std', 'oxc_coverage_reports'];
+assert.deepEqual(violations(rule('npm binding'), hasAny(reportCrates)), []);
+assert.deepEqual(violations(rule('npm binding'), hasAny([...reportCrates, 'syntect', 'two-face'])), [
+  "npm binding: found 'syntect', which must be absent",
+  "npm binding: found 'two-face', which must be absent",
+]);
+assert.deepEqual(violations(rule('CLI'), hasAny(reportCrates)), [
+  "CLI: expected 'syntect', which is absent",
+  "CLI: expected 'two-face', which is absent",
+]);
+
 // Each rule can fail in both directions that it declares.
 for (const candidate of DEPENDENCY_RULES) {
   assert.ok(candidate.required.length > 0, `${candidate.name} requires a crate`);

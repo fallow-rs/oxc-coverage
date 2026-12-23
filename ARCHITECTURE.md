@@ -189,11 +189,11 @@ part, the TypeScript strip pass, and no extension.
 
 Each distribution selects its features:
 
-| Distribution | Instrumenter features | `html` reporter with `highlight` |
+| Distribution | Instrumenter features | `html` reporter |
 |:-------------|:----------------------|:----------------|
 | `oxc_coverage_instrument` on crates.io | `typescript` by default | Not a dependency |
-| `oxc-coverage-instrument` binary | `typescript`, and `wall-time` for the `--wall-time` flag | Yes |
-| npm package, native bindings | `typescript`, `fallow` | Yes |
+| `oxc-coverage-instrument` binary | `typescript`, and `wall-time` for the `--wall-time` flag | With `highlight` |
+| npm package, native bindings | `typescript`, `fallow` | Without `highlight` |
 | npm package, WebAssembly binding | `typescript`, `fallow` | No |
 
 Four rules keep the boundary.
@@ -244,9 +244,10 @@ does three checks:
   `oxc_transformer`. No instrumenter build may reach the reporter crate or an
   `html` dependency. No reporter build may reach the instrumenter. A reporter
   build without `html` must not reach `oxc_coverage_source_maps`. A reporter
-  build without `highlight` must not reach `syntect` or `two-face`. The
-  transform kernel must not reach a parser, a printer, a source-map library, or
-  another crate of the workspace.
+  build without `highlight` must not reach `syntect` or `two-face`. The npm
+  binding must not reach them, and the CLI must. The transform kernel must not
+  reach a parser, a printer, a source-map library, or another crate of the
+  workspace.
 - It builds the `instrument` example without the default features: with no
   feature, with `typescript` alone, with each extension alone, and with the
   `fallow` feature. It searches each executable for text that only one optional
