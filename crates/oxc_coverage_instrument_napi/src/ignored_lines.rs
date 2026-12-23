@@ -128,11 +128,11 @@ fn hint(line: &str, hints: LineHints) -> Option<Hint> {
         if !has_spaces || !hints.tools().iter().any(|name| tool.ends_with(name)) {
             return None;
         }
-        if kind.starts_with("start") {
-            return Some(Hint::Start);
-        }
-        if kind.starts_with("stop") {
-            return Some(Hint::Stop);
+        let end = kind.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        match &kind[..end.unwrap_or(kind.len())] {
+            "start" => return Some(Hint::Start),
+            "stop" => return Some(Hint::Stop),
+            _ => {}
         }
         if matches!(hints, LineHints::Istanbul) {
             return None;
@@ -152,6 +152,13 @@ mod tests {
         let text = "a\n/* istanbul ignore start */\nb\n/* istanbul ignore stop */\nc\n\
                     // istanbul ignore start -- reason\nd";
         assert_eq!(ignored_ranges(text, LineHints::Istanbul), [(2, 4), (6, u32::MAX)]);
+    }
+
+    #[test]
+    fn a_longer_word_is_not_a_range_comment() {
+        let text = "// v8 ignore starting\na\n// v8 ignore start\nb\n// v8 ignore stop_1\nc\n\
+                    // v8 ignore stop\nd";
+        assert_eq!(ignored_ranges(text, LineHints::V8), [(3, 7)]);
     }
 
     #[test]
