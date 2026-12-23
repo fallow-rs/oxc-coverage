@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797984079667,
+  "lastUpdate": 1797984712624,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "fcfc8196da6aa4ee7c2bde35a967e337adc8d32a",
-          "message": "fix(ci): unbreak wasm builds (emnapi pin) and Actions Security (zizmor) (#149)\n\n* fix(napi): pin emnapi packages to keep wasm builds consistent\n\nThe napi lockfile falls out of sync once the binding optionalDependencies\nare bumped at release time (the sibling binding packages publish after the\nrelease commit, so the release-time lockfile cannot resolve them). CI\ninstalls with `npm ci || npm install`, so the failed sync check falls back\nto `npm install`, which re-resolves the floating `emnapi ^1.10.0` to a\nnewer minor while `@emnapi/core`/`@emnapi/runtime` stay pinned. napi-rs\nthen aborts every wasm build with \"emnapi version mismatch\".\n\nPin emnapi, @emnapi/core and @emnapi/runtime to the same lockstep version\nvia overrides so the install fallback can never split them again, and\nregenerate the lockfile so `npm ci` passes cleanly.\n\n* ci: ignore zizmor adhoc-packages for release-npm bootstrap\n\nzizmor 1.26.x added the adhoc-packages audit, which flags the\n`npm install -g npm@latest` step in release-npm.yml. That step bootstraps\na recent npm so OIDC trusted publishing / provenance works (the runner's\nnpm is too old); it is a first-party toolchain bootstrap, not an untrusted\nad-hoc dependency install. Ignore the audit for that workflow, matching the\nexisting per-file rationale entries. The workflow runs zizmor via unpinned\n`uvx`, so the new audit started failing the Actions Security job with no\ncode change.",
-          "timestamp": "2026-07-01T11:26:53+02:00",
-          "tree_id": "ac297f25d0826cc0c8e22210c1327288b54d26fb",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/fcfc8196da6aa4ee7c2bde35a967e337adc8d32a"
-        },
-        "date": 1782898177012,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970096,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2939,6 +2910,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions)",
             "value": 74596968,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bd548b71e9898b7139375b50a2bec24d8f663a08",
+          "message": "refactor(source-maps)!: collapse the remap API to three functions (#417)\n\nThe remap API had 18 entry points: three result shapes, three places to find\na source map, and an options twin for each. Three functions replace them. A\n`SourceMaps` argument selects the place, and a `RemapOptions` argument holds\nthe behavior switches.\n\n- `SourceMaps::Embedded` uses only the embedded `inputSourceMap`.\n- `SourceMaps::Loader` uses the embedded map first, then the loader.\n- `SourceMaps::Store` uses the store entry first, then the embedded map.\n- `SourceMapStore` is a container without remap methods.\n- `RemapOptions` is `#[non_exhaustive]` and has `new` and\n  `with_drop_unmapped`.\n- `oxc_coverage_instrument` also re-exports `SourceMaps` and\n  `remap_coverage_to_map`.\n\nThe remap results and the JavaScript API do not change. The README of\n`oxc_coverage_source_maps` has a migration table.\n\nBREAKING CHANGE: `remap_coverage`, `remap_coverage_to_map` and\n`remap_coverage_map` take a `SourceMaps` and a `RemapOptions` argument.\nThese functions are removed: `remap_coverage_with_options`,\n`remap_coverage_with_loader`, `remap_coverage_with_loader_and_options`,\n`remap_coverage_to_map_with_options`, `remap_coverage_to_map_with_loader`,\n`remap_coverage_to_map_with_loader_and_options`,\n`remap_coverage_map_with_options`, `remap_coverage_map_with_loader` and\n`remap_coverage_map_with_loader_and_options`. These `SourceMapStore` methods\nare removed: `transform_coverage`, `transform_coverage_with_options`,\n`transform_coverage_to_map`, `transform_coverage_to_map_with_options`,\n`transform_coverage_map` and `transform_coverage_map_with_options`.\n`GeneratedLineShift` and the `shift` argument of\n`finalize_generated_source_map` are removed. A struct literal of\n`RemapOptions` does not compile outside `oxc_coverage_source_maps`.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T00:07:16Z",
+          "tree_id": "da5f314f2fd6caffea508ac687361f5a859d7ec8",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/bd548b71e9898b7139375b50a2bec24d8f663a08"
+        },
+        "date": 1797984711497,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110225384,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71499392,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 74661064,
             "unit": "bytes"
           }
         ]
