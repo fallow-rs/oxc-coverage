@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798060101723,
+  "lastUpdate": 1798061046033,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "abc3dbcf4590a3ea77b40af63d851204113a4121",
-          "message": "chore(deps): bump sha2 from 0.11.0 to 0.11.1 (#280)\n\nBumps [sha2](https://github.com/RustCrypto/hashes) from 0.11.0 to 0.11.1.\n- [Commits](https://github.com/RustCrypto/hashes/compare/sha2-v0.11.0...sha2-v0.11.1)\n\n---\nupdated-dependencies:\n- dependency-name: sha2\n  dependency-version: 0.11.1\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
-          "timestamp": "2026-10-21T04:28:54Z",
-          "tree_id": "9c5654dbb2adaa034a1dac9124f0836e1b331ec2",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/abc3dbcf4590a3ea77b40af63d851204113a4121"
-        },
-        "date": 1792557079192,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 97505856,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3349,6 +3320,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 51062432,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3b75b34f38b80c49c47607284b7aa77c4b18cfbb",
+          "message": "feat(deps)!: upgrade Oxc to 0.164 and make the kernel structs non-exhaustive (#491)\n\nOxc goes from 0.158 to 0.164, and the MSRV goes from Rust 1.97 to 1.98.\nOxc types are part of the API of `oxc_coverage_transform` and of the\n`ast-api` feature, so a host must use Oxc 0.164 with this version.\n\n`global_object_expression` and `SetupSite::global_object` take an\n`AstBuilder` in place of an `Allocator`, because each generated node needs\nan id that is unique in the program.\n\nThe option, input and record structs of `oxc_coverage_transform` are\n`#[non_exhaustive]`. A host uses the constructors and the `with_*` methods,\nand ends a struct pattern with `..`.\n\nThe coverage maps do not change, except for the function location of an\n`accessor` field that the legacy decorator mode lowers. The legacy\ndecorator output now agrees with `tsc` for the order of static members, for\nthe computed key of a `declare` field, and for enum metadata.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-23T22:19:26+01:00",
+          "tree_id": "555bdb150ba212fce4e18b8b174172868c2ee935",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/3b75b34f38b80c49c47607284b7aa77c4b18cfbb"
+        },
+        "date": 1798061044994,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 134587672,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 54160488,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 60831416,
             "unit": "bytes"
           }
         ]
