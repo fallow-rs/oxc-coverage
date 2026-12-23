@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798055953639,
+  "lastUpdate": 1798060101723,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "25efdeb68e868b112fa3f593b0c452db7778f6ae",
-          "message": "chore(deps): bump serde_json from 1.0.151 to 1.0.154 (#281)\n\nBumps [serde_json](https://github.com/serde-rs/json) from 1.0.151 to 1.0.154.\n- [Release notes](https://github.com/serde-rs/json/releases)\n- [Commits](https://github.com/serde-rs/json/compare/v1.0.151...v1.0.154)\n\n---\nupdated-dependencies:\n- dependency-name: serde_json\n  dependency-version: 1.0.154\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
-          "timestamp": "2026-10-21T04:26:18Z",
-          "tree_id": "1cd182f686358e6a0b56afd4d915d5edb14e2efb",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/25efdeb68e868b112fa3f593b0c452db7778f6ae"
-        },
-        "date": 1792556926970,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 97495888,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3329,6 +3300,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 115532440,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45314096,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 51062432,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "63193889+stanlrt@users.noreply.github.com",
+            "name": "Stanislas Laurent",
+            "username": "stanlrt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "22bc620214585169798be7188bd0fc2ca8a84d47",
+          "message": "feat(reports): add an Istanbul dialect to the LCOV reporter (#403)\n\n`lcov::write_dialect` with `LcovDialect::Istanbul` writes what `lcovonly` of\nistanbul-reports writes, in the file order of the `pkg` summarizer. The\ndocumentation of `LcovDialect::Istanbul` lists each intentional difference.\nThe output of `lcov::write` does not change.\n\n`scripts/generate-lcov-fixtures.mjs` generates the fixtures with\nistanbul-reports 3.2.0.\n\nCo-authored-by: stanlrt <63193889+stanlrt@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-23T22:05:14+01:00",
+          "tree_id": "de6d68a1454dfdddc4849a0874109721da947557",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/22bc620214585169798be7188bd0fc2ca8a84d47"
+        },
+        "date": 1798060100912,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 115532472,
             "unit": "bytes"
           },
           {
