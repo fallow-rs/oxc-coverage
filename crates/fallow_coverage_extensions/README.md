@@ -97,7 +97,9 @@ function. The list below gives the functions that the extension skips.
   works inside one file and across files.
 - An `async` function measures `totalMs` until settlement (fulfilled or
   rejected) and excludes awaited idle time from `selfMs`. It preserves return
-  values, rejection reasons, and unhandled-rejection events. A `return` in a
+  values, rejection reasons, and unhandled-rejection events. A sampled call can
+  settle later, so the order of callbacks can change. A returned value whose
+  `then` is a getter ends `totalMs` at the return. A `return` in a
   `try` statement has two limits. If the statement has a `finally` block, a
   `return` in its `try` or `catch` block does not extend `totalMs` past that
   block. In a `try` block without `finally`, only a plain `Promise` extends

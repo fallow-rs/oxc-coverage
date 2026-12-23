@@ -1046,6 +1046,24 @@ fn a_returned_object_keeps_its_identity_and_runs_no_trap() {
     );
 }
 
+/// A `return` in an `async` function calls the `then` that a promise has. An
+/// `await` of the same promise can ignore it.
+#[test]
+fn an_async_return_uses_the_then_of_the_value() {
+    for value in [
+        "Object.assign(Promise.resolve('internal'), { then(resolve) { resolve('own'); } })",
+        "Object.setPrototypeOf(Promise.resolve('internal'), { constructor: Promise, then(resolve) { resolve('inherited'); } })",
+        "new Proxy({ then(resolve) { resolve(traps); } }, { getPrototypeOf() { traps++; return null; } })",
+        "{ get then() { if (++reads > 1) throw new Error('second read'); } }",
+    ] {
+        same_result_with_and_without_wall_time(
+            &format!("let traps = 0, reads = 0; async function f() {{ return {value}; }}"),
+            "const value = await f().then((v) => typeof v === 'object' ? 'object' : v, (e) => e.message); \
+             console.log(JSON.stringify([value, traps, reads]));",
+        );
+    }
+}
+
 #[test]
 fn a_program_can_replace_performance_after_the_setup() {
     for replacement in [
