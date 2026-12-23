@@ -519,9 +519,13 @@ first when the map carries an `inputSourceMap`.
 
 ## Migration from `0.24`
 
-`instrument()` rejects a removed option, as it rejects each unknown option. The
-integrations for Vitest, Babel, and Karma ignore it. Remove these options from
-your configuration.
+Remove these options from your configuration:
+
+- `instrument()` rejects a removed option, as it rejects each unknown option.
+- The integrations for Vitest and Karma ignore it.
+- The Babel plugin counts it as an explicit plugin option, as
+  `babel-plugin-istanbul` does with an unknown option. The plugin then does not
+  read the nyc config, so it can instrument a file that the nyc config excludes.
 
 | `0.24` | Now |
 |:-------|:----|

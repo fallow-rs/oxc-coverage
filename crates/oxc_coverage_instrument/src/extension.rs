@@ -59,8 +59,8 @@ pub trait InstrumentExtension<'a> {
     /// place in the program.
     ///
     /// The empty suffix, `_bt` and `_oc` belong to the coverage setup.
-    /// The extension must not return one of these four. The host panics for the
-    /// empty suffix, because it gives the name of the coverage function itself.
+    /// The extension must not return any of them. The host panics for the empty
+    /// suffix, because it gives the name of the coverage function itself.
     #[inline]
     fn reserved_binding_suffixes(&self) -> &'static [&'static str] {
         &[]

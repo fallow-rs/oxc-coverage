@@ -266,11 +266,16 @@ state of the host in `TraverseCtx::state`. A host that needs that decision uses 
 
 | `0.24` | Now |
 |:-------|:----|
-| `InstrumentExtension::coverage_map` | Removed. Read `coverage_map` of the result after the run. |
+| `InstrumentExtension::coverage_map` | Removed. Read `coverage_map` of the result after the run. See the note below. |
 | `CoverageMapFacts` | Removed, without a replacement. |
 | `FileCoverage::x_fallow_function_map` | Removed, without a replacement. |
 | The function identity overlay of `fallow_coverage_extensions`, from Git | Removed, without a replacement. |
 | The wall-time sampling of `fallow_coverage_extensions`, from Git | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+
+The result has the final coverage map. With `InputMapCoverage::Compose`, its path
+and positions are those of the original source. The removed hook got the map
+before the composition, with the positions of the generated code. The API has no
+hook before the composition.
 
 ### Composing the input source map eagerly
 

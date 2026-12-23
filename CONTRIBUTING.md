@@ -8,7 +8,7 @@ Thanks for your interest in contributing.
 git clone https://github.com/fallow-rs/oxc-coverage
 cd oxc-coverage
 cargo build
-cargo test --workspace
+cargo test --workspace --features oxc_coverage_instrument/ast-api
 cargo run -p oxc_coverage_instrument --example instrument
 ```
 
@@ -42,7 +42,7 @@ cargo install typos-cli
 Two environment variables change what `pre-push` does:
 
 ```bash
-RUN_TESTS=1 git push      # also run cargo test --workspace
+RUN_TESTS=1 git push      # also run the workspace tests, with ast-api
 SKIP_PRE_PUSH=1 git push  # skip the hook entirely
 ```
 
