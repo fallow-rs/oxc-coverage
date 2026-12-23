@@ -225,15 +225,16 @@ Four rules keep the boundary.
 instrumenter with no feature and with `fallow` plus `ast-api`, and lints it
 with each extension alone. The `codspeed` feature is not in the matrix: its
 benchmark target runs only under `cargo codspeed`. It then runs `scripts/check-feature-boundaries.mjs`, which
-does two checks:
+does three checks:
 
+- It compares the dependencies in the manifest of the transform kernel with an
+  exact list of seven Oxc crates.
 - It reads the normal and build dependencies from `cargo tree` for each
   feature set. A core build must not reach `sha2`, and no instrumenter build
   may reach a reporter crate or an `html` dependency. No reporter build may
   reach the instrumenter. A reporter build without `html` must not reach
   `oxc_coverage_source_maps`. The transform kernel must not reach a parser, a
-  printer, a source-map library, or another crate of the workspace, and its
-  manifest must not list `serde`.
+  printer, a source-map library, or another crate of the workspace.
 - It builds the `instrument` example with no feature, with each extension
   alone, and with the `fallow` feature. It searches each executable for
   extension text. A build with an extension must contain the text of that

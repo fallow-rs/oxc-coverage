@@ -2,13 +2,14 @@
 // Proves the boundary between core coverage and the optional extensions, and
 // the dependency set of the transform kernel.
 //
-// Two checks run. The dependency check reads `cargo tree` for each feature set
-// and fails when a build reaches a crate that belongs to the other side. It
-// follows normal and build dependencies, because a build script also compiles
-// its dependencies. The binary check builds one example for each feature set
-// and searches the executable for extension text. Each extension build is a
-// control: it must contain its own text, so a search that finds nothing in
-// another build is a real result.
+// Three checks run. The manifest check compares the dependencies of the
+// transform kernel with an exact list. The dependency check reads `cargo tree`
+// for each feature set and fails when a build reaches a crate that belongs to
+// the other side. It follows normal and build dependencies, because a build
+// script also compiles its dependencies. The binary check builds one example
+// for each feature set and searches the executable for extension text. Each
+// extension build is a control: it must contain its own text, so a search that
+// finds nothing in another build is a real result.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
@@ -35,8 +36,8 @@ const INSTRUMENTER_CRATES = [
   'oxc_parser',
   'oxc_codegen',
 ];
-/** The Oxc crates that the transform kernel uses. Its manifest lists no other. */
-const KERNEL_DEPENDENCIES = [
+/** The dependencies in the manifest of the transform kernel, and no other. */
+export const KERNEL_DEPENDENCIES = [
   'oxc_allocator',
   'oxc_ast',
   'oxc_ast_visit',
@@ -62,17 +63,12 @@ const KERNEL_HOST_CRATES = [
 
 export const DEPENDENCY_RULES = [
   {
+    // `serde` is not in this list, because `oxc_index` depends on it. The
+    // manifest check rejects a direct dependency on `serde`.
     name: 'transform kernel',
     cargoArgs: ['-p', 'oxc_coverage_transform'],
     required: ['oxc_traverse'],
     forbidden: [...KERNEL_HOST_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
-  },
-  {
-    // `oxc_index` depends on `serde`, so only the manifest can keep it out.
-    name: 'transform kernel manifest',
-    cargoArgs: ['-p', 'oxc_coverage_transform', '--depth', '1'],
-    required: KERNEL_DEPENDENCIES,
-    forbidden: ['serde'],
   },
   {
     name: 'core instrumenter',
@@ -213,6 +209,38 @@ export function parseCrateNames(output) {
   return names;
 }
 
+/**
+ * Read the dependencies in the manifest of one crate from `cargo metadata`
+ * output. The result contains optional, target-specific and build
+ * dependencies. It does not contain development dependencies.
+ *
+ * @param {string} output
+ * @param {string} crate
+ * @returns {Set<string>}
+ */
+export function parseManifestDependencies(output, crate) {
+  const found = JSON.parse(output).packages.find((candidate) => candidate.name === crate);
+  if (!found) {
+    throw new Error(`cargo metadata has no package '${crate}'`);
+  }
+  return new Set(found.dependencies.filter(({ kind }) => kind !== 'dev').map(({ name }) => name));
+}
+
+/**
+ * Compare the dependencies of the transform kernel with the exact list.
+ *
+ * @param {Set<string>} names
+ * @returns {string[]} one message for each violation
+ */
+export function kernelManifestViolations(names) {
+  const rule = {
+    name: 'transform kernel manifest',
+    required: KERNEL_DEPENDENCIES,
+    forbidden: [...names].filter((name) => !KERNEL_DEPENDENCIES.includes(name)),
+  };
+  return violations(rule, (name) => names.has(name));
+}
+
 function cargo(args) {
   return execFileSync('cargo', args, {
     cwd: ROOT,
@@ -239,6 +267,13 @@ function dependencyViolations(rule) {
   const names = parseCrateNames(output);
   console.log(`[feature-boundaries] ${rule.name}: ${names.size} crates`);
   return violations(rule, (name) => names.has(name));
+}
+
+function manifestViolations() {
+  const output = cargo(['metadata', '--locked', '--no-deps', '--format-version', '1']);
+  const names = parseManifestDependencies(output, 'oxc_coverage_transform');
+  console.log(`[feature-boundaries] transform kernel manifest: ${names.size} dependencies`);
+  return kernelManifestViolations(names);
 }
 
 function buildExample(features) {
@@ -281,7 +316,7 @@ function binaryResult(rule) {
 }
 
 function main() {
-  const messages = DEPENDENCY_RULES.flatMap(dependencyViolations);
+  const messages = [...manifestViolations(), ...DEPENDENCY_RULES.flatMap(dependencyViolations)];
 
   const [core, ...extended] = BINARY_RULES.map((rule) => ({ rule, ...binaryResult(rule) }));
   messages.push(...core.messages);

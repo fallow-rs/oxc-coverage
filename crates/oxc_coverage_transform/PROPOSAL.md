@@ -85,7 +85,8 @@ The kernel uses `oxc_allocator`, `oxc_ast`, `oxc_ast_visit`, `oxc_semantic`,
 printer, `serde`, `sha2`, a source-map library, or the coverage data model. The
 manifest lists these crates only, so code that uses another crate does not
 compile.
-`scripts/check-feature-boundaries.mjs` checks the dependency tree.
+`scripts/check-feature-boundaries.mjs` checks the manifest and the dependency
+tree.
 
 ## Compatibility
 
