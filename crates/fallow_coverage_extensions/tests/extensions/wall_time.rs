@@ -1034,17 +1034,27 @@ fn a_returned_object_keeps_its_identity_and_runs_no_trap() {
             "console.log(JSON.stringify(f() === value));",
         );
     }
-    // The language reads `then` of a value that an `async` function returns,
-    // but it runs no `has` trap.
+    // The language reads `then` of a value that an `async` function returns
+    // once, and it runs no `has` trap.
     same_result_with_and_without_wall_time(
         "async function f() { return new Proxy({}, { has() { throw new Error('has'); } }); }",
         "console.log(JSON.stringify(typeof await f()));",
+    );
+    same_result_with_and_without_wall_time(
+        "let reads = 0; async function f() { return new Proxy({}, { get(t, k) { if (k === 'then' && ++reads > 1) throw new Error('second read'); return undefined; } }); }",
+        "console.log(JSON.stringify([typeof await f(), reads]));",
     );
 }
 
 #[test]
 fn a_program_can_replace_performance_after_the_setup() {
-    for replacement in ["undefined", "{}", "{ now: null }"] {
+    for replacement in [
+        "undefined",
+        "{}",
+        "{ now: null }",
+        "{ now() { return 10; } }",
+        "{ get now() { throw new Error('now'); } }",
+    ] {
         same_result_with_and_without_wall_time(
             &format!("function f() {{ return 1; }} globalThis.performance = {replacement};"),
             "console.log(JSON.stringify(f()));",

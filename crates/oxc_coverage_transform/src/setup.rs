@@ -619,11 +619,7 @@ impl<'a, 's> SetupBuilder<'a, 's> {
         let is_array_call = n.call(is_array, [self.read(val, try_scope)]);
 
         let array_scope = self.scope(try_scope, ScopeFlags::empty());
-        let array_len = n.binary(
-            n.member(self.read(val, array_scope), "length"),
-            BinaryOperator::GreaterThan,
-            n.number(0.0),
-        );
+        let array_len = n.member(self.read(val, array_scope), "length");
         let mut array_body = ArenaVec::with_capacity_in(1, &n.ast);
         array_body.push(n.assign(self.write_target(count, array_scope), array_len));
         let array_block =

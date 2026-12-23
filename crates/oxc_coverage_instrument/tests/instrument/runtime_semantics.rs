@@ -42,9 +42,10 @@ fn a_logical_assignment_names_an_anonymous_function() {
         "let a; a ||= class { static own = this.name; }; console.log(a.name, a.own);",
         "let __proto__; __proto__ ||= function () {}; console.log(__proto__.name);",
         "function F() { let a; a ??= () => this; return a() === this; } console.log(new F() && F.call({}));",
-        // No name: the target is a member, or the function has its own name.
-        "const o = {}; o.a ||= function () {}; let b; b ||= function own() {};\n\
-         console.log(JSON.stringify(o.a.name), b.name);",
+        // No name: the target is a member or parenthesized, or the function has its own name.
+        "const o = {}; o.a ||= function () {}; let b, c; b ||= function own() {};\n\
+         (c) ||= class { static me = this.name; };\n\
+         console.log(JSON.stringify(o.a.name), b.name, JSON.stringify(c.me));",
     ] {
         assert_same_output(source, InstrumentOptions::default());
     }
@@ -61,6 +62,7 @@ fn report_logic_does_not_change_the_operand() {
         "const p = new Proxy({ z: 1 }, { ownKeys(t) { return Reflect.ownKeys(t || {}); } }); console.log((p || 1) === p);",
         "const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); const r = proxy || 1; console.log(typeof r);",
         "const p = new Proxy({}, { getPrototypeOf() { throw new Error('trap'); } }); console.log(p && 1);",
+        "let n = 0; const p = new Proxy([], { get(t, k) { return k === 'length' ? { valueOf() { n++; return 1; } } : t[k]; } }); console.log(Boolean(p && 1), n);",
     ] {
         assert_same_output(source, InstrumentOptions::default().with_report_logic(true));
     }

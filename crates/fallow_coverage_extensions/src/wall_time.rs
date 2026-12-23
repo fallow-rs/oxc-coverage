@@ -1314,7 +1314,7 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     );
     let _ = writeln!(
         buf,
-        "var {p}_now = (function () {{ var g = {GLOBAL_OBJECT}; var perf = g.performance; var perfNow = perf && typeof perf.now === 'function' ? perf.now : null; var D = g.Date; var dateNow = D && typeof D.now === 'function' ? D.now : null; var fb = perfNow ? function () {{ return perfNow.call(perf); }} : dateNow ? function () {{ return dateNow.call(D); }} : function () {{ return 0; }}; return function () {{ var cp = g.performance; return cp && typeof cp.now === 'function' ? cp.now() : fb(); }}; }})();"
+        "var {p}_now = (function () {{ var g = {GLOBAL_OBJECT}; var perf = g.performance; if (perf && typeof perf.now === 'function') {{ var perfNow = perf.now; return function () {{ return perfNow.call(perf); }}; }} var D = g.Date; if (D && typeof D.now === 'function') {{ var dateNow = D.now; return function () {{ return dateNow.call(D); }}; }} return function () {{ return 0; }}; }})();"
     );
     let _ = writeln!(
         buf,
@@ -1374,7 +1374,7 @@ fn wall_time_helper_source(inputs: &WallTimeHelperInputs<'_>) -> String {
     );
     let _ = writeln!(
         buf,
-        "function {p}_isp(v) {{ return v !== null && (typeof v === 'object' || typeof v === 'function'); }}"
+        "function {p}_isp(v) {{ if (v === null || (typeof v !== 'object' && typeof v !== 'function')) {{ return false; }} try {{ for (var p = v; p !== null; p = {p}_O.getPrototypeOf(p)) {{ var d = {p}_O.getOwnPropertyDescriptor(p, 'then'); if (d) {{ return typeof d.value === 'function' || typeof d.get === 'function'; }} }} }} catch {{}} return false; }}"
     );
     let _ = writeln!(
         buf,
