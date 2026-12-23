@@ -41,9 +41,9 @@ const TOTAL_KEY: &str = "total";
 ///
 /// The outer object is hand-assembled so `total` stays first: serializing a
 /// `serde_json::Map` would sort it into alphabetical position, placing
-/// `"src/a.js"` before `"total"`. Files follow in tree-walk order, which is
-/// alphabetical because [`summarize`](crate::summarize) sorts the children of
-/// a folder by name.
+/// `"src/a.js"` before `"total"`. Files follow in the order of their keys,
+/// because the collector keeps them in a `BTreeMap`. The tree walk has another
+/// order: it visits the folder `z/` before the file `a.js`.
 ///
 /// # Errors
 /// Returns [`io::Error`] if `out` fails to accept a write.
