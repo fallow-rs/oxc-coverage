@@ -19,7 +19,8 @@ use oxc_coverage_source_maps::RangeEnds;
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct InputSourceMap {
-    /// Source map JSON.
+    /// Source map JSON. The instrumenter ignores text that is not JSON: the
+    /// coverage map then has no `inputSourceMap`, and no error is returned.
     pub json: String,
     /// What the coverage map does with the input map. Defaults to
     /// [`InputMapCoverage::Embed`].
@@ -50,7 +51,8 @@ pub enum InputMapCoverage {
     /// Remap the coverage map through the input map during instrumentation.
     ///
     /// See [Composing an input source map](crate#composing-an-input-source-map)
-    /// for what this changes about the emitted map and counters.
+    /// for what this changes about the emitted map and counters, and for the
+    /// input maps that cannot compose.
     Compose {
         /// How range ends resolve to original positions.
         /// [`RangeEnds::NextToken`] is the rule of `istanbul-lib-source-maps`.

@@ -342,9 +342,13 @@ pub struct InstrumentResult {
 }
 
 impl InstrumentResult {
-    /// The JSON text of the coverage map: the exact text that the instrumented
-    /// code embeds as its coverage data, whose hash is
-    /// [`InstrumentResult::coverage_hash`].
+    /// The JSON text of the initial coverage map, in which each counter is
+    /// zero. [`InstrumentResult::coverage_hash`] is the hash of this text.
+    ///
+    /// The setup of the instrumented code holds the same data. It passes the
+    /// text to `JSON.parse`. When the program declares its own `JSON`, the
+    /// setup normally holds an object literal. A file with an ignore-file
+    /// comment has no setup.
     ///
     /// The instrumenter serializes the map one time. A caller that needs JSON
     /// can use this text and does not serialize `coverage_map` again. A later
@@ -389,7 +393,7 @@ pub struct InstrumentProgramResult {
     pub scoping: Scoping,
     /// Istanbul-compatible coverage metadata for the mutated program.
     pub coverage_map: FileCoverage,
-    /// The JSON text of `coverage_map`, as embedded in the setup.
+    /// The text of [`InstrumentProgramResult::coverage_map_json`].
     coverage_map_json: String,
     /// The hash of the coverage map JSON that the setup stores as `hash` on the
     /// runtime coverage object.
@@ -403,9 +407,14 @@ pub struct InstrumentProgramResult {
 
 #[cfg(feature = "ast-api")]
 impl InstrumentProgramResult {
-    /// The JSON text of the coverage map: the exact text that the setup embeds
-    /// as its coverage data, whose hash is
-    /// [`InstrumentProgramResult::coverage_hash`].
+    /// The JSON text of the initial coverage map, in which each counter is
+    /// zero. [`InstrumentProgramResult::coverage_hash`] is the hash of this
+    /// text.
+    ///
+    /// The setup holds the same data. It passes the text to `JSON.parse`. When
+    /// the program declares its own `JSON`, the setup normally holds an object
+    /// literal. A program that is not [`InstrumentProgramResult::instrumented`] has no
+    /// setup.
     ///
     /// A later change of the public `coverage_map` field does not change this
     /// text.
@@ -1028,9 +1037,9 @@ fn compose_coverage_map(
     // ships original-source positions and a later `remap_coverage` is a no-op.
     // Ordered after the function-identity overlay so the overlay's ids stay
     // derived from pre-remap positions, which is what instrument-then-remap
-    // produces (the remap pipeline does not rewrite the overlay). An unusable
-    // input map yields `None` here, leaving the embedded map in place for the
-    // lazy remap path.
+    // produces (the remap pipeline does not rewrite the overlay). An input
+    // map that cannot compose yields `None` here. The code below then embeds
+    // it for the lazy remap path when its text is JSON.
     if composed_range_ends(options).is_some()
         && let Some(composed) =
             prepared_input_source_map.and_then(|prepared| prepared.remap_coverage(&coverage_map))

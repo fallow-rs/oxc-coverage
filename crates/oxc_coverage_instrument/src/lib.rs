@@ -81,9 +81,16 @@
 //! is then a pure remap of the surviving positions, and never emits past-EOF
 //! entries.
 //!
-//! If the input map is unusable (declares no source, fails to parse) the gate
-//! is off and the embedded `inputSourceMap` is left in place so the lazy remap
-//! path still works.
+//! Some input maps cannot compose. The coverage map then keeps the path and the
+//! positions of the input code, and the instrumenter returns no error:
+//!
+//! - Valid JSON that is not a usable source map, for example a map without a
+//!   source: the coverage map gets the JSON as `inputSourceMap`, and each entry
+//!   stays.
+//! - A source map with several sources, whose mappings do not lead to exactly
+//!   one of them: the coverage map gets the `inputSourceMap`, for a later remap.
+//!   Entries without a mapping are dropped.
+//! - Text that is not JSON: the coverage map has no `inputSourceMap`.
 //!
 //! ### TypeScript and decorators
 //!

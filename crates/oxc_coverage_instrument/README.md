@@ -57,9 +57,11 @@ assert_eq!(result.coverage_map.fn_map["0"].name, "add");
 println!("{}", result.code);
 ```
 
-`result.coverage_map_json()` is the JSON text of the coverage map. It is the
-exact text that the instrumented code embeds, and its hash is
-`result.coverage_hash`.
+`result.coverage_map_json()` is the JSON text of the initial coverage map, in
+which each counter is zero. `result.coverage_hash` is the hash of this text. The
+setup of the instrumented code holds the same data. It passes the text to
+`JSON.parse`. When the program declares its own `JSON`, the setup normally holds
+an object literal. A file with an ignore-file comment has no setup.
 
 Existing coverage data parses back into the same model:
 
@@ -234,9 +236,17 @@ composition and the map-level remap APIs renumber the surviving ids contiguously
 while the single-file `remap_coverage` preserves original ids including gaps. Istanbul treats the two shapes as equivalent, because it merges
 entries by location.
 
-When the input map is unusable (no declared source, or it fails to parse),
-composition backs off and the `inputSourceMap` stays embedded so the lazy path
-still works.
+Some input maps cannot compose. The coverage map then keeps the path and the
+positions of the input code, and the instrumenter returns no error:
+
+- **Valid JSON that is not a usable source map**, for example a map without a
+  source: the coverage map gets the JSON as `inputSourceMap`, and each entry
+  stays.
+- **A source map with several sources, whose mappings do not lead to exactly one
+  of them**: the coverage map gets the `inputSourceMap`, for a later remap.
+  Entries without a mapping are dropped.
+- **Text that is not JSON**: the coverage map has no `inputSourceMap`, so a
+  later remap needs the map from another place.
 
 `range_ends` selects how range ends resolve in this composition.
 `RangeEnds::NextToken` is the rule of `istanbul-lib-source-maps`. The output
