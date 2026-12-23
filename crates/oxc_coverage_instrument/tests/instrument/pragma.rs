@@ -742,6 +742,17 @@ fn pragma_ignore_next_skips_switch_case_branches() {
 }
 
 #[test]
+fn ignored_range_in_a_case_keeps_the_rest_of_the_case() {
+    let result = instrument_js(
+        "switch (a) {\n  case 1:\n    /* v8 ignore start */\n    b();\n    /* v8 ignore stop */\n    c();\n}",
+    );
+    let lines: Vec<u32> =
+        result.coverage_map.statement_map.values().map(|loc| loc.start.line).collect();
+    assert_eq!(lines, [1, 6]);
+    assert_eq!(result.coverage_map.branch_map["0"].locations.len(), 1);
+}
+
+#[test]
 fn pragma_whitespace_tolerance_matches_canonical() {
     // Istanbul accepts any ASCII whitespace between the tool name, `ignore` and
     // the kind keyword, so every variant behaves like the canonical

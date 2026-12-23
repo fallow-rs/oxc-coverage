@@ -168,6 +168,12 @@ impl PragmaMap {
         self.ignores.get(&token_start).copied()
     }
 
+    /// Whether an `ignore next` hint is attached to the token at `token_start`.
+    /// An ignored range is not such a hint.
+    pub(super) fn has_next_hint(&self, token_start: u32) -> bool {
+        self.ignores.get(&token_start) == Some(&IgnoreType::Next)
+    }
+
     /// Get the ignore type for a function, arrow, conditional or logical
     /// expression that starts at `node_start`.
     ///
