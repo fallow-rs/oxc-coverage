@@ -1077,3 +1077,16 @@ fn keeps_a_function_declaration_of_an_if_arm_intact() {
         );
     }
 }
+
+/// An initializer gives the name of its variable to an anonymous function. The
+/// type syntax hides the function until a later step removes it.
+#[test]
+fn a_returned_function_with_type_syntax_does_not_move_to_a_variable() {
+    for value in ["(() => 1) as F", "(function () {}) satisfies F", "(class {})!", "<F>(() => 1)"] {
+        for keyword in ["function", "async function"] {
+            let source = format!("{keyword} f() {{ return {value}; }}");
+            let code = instrumented(&source, "wall_time.ts", &wall_time(1.0));
+            assert!(!code.contains("_r = "), "{source}\n{code}");
+        }
+    }
+}

@@ -536,8 +536,12 @@ impl<'a> Visit<'a> for ImplicitAsyncSuspensionFinder {
 
 /// True when `expr` statically cannot evaluate to a `Promise` (or, when
 /// `is_async` is true, a thenable).
+///
+/// The check looks through TypeScript type syntax. An anonymous function in
+/// `return (() => {}) as T` must stay in the `return`: a variable gives its name
+/// to the function when a later step removes the type.
 fn cannot_be_promise(expr: &Expression<'_>, is_async: bool) -> bool {
-    match expr.without_parentheses() {
+    match expr.get_inner_expression() {
         Expression::NumericLiteral(_)
         | Expression::StringLiteral(_)
         | Expression::BooleanLiteral(_)
