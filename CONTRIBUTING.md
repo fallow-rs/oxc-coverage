@@ -169,8 +169,8 @@ release:
    fixes).
 
 When the pull request closes an issue, put `Closes #N`, `Fixes #N`, or
-`Resolves #N` in its body. GitHub then closes the issue on merge. A bare `#N`
-does not close it.
+`Resolves #N` in its body. GitHub closes the issue when you merge the pull
+request into `main`. A bare `#N` does not close it.
 
 ## License
 
