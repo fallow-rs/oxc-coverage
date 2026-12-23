@@ -195,6 +195,29 @@ fn get_mapping_degenerate_span_recomputes_end() {
 }
 
 #[test]
+fn get_mapping_degenerate_span_without_a_next_segment_stays_a_separate_entry() {
+    // On generated line 1, the end resolves to the start and no segment follows.
+    // `istanbul-lib-source-maps` writes an end without a line for that statement.
+    // The statement on line 2 has the same start and ends at the end of the line.
+    let map: serde_json::Value = serde_json::from_str(&format!(
+        r#"{{"version":3,"sources":["{SRC_PATH}"],"mappings":"AAAK,IAAL;AAAK","names":[],"sourcesContent":["abcdefghij\n"]}}"#,
+    ))
+    .unwrap();
+    let mut fc = single_statement_coverage(map, 1, 0, 1, 8);
+    fc.s.insert("0".to_string(), 7);
+    fc.statement_map.insert("1".to_string(), loc(2, 0, 2, 8));
+    fc.s.insert("1".to_string(), 0);
+    let options = RemapOptions::new().with_drop_unmapped(true);
+    let remapped = remap_coverage(&fc, SourceMaps::Embedded, options).expect("remap succeeds");
+    let entries: Vec<_> = remapped
+        .statement_map
+        .iter()
+        .map(|(id, loc)| (loc.start.column, loc.end.line, loc.end.column, remapped.s[id]))
+        .collect();
+    assert_eq!(entries, [(5, 1, 5, 7), (5, 1, 10, 0)]);
+}
+
+#[test]
 fn end_of_line_clamp_resolves_every_line_from_sources_content() {
     let lines = 4;
     let coverage = line_per_statement_coverage(lines, line_start_map(lines, true));
