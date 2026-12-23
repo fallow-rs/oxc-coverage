@@ -262,11 +262,12 @@ module.exports = (config) => {
 
 `instrumenterOptions.oxc` accepts the options of `createOxcInstrumenter()`,
 for example `compat`, `coverageVariable`, `ignoreClassMethods`, and
-`reportLogic`. Keep the default `coverageVariable` under Karma. The
-`karma-jasmine` adapter sends only `window.__coverage__` to the reporter, so a
-different variable gives an empty report. The istanbul instrumenter has the
-same limit. The adapter does not use the Babel code-generation options that
-`karma-coverage` adds, for example `autoWrap` and `codeGenerationOptions`.
+`reportLogic`. The exception is `embedInputSourceMap`, which has no effect.
+Keep the default `coverageVariable` under Karma. The `karma-jasmine` adapter
+sends only `window.__coverage__` to the reporter, so a different variable gives
+an empty report. The istanbul instrumenter has the same limit. The adapter does
+not use the Babel code-generation options that `karma-coverage` adds, for
+example `autoWrap` and `codeGenerationOptions`.
 `lastSourceMap()` returns a map only when `karma-coverage` sets
 `produceSourceMap`, which it does when the input file has a source map. An
 input source map composes into the output map and stays on the file coverage,

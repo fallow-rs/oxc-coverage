@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import { OxcCoverageProvider, slash } from './base-provider.mjs';
-import { moduleSourceMap } from './source-map.mjs';
+import { isUnmapped, moduleSourceMap, unmappedSourceMap } from './source-map.mjs';
 
 const THREAD_POOLS = ['threads', 'vmThreads'];
 
@@ -84,10 +84,16 @@ export class V8Provider extends OxcCoverageProvider {
   /**
    * The code that V8 runs for a file. When Vite cannot transform the file, this
    * is the file itself. The result is null for a file that a test removed.
+   *
+   * Generated code without mappings keeps its empty map. Without a map, the
+   * report shows positions of the generated code as positions in the file.
    */
   async #executedCode(path, transform) {
     const result = await transform().catch(() => null);
-    if (result?.code != null) return { code: result.code, map: moduleSourceMap(result.map, path) };
+    if (result?.code != null) {
+      const { code, map } = result;
+      return { code, map: isUnmapped(map) ? unmappedSourceMap(path) : moduleSourceMap(map, path) };
+    }
     const code = await readFile(path, 'utf8').catch(() => null);
     return code === null ? null : { code };
   }

@@ -12,9 +12,11 @@ import type {
  *
  * karma-coverage also sends `autoWrap`, `codeGenerationOptions`, and other
  * `istanbul-lib-instrument` options. The adapter accepts them and does not use
- * them.
+ * them. It also does not use `embedInputSourceMap`: the input source map is
+ * always a part of the output map and of the file coverage.
  */
-export interface OxcKarmaInstrumenterOptions extends OxcInstrumenterOptions {
+export interface OxcKarmaInstrumenterOptions
+  extends Omit<OxcInstrumenterOptions, 'embedInputSourceMap'> {
   /**
    * Return the source map from `lastSourceMap()`. karma-coverage sets this to
    * true when the input file has a source map. Defaults to false, like

@@ -11,6 +11,26 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// An ES module must name its exports, so this list repeats the exports of the
+// generated `index.js`. scripts/browser-loader.test.mjs compares the two.
+const EXPORTS = [
+  '__napiBindingTarget',
+  'CoverageCollector',
+  'CompatProfile',
+  'createReport',
+  'instrument',
+  'InstrumentSourceType',
+  'mergeCoverageMaps',
+  'mergeV8Functions',
+  'remapCoverageMap',
+  'remapCoverageMapWithLoader',
+  'summarizeCoverage',
+  'supportsHtmlReport',
+  'v8ToIstanbul',
+  'v8ToIstanbulWithLoader',
+  'writeHtmlReport',
+];
+
 const SENTINEL = '// oxc-coverage-instrument: browser WASI selector (issue #87)';
 const BROWSER_LOADER = `${SENTINEL}
 const binding =
@@ -22,13 +42,7 @@ const binding =
 const api = binding.default ?? binding;
 
 export default api;
-export const instrument = binding.instrument ?? api.instrument;
-export const remapCoverageMap = binding.remapCoverageMap ?? api.remapCoverageMap;
-export const remapCoverageMapWithLoader =
-  binding.remapCoverageMapWithLoader ?? api.remapCoverageMapWithLoader;
-export const v8ToIstanbul = binding.v8ToIstanbul ?? api.v8ToIstanbul;
-export const v8ToIstanbulWithLoader =
-  binding.v8ToIstanbulWithLoader ?? api.v8ToIstanbulWithLoader;
+${EXPORTS.map((name) => `export const ${name} = binding.${name} ?? api.${name};`).join('\n')}
 `;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
