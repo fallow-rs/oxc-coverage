@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798007755868,
+  "lastUpdate": 1798008347580,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "af6d5ec71ac781ffc4f7b2b402e18954c6266436",
-          "message": "chore(deps): update Dependabot queue",
-          "timestamp": "2026-07-12T20:32:08+02:00",
-          "tree_id": "6fb4c2b84ffb6f7a1c9c253b7587de8aac1ff9f7",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/af6d5ec71ac781ffc4f7b2b402e18954c6266436"
-        },
-        "date": 1783881332798,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 87063280,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3029,6 +3000,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49277528,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ec6238fe2f9128b5e9bb1a6c84ee93c34e686a20",
+          "message": "chore: give every crate and npm package version 0.23.0 (#432)\n\n* chore: give every crate and npm package version 0.23.0\n\nThe root manifest has one version in `[workspace.package]`, and each crate\ninherits it. `scripts/version.py` sets that version in every place and checks\nthat no place has another one. It replaces `check-version-sync.sh` and\n`sync-npm-versions.sh`.\n\nThe release workflow publishes the crates with one step that loops over the\ncrates in dependency order. The prepublication job fails when the tag is not\nthe workspace version. That rule replaces the comparison of each crate with\nits published source, and the step that wrote the tag into the npm manifests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs: describe the version policy and the release steps\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* ci: compare published crates with the tag before a release\n\nThe publish loop skipped a crate when the error text of `cargo publish`\ncontained \"already exists\". An unrelated error, or a crate from another\ncommit, also gave a skip. `version.py unpublished` now asks crates.io for each\ncrate at the workspace version and compares the archive with the checkout. A\ndifference fails the job before the first publish. Each `cargo publish` error\nfails the job.\n\n`version.py` accepts `MAJOR.MINOR.PATCH` only. It reads the complete publish\nlist, and it covers the platform package pins of each platform manifest.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs: scope the version policy and describe the release guard\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T06:42:29Z",
+          "tree_id": "fd4e7b57589101dd86bb600cbe823e275393fd40",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/ec6238fe2f9128b5e9bb1a6c84ee93c34e686a20"
+        },
+        "date": 1798008347013,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110867704,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43218648,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49263768,
             "unit": "bytes"
           }
         ]
