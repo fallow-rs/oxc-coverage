@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798036171220,
+  "lastUpdate": 1798036985462,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "982ed4c358a7b3e652089d1dc22a39d5f0750580",
-          "message": "fix(instrument): keep eager branches whose umbrella fails but arms remap\n\nThe eager gate in register_branch rejected a branch as soon as its umbrella\nlocation failed getMapping resolution, before the arms were considered. The\ndeferred path keeps such a branch: prune_single_source_unmapped and\nfan_out_branches drop only the unmappable arms and reassign the entry's loc\nfrom the first surviving arm. A switch whose head sits on an unmapped line\nwhile its cases sit on mapped ones therefore vanished from the eager map,\nalong with its arm counters, while the deferred remap kept it.\n\nMove the umbrella check after arm collection: when the umbrella fails but at\nleast one arm still remaps, keep the branch and store that arm's generated\nlocation as the entry loc, so the finalize remap resolves it to the same\noriginal position the deferred fallback assigns. The gate rejects on the\numbrella only when no arm remaps either, which is exactly when the deferred\npath drops the branch too. Outside eager mode location_maps never rejects,\nso registration is unchanged.\n\nValidated against the canonicalizing remap on the switch repro (map parity,\ncounter emission and runtime hits), the all-unmapped drop guard, the compose\nsmoke sweep, and real babel maps over the benchmark libraries.\n\nFixes #195",
-          "timestamp": "2026-07-21T12:26:20+02:00",
-          "tree_id": "dbe4b5d048eed2ee86d0a81dc6516bacd3625704",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/982ed4c358a7b3e652089d1dc22a39d5f0750580"
-        },
-        "date": 1784629692020,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92239224,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3169,6 +3140,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 112703952,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43785648,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49440552,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fad3357a0fde81fc67aa2f31eb7b2ea5940ffb53",
+          "message": "fix(cli): exit with 1 when a write to stdout fails (#448)\n\n* fix(cli): exit with 1 when a write to stdout fails\n\nA closed pipe made print! panic with exit code 101. A json-summary report has no last newline, so its write error was lost at the exit and the exit code was 0.\n\n* fix(cli): write the coverage map to stdout without a second copy\n\nThe test also checks that the reported error is a write error.",
+          "timestamp": "2026-12-23T15:30:53+01:00",
+          "tree_id": "25caed56eeb83385408bd441b0787f84a92fbfba",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/fad3357a0fde81fc67aa2f31eb7b2ea5940ffb53"
+        },
+        "date": 1798036984696,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112730792,
             "unit": "bytes"
           },
           {
