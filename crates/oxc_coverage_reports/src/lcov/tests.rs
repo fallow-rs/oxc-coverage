@@ -214,8 +214,8 @@ fn brda_blocks_fall_back_when_numeric_ids_alias() {
         }
     }"#;
     let out = render(json);
-    assert!(out.contains("BRDA:5,0,0,1"), "got:\n{out}");
-    assert!(out.contains("BRDA:5,1,0,-"), "got:\n{out}");
+    assert!(out.contains("BRDA:5,0,0,-"), "got:\n{out}");
+    assert!(out.contains("BRDA:5,1,0,1"), "got:\n{out}");
 }
 
 #[test]
@@ -246,4 +246,48 @@ fn line_breaks_in_names_do_not_start_a_record() {
     let out = render(json);
     assert!(out.contains("SF:a_end_of_record.js\n"), "got:\n{out}");
     assert!(out.contains("FN:1,x__LH:9\n") && out.contains("FNDA:1,x__LH:9\n"), "got:\n{out}");
+}
+
+/// `lcovonly` of istanbul-reports enumerates JavaScript objects, which have
+/// their integer keys first, in numeric order. As strings, `"10"` comes before
+/// `"2"`. The lines are in the opposite order of the ids.
+#[test]
+fn functions_and_branches_follow_the_numeric_id_order() {
+    let loc = |line: u32| {
+        format!(r#"{{"start":{{"line":{line},"column":0}},"end":{{"line":{line},"column":1}}}}"#)
+    };
+    let function = |id: &str, line: u32| {
+        let loc = loc(line);
+        format!(r#""{id}":{{"name":"f{id}","decl":{loc},"loc":{loc},"line":{line}}}"#)
+    };
+    let branch = |id: &str, line: u32| {
+        let loc = loc(line);
+        format!(r#""{id}":{{"loc":{loc},"line":{line},"type":"default-arg","locations":[{loc}]}}"#)
+    };
+    let out = render(&format!(
+        r#"{{"a.js":{{"path":"a.js","statementMap":{{}},"fnMap":{{{},{},{}}},"branchMap":{{{},{}}},
+        "s":{{}},"f":{{"01":5,"10":1,"2":3}},"b":{{"10":[1],"2":[3]}}}}}}"#,
+        function("01", 7),
+        function("10", 8),
+        function("2", 9),
+        branch("10", 8),
+        branch("2", 9),
+    ));
+    let records: Vec<&str> =
+        out.lines().filter(|line| line.starts_with("FN") || line.starts_with("BRDA")).collect();
+    assert_eq!(
+        records,
+        [
+            "FN:9,f2",
+            "FN:8,f10",
+            "FN:7,f01",
+            "FNF:3",
+            "FNH:3",
+            "FNDA:3,f2",
+            "FNDA:1,f10",
+            "FNDA:5,f01",
+            "BRDA:9,2,0,3",
+            "BRDA:8,10,0,1",
+        ]
+    );
 }

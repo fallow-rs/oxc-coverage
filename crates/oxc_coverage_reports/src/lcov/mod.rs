@@ -37,7 +37,7 @@ use std::path::Path;
 use cow_utils::CowUtils as _;
 use oxc_coverage_types::{FileCoverage, FnEntry};
 
-use crate::projection::{branch_line, relative_source_path};
+use crate::projection::{branch_line, in_id_order, relative_source_path};
 use crate::{NodeKind, ReportNode, Visitor, walk};
 
 /// Write an LCOV report to `out`. `root_dir` is used to relativize `SF:` paths.
@@ -95,9 +95,8 @@ fn write_functions<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result
     // istanbul-reports/lib/lcovonly emits FN x N, then FNF / FNH, then FNDA x N.
     // Codecov, Coveralls and genhtml accept any order; matching the reference
     // implementation keeps a diff against its output minimal.
-    let entries: Vec<(&FnEntry, u32)> = file
-        .fn_map
-        .iter()
+    let entries: Vec<(&FnEntry, u32)> = in_id_order(&file.fn_map)
+        .into_iter()
         .map(|(id, entry)| (entry, file.f.get(id).copied().unwrap_or(0)))
         .collect();
 
@@ -160,11 +159,12 @@ fn write_branches<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result<
     // ids are numeric strings, which keeps the diff against istanbul-reports
     // small. If any id is non-numeric or two strings parse to the same number,
     // use iteration indexes for the whole file so blocks cannot collide.
+    let branches = in_id_order(&file.branch_map);
     let numeric_blocks: Option<Vec<u32>> =
-        file.branch_map.keys().map(|id| id.parse::<u32>().ok()).collect();
+        branches.iter().map(|(id, _)| id.parse::<u32>().ok()).collect();
     let numeric_blocks = numeric_blocks
         .filter(|blocks| blocks.iter().copied().collect::<BTreeSet<_>>().len() == blocks.len());
-    for (block_idx, (id, entry)) in file.branch_map.iter().enumerate() {
+    for (block_idx, (id, entry)) in branches.into_iter().enumerate() {
         let block = numeric_blocks
             .as_ref()
             .and_then(|blocks| blocks.get(block_idx))

@@ -39,7 +39,7 @@ use cow_utils::CowUtils as _;
 use oxc_coverage_types::FileCoverage;
 
 use crate::escape::xml_attr;
-use crate::projection::{branched_lines, line_hits, relative_source_path};
+use crate::projection::{branched_lines, in_id_order, line_hits, relative_source_path};
 use crate::{CoverageSummary, Metric, NodeKind, ReportNode, Visitor, walk};
 
 /// Write a Cobertura XML report to `out` with a timestamp of "now".
@@ -164,7 +164,7 @@ fn write_class<W: io::Write>(
 
 fn write_methods<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result<()> {
     writeln!(out, "          <methods>")?;
-    for (id, entry) in &file.fn_map {
+    for (id, entry) in in_id_order(&file.fn_map) {
         let hits = file.f.get(id).copied().unwrap_or(0);
         let line = entry.decl.start.line;
         // `line-rate` and `branch-rate` are #REQUIRED on <method> per the

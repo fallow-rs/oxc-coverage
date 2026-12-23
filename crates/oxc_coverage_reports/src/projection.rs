@@ -18,6 +18,26 @@ pub fn count(len: usize) -> u32 {
     len as u32
 }
 
+/// The entries of `map` in the order that istanbul-reports writes them. It
+/// enumerates a JavaScript object, which has its integer keys first, in
+/// ascending order. The map itself is in string order, where `"10"` comes
+/// before `"2"`.
+///
+/// The other keys, such as `"br_0"` or `"01"`, follow in string order. JavaScript
+/// has them in insertion order, which the map does not keep.
+pub fn in_id_order<T>(map: &BTreeMap<String, T>) -> Vec<(&String, &T)> {
+    let mut entries: Vec<(&String, &T)> = map.iter().collect();
+    entries.sort_by_key(|(id, _)| integer_key(id).unwrap_or(u32::MAX));
+    entries
+}
+
+/// The value of `id` when JavaScript sees it as an integer key, so without a sign
+/// or a leading zero.
+fn integer_key(id: &str) -> Option<u32> {
+    let is_canonical = id == "0" || id.starts_with(|first: char| matches!(first, '1'..='9'));
+    is_canonical.then(|| id.parse().ok()).flatten()
+}
+
 /// Hit counts for `entry`, one per declared arm location.
 ///
 /// The `b` array is authoritative only up to the arm count declared in
