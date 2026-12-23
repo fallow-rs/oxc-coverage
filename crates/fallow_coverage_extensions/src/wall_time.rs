@@ -554,8 +554,10 @@ fn cannot_be_promise(expr: &Expression<'_>, is_async: bool) -> bool {
         | Expression::UpdateExpression(_)
         | Expression::ArrayExpression(_)
         | Expression::ArrowFunctionExpression(_)
-        | Expression::FunctionExpression(_)
-        | Expression::ClassExpression(_) => true,
+        | Expression::FunctionExpression(_) => true,
+        // A class with a static `then` method is a thenable. Only a class without
+        // a name takes the name of a variable.
+        Expression::ClassExpression(class) => !is_async || class.id.is_none(),
         // A plain object literal is never `instanceof Promise`, though it can
         // define a `then` method and act as a thenable in an `async` function.
         Expression::ObjectExpression(_) => !is_async,

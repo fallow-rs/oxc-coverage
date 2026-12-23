@@ -1090,3 +1090,17 @@ fn a_returned_function_with_type_syntax_does_not_move_to_a_variable() {
         }
     }
 }
+
+#[test]
+fn a_returned_class_with_a_static_then_method_measures_until_settlement() {
+    let source = "\
+async function f() {
+  return class C { static then(resolve) { setImmediate(() => { busy(25); resolve(1); }); } };
+}";
+    let options = wall_time(1.0);
+    let id = fn_id(source, "wall_time.js", &options, "f");
+    let code = format!("{FAKE_CLOCK_HELPER}\n{}", instrumented(source, "wall_time.js", &options));
+    let data =
+        run_node(&code, &format!("if (await f() !== 1) throw new Error('value'); {PRINT_STORE}"));
+    assert_approx(data["wt"]["f"][&id]["totalMs"].as_f64().unwrap(), 25.0, "f total");
+}
