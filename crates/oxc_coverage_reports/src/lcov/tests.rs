@@ -83,6 +83,15 @@ fn brda_taken_is_dash_when_block_never_entered() {
 }
 
 #[test]
+fn arms_of_a_branch_without_line_share_the_line_of_the_branch() {
+    // istanbul-lib-source-maps omits `line` and writes `{}` for the position of
+    // an implicit `else`.
+    let json = r#"{"a.ts":{"path":"a.ts","statementMap":{},"fnMap":{},"branchMap":{"0":{"loc":{"start":{"line":3,"column":0},"end":{"line":5,"column":1}},"type":"if","locations":[{"start":{"line":3,"column":0},"end":{"line":5,"column":1}},{"start":{},"end":{}}]}},"s":{},"f":{},"b":{"0":[1,0]}}}"#;
+    let out = render(json);
+    assert!(out.contains("BRDA:3,0,0,1\nBRDA:3,0,1,0\n"), "got:\n{out}");
+}
+
+#[test]
 fn anonymous_function_name_has_parens_stripped() {
     let json = r#"{
         "a.js": {

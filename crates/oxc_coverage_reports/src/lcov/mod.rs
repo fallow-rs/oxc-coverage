@@ -37,7 +37,7 @@ use std::path::Path;
 use cow_utils::CowUtils as _;
 use oxc_coverage_types::{FileCoverage, FnEntry};
 
-use crate::projection::relative_source_path;
+use crate::projection::{branch_line, relative_source_path};
 use crate::{NodeKind, ReportNode, Visitor, walk};
 
 /// Write an LCOV report to `out`. `root_dir` is used to relativize `SF:` paths.
@@ -171,6 +171,7 @@ fn write_branches<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result<
             .copied()
             .unwrap_or(block_idx as u32);
         let arms = crate::projection::aligned_branch_hits(file, id, entry);
+        let line = branch_line(entry);
         let block_entered = arms.iter().any(|&c| c > 0);
         for (idx, count) in arms.iter().enumerate() {
             total += 1;
@@ -178,14 +179,6 @@ fn write_branches<W: io::Write>(out: &mut W, file: &FileCoverage) -> io::Result<
                 hit += 1;
             }
             let taken: String = if block_entered { count.to_string() } else { "-".to_owned() };
-            // Fall back to the branch entry's reported line when individual arm
-            // locations have unknown positions (line == 0). Some emitters omit
-            // arm-level locations.
-            let line = if entry.line > 0 {
-                entry.line
-            } else {
-                entry.locations.get(idx).map_or(0, |loc| loc.start.line)
-            };
             writeln!(out, "BRDA:{line},{block},{idx},{taken}")?;
         }
     }
