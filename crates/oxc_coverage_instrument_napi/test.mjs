@@ -25,7 +25,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as vitestCoverage from '@vitest/istanbul-lib-coverage';
 import { writeReports } from './vitest-provider/reports.mjs';
-import { moduleSourceMap } from './vitest-provider/source-map.mjs';
+import { linkedSourceMap, moduleSourceMap } from './vitest-provider/source-map.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const { createCoverageMap } = libCoverage;
@@ -3218,6 +3218,47 @@ globalThis.__result = {
   assert.deepEqual(sources({ sources: ['f.ts'] }, withQuery), [join(tmpdir(), 'src', 'f.ts')]);
   assert.deepEqual(sources({ sources: [null] }, withQuery), [module]);
   console.log('  [PASS] Vitest provider source map paths');
+}
+
+// A child process of a test can run a build output, whose map only its
+// `sourceMappingURL` comment names.
+{
+  const directory = mkdtempSync(join(tmpdir(), 'oxc-provider-linked-map-'));
+  try {
+    const script = join(directory, 'dist', 'f.js');
+    const mapFile = join(directory, 'maps', 'f #1.js.map');
+    mkdirSync(dirname(mapFile));
+    writeFileSync(mapFile, JSON.stringify({ sources: ['../src/é.ts'], mappings: 'AAAA' }));
+    const code = (url) => `f();\n//# sourceMappingURL=${url}\n`;
+    const sources = async (text) => {
+      const json = await linkedSourceMap(text, script);
+      return json && JSON.parse(json).sources;
+    };
+    const original = [join(directory, 'src', 'é.ts')];
+    const inline = (map) => Buffer.from(JSON.stringify(map)).toString('base64');
+    const data = inline({ sources: ['../src/é.ts'], mappings: 'AAAA' });
+
+    // A relative source starts at the directory of the map file.
+    assert.deepEqual(await sources(code('../maps/f%20%231.js.map')), original);
+    assert.deepEqual(await sources(code(pathToFileURL(mapFile).href)), original);
+    assert.deepEqual(await sources(code(`data:application/json;base64,${data}`)), original);
+    assert.deepEqual(
+      await sources(code(`data:application/json;charset=utf-8;base64,${data}`)),
+      original,
+    );
+    const unusable = [
+      'f();',
+      code('missing.js.map'),
+      code('https://example.com/f.js.map'),
+      code(`data:application/json;base64,${inline({ sources: '', mappings: 'AAAA' })}`),
+      // A line of a template literal is not a comment.
+      `g(\`${code('../maps/f%20%231.js.map')}\`);`,
+    ];
+    for (const text of unusable) assert.equal(await sources(text), undefined, text);
+    console.log('  [PASS] Vitest provider source map of a build output');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 // The reports of the Vitest provider. The WebAssembly binding has no HTML
