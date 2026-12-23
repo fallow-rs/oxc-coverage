@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798061046033,
+  "lastUpdate": 1798062610147,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "528b93edca5922c472c1e9e44394ae026107c4a3",
-          "message": "chore(deps): move emnapi to 2.0.0-beta.2 and load its plugins from @emnapi/core (#291)\n\nemnapi 2.0.0-beta renamed the shared napiModule field to addonModule, which broke the plugins that @napi-rs/wasm-runtime bundles. The WASI loaders now import the async-work and threadsafe-function plugins from @emnapi/core/plugins.",
-          "timestamp": "2026-10-21T20:13:01+02:00",
-          "tree_id": "c400020ec9b5912cfd975feaebd9fcf8413aee22",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/528b93edca5922c472c1e9e44394ae026107c4a3"
-        },
-        "date": 1792606511169,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 97505856,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3359,6 +3330,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 60831416,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "80676bfcdab5e7c927c43614ad3d814ef637532d",
+          "message": "chore: release v0.24.0 (#492)\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-23T22:45:56+01:00",
+          "tree_id": "7552feae069d66cf78ffebe27ce6e541aa431ca4",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/80676bfcdab5e7c927c43614ad3d814ef637532d"
+        },
+        "date": 1798062609357,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 134659192,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 54169216,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 60833056,
             "unit": "bytes"
           }
         ]
