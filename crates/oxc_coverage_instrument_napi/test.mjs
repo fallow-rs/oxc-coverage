@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { strict as assert } from 'node:assert';
 import libCoverage from 'istanbul-lib-coverage';
 import { createInstrumenter } from 'istanbul-lib-instrument';
-import { existsSync, statSync, readFileSync, writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { existsSync, statSync, readFileSync, realpathSync, writeFileSync, rmSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -2651,7 +2651,7 @@ globalThis.__result = {
 
 // Test: reporters and summary over real instrumented coverage
 {
-  const root = mkdtempSync(join(tmpdir(), 'oxc-cov-report-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'oxc-cov-report-')));
   mkdirSync(join(root, 'src'));
   const sources = {
     'src/math.js':
@@ -2700,6 +2700,18 @@ globalThis.__result = {
   const lcovAbsolute = createReport(coverageJson, 'lcov');
   assert(lcovAbsolute.includes(`SF:${join(root, 'src/math.js')}`), 'without rootDir, paths stay verbatim');
   console.log('  [PASS] createReport lcov honours rootDir');
+
+  const previousDirectory = process.cwd();
+  process.chdir(root);
+  try {
+    for (const [rootDir, path] of [['.', 'src/math.js'], ['src', 'math.js']]) {
+      const relative = createReport(coverageJson, 'lcov', { rootDir });
+      assert(relative.includes(`SF:${path}\n`), `rootDir ${rootDir} starts at the working directory`);
+    }
+  } finally {
+    process.chdir(previousDirectory);
+  }
+  console.log('  [PASS] createReport resolves a relative rootDir against the working directory');
 
   const cobertura = createReport(coverageJson, 'cobertura', { rootDir: root });
   assert(cobertura.startsWith('<?xml'), 'cobertura is an XML document');
