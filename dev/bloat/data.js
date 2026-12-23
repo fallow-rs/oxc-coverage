@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798040382552,
+  "lastUpdate": 1798043188535,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "5205fdf9978cfb7f4c4092993870d0034e301b63",
-          "message": "docs(instrument): point registration docs at the live prune path\n\nadd_statement and add_function cited prune_statements / prune_functions,\nwhich do not exist; the deferred counterpart is the statement and function\nprune inside prune_single_source_unmapped, the name register_branch's doc\nalready uses.",
-          "timestamp": "2026-07-21T13:25:31+02:00",
-          "tree_id": "f345ccdc41577f1187d8c1260b2f9529401d7ead",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/5205fdf9978cfb7f4c4092993870d0034e301b63"
-        },
-        "date": 1784633253725,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92259104,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3184,6 +3155,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/c4bf67d115d45b1f7ed6c33cfb4e53ff69524602"
         },
         "date": 1798040381766,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112771704,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43827712,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49463896,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "485b22ff8fe88eccca90ab4cbfa31bfcac0422ae",
+          "message": "fix(v8): read a source map URL that comment lines follow (#456)\n\n* fix(v8): read a source map URL that comment lines follow\n\nThe conversion read the source map URL only from the last line. A `sourceURL` or\n`debugId` comment after it hid the URL, and the file stayed without its original\npositions.\n\nBlank lines and `//` comment lines can now follow the URL. A quote character or\n`*/` on one of these lines rejects it, because the text can then be inside a\nstring, a template literal, or a block comment.\n\n* perf(v8): scan the line of a source map URL one time\n\nThe search for a character that can end the text around the URL read the line\ntwo times. A source that ends with an external URL now costs about as much as\nbefore the change.\n\n* perf(v8): find the source map URL line by bytes\n\nThe search for the start of the last line decoded each character. A byte search\ngives the same result with fewer instructions.",
+          "timestamp": "2026-12-23T16:12:05Z",
+          "tree_id": "52ff5ea64deec826633a65239b2e7153ad29ffdc",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/485b22ff8fe88eccca90ab4cbfa31bfcac0422ae"
+        },
+        "date": 1798043187666,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
