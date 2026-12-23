@@ -4,5 +4,6 @@
 mod ast_api;
 mod common;
 mod function_identity_overlay;
+mod semantic_facts;
 mod source_maps;
 mod wall_time;

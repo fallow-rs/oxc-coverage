@@ -1,7 +1,5 @@
 //! The contract of `instrument_program` for a host that owns the program.
 
-use std::collections::BTreeSet;
-
 use fallow_coverage_extensions::{
     ExtensionError, ExtensionOptions, WallTimeOptions, instrument_program,
 };
@@ -14,6 +12,7 @@ use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::SourceType;
 
 use crate::common::{eval_in_node_worker, instrument};
+use crate::semantic_facts::semantic_facts;
 
 fn both_extensions() -> ExtensionOptions {
     ExtensionOptions::default()
@@ -47,19 +46,15 @@ fn print(program: &Program<'_>, scoping: Scoping, source: &str) -> String {
     Codegen::new().with_source_text(source).with_scoping(Some(scoping)).build(program).code
 }
 
-/// The size of the semantic data and the names that no scope declares.
-fn semantic_summary(scoping: &Scoping) -> (usize, usize, usize, BTreeSet<String>) {
-    (
-        scoping.scopes_len(),
-        scoping.symbols_len(),
-        scoping.references_len(),
-        scoping.root_unresolved_references().keys().map(ToString::to_string).collect(),
-    )
-}
-
+/// The source gets each kind of wrapper: a synchronous and an async function, a
+/// concise arrow and a method.
 #[test]
-fn the_returned_scoping_describes_the_wall_time_nodes() {
-    let source = "function answer() { return 42; }\nanswer();";
+fn the_returned_scoping_is_that_of_a_new_semantic_pass() {
+    let source = "function answer() { return 42; }
+async function later(x) { try { return await x; } finally { await 0; } }
+const twice = (x) => x * 2;
+class Box { get value() { return twice(answer()); } }
+later(new Box().value);";
     let filename = "host-wall-time.js";
     let allocator = Allocator::default();
     let (program, result) = instrument_as_host(
@@ -71,10 +66,10 @@ fn the_returned_scoping_describes_the_wall_time_nodes() {
     )
     .expect("instrument parsed program");
 
-    let returned = semantic_summary(&result.scoping);
+    let maintained = semantic_facts(&program, &result.scoping);
     let code = print(&program, result.scoping, source);
     let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
-    assert_eq!(returned, semantic_summary(&rebuilt));
+    assert_eq!(maintained, semantic_facts(&program, &rebuilt));
 
     let run = eval_in_node_worker(&format!(
         "{code}\nconsole.log(globalThis.__fallow_wall_time__[{filename:?}].f[0].samples);"
