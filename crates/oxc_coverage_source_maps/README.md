@@ -43,6 +43,11 @@ no entry for that file.
 sets `FileCoverage.path` to that key, and removes orphan counters and function
 identities without a function.
 
+The path of an original file comes from `sources`, joined to `sourceRoot`. A path
+that starts with `./` or `../` resolves against the directory of the generated
+file, so `../src/index.ts` of two packages gives two files. Any other path stays as
+the source map gives it.
+
 Mode A, remap at report time: use `SourceMaps::Embedded`. When the map sits next
 to the instrumented file on disk rather than embedded, use `SourceMaps::Loader`.
 It matches the `sourceStore` semantics `istanbul-lib-source-maps` exposes to nyc:

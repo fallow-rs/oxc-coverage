@@ -351,8 +351,8 @@ mod markup {
             "threshold summary should expose its threshold for JS updates",
         );
         assert!(
-            root_index.contains("data-lines-pct=\"100.00\""),
-            "summary rows should expose line pct for filter-reactive threshold counts",
+            root_index.contains("data-files=\"1\" data-files-below=\"0\""),
+            "summary rows should expose file counts for filter-reactive threshold counts",
         );
         assert!(root_index.contains("id=\"cov-filter\""), "filter input missing");
         assert!(

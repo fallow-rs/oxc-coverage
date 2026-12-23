@@ -4,11 +4,11 @@
 //! nest below it, each leaf is a file, and every folder's summary is the merge
 //! of its children's.
 //!
-//! Only `/` is treated as a separator. A Windows-style `\` path stays a single
-//! segment, producing a flat tree rather than an incorrect one.
+//! Both `/` and `\` are separators, as in the source paths of the lcov and
+//! cobertura reporters. Istanbul tools on Windows write keys with `\`.
 //!
-//! A path is the list of its non-empty segments, as in `istanbul-lib-report`, so
-//! two keys such as `/src/x.js` and `src/x.js` can give the same path. Each key
+//! A path is the list of its segments without the empty and the `.` segments, so
+//! two keys such as `/src/x.js` and `./src/x.js` can give the same path. Each key
 //! still gets its own leaf: see [`summarize`] for the names of these leaves.
 
 use std::collections::BTreeMap;
@@ -56,9 +56,10 @@ pub fn summarize(map: &CoverageMap) -> ReportNode {
     build_node(String::new(), String::new(), root)
 }
 
-/// Non-empty segments of `path`. The result has at least one segment.
+/// Segments of `path` that name a folder or a file, or `..`. The result has at
+/// least one segment.
 fn split_path(path: &str) -> Vec<&str> {
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let segments: Vec<&str> = path.split(['/', '\\']).filter(|s| !matches!(*s, "" | ".")).collect();
     if segments.is_empty() { vec![UNNAMED] } else { segments }
 }
 

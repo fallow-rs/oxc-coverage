@@ -385,11 +385,12 @@ table.coverage-summary th.sortable:focus-visible {
 }
 .cov-meter__fill {
   display: block;
+  width: 100%;
   height: 100%;
-  background: var(--hit-solid);
+  fill: var(--hit-solid);
 }
-.cov-meter--medium .cov-meter__fill { background: var(--partial-solid); }
-.cov-meter--low .cov-meter__fill { background: var(--miss-solid); }
+.cov-meter--medium .cov-meter__fill { fill: var(--partial-solid); }
+.cov-meter--low .cov-meter__fill { fill: var(--miss-solid); }
 
 /* ---- Detail page: action header (Next uncovered + back) -------------- */
 .detail-actions {

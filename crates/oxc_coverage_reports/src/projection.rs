@@ -4,7 +4,7 @@
 //! [`CoverageSummary`](crate::CoverageSummary) states which map sets each total.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use cow_utils::CowUtils as _;
 use oxc_coverage_types::{BranchEntry, FileCoverage};
@@ -112,11 +112,31 @@ pub fn branched_lines(file: &FileCoverage) -> BTreeMap<u32, (u32, u32)> {
 /// A path that does not sit under `root_dir` is kept verbatim (minus the
 /// separator normalisation): the reporters emit whatever the coverage map
 /// recorded rather than inventing a relative path.
+///
+/// A relative `root_dir` such as `.` starts at the working directory when `path`
+/// is absolute.
 pub fn relative_source_path(path: &str, root_dir: &Path) -> String {
     let relative = Path::new(path)
         .strip_prefix(root_dir)
-        .map_or_else(|_| path.to_owned(), |stripped| stripped.to_string_lossy().into());
+        .ok()
+        .or_else(|| Path::new(path).strip_prefix(absolute_root(root_dir)?).ok())
+        .map_or_else(|| path.to_owned(), |stripped| stripped.to_string_lossy().into());
     relative.cow_replace('\\', "/").into_owned()
+}
+
+/// `root_dir` as an absolute path without `..` segments. [`None`] for the file
+/// system root: a WebAssembly host reports it as the working directory, and it is
+/// a prefix of every path.
+fn absolute_root(root_dir: &Path) -> Option<PathBuf> {
+    let mut root = PathBuf::new();
+    for component in std::path::absolute(root_dir).ok()?.components() {
+        if component == Component::ParentDir {
+            root.pop();
+        } else {
+            root.push(component);
+        }
+    }
+    root.parent().is_some().then_some(root)
 }
 
 #[cfg(test)]

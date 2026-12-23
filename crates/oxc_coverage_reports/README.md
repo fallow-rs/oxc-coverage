@@ -119,8 +119,8 @@ files by common path prefix. A folder has the merged summary of its children.
 repeat the percentage arithmetic.
 
 Every key of the coverage map becomes one file node and counts in the totals. The
-tree uses the non-empty `/`-separated segments of a key, so `/src/x.js` and
-`src/x.js` have the same normalized path. The first key in map order then keeps
+tree uses the segments of a key between `/` or `\` separators, without the empty and
+the `.` segments, so `/src/x.js` and `src/x.js` have the same normalized path. The first key in map order then keeps
 the plain name, and the others get a number: `x.js` and `x.js (2)`. The number
 skips a name that another file or subfolder of the folder owns. The `path` of
 each `FileCoverage` stays as recorded.

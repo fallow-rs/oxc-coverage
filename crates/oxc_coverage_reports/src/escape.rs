@@ -42,6 +42,11 @@ fn escape(s: &str, mode: EscapeMode) -> String {
             #[cfg(feature = "html")]
             '\'' if matches!(mode, EscapeMode::HtmlAttr) => out.push_str("&#39;"),
             '\'' if matches!(mode, EscapeMode::XmlAttr) => out.push_str("&apos;"),
+            // A parser changes literal white space in an attribute to a space,
+            // so a path with a line break needs character references.
+            '\t' if matches!(mode, EscapeMode::XmlAttr) => out.push_str("&#9;"),
+            '\n' if matches!(mode, EscapeMode::XmlAttr) => out.push_str("&#10;"),
+            '\r' if matches!(mode, EscapeMode::XmlAttr) => out.push_str("&#13;"),
             // XML 1.0 forbids most control characters; strict parsers
             // reject the document when they appear in coverage-derived
             // function names or paths, so map disallowed chars to U+FFFD.

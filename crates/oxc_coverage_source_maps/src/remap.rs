@@ -20,7 +20,9 @@ use crate::{
 /// must use [`remap_coverage_to_map`].
 ///
 /// When the input map declares a `sourceRoot`, the sole resolved output path
-/// joins that root using `istanbul-lib-source-maps` semantics.
+/// joins that root using `istanbul-lib-source-maps` semantics. A source that
+/// starts with `./` or `../` resolves against the directory of
+/// `FileCoverage.path`. Any other source stays as the map gives it.
 ///
 /// The returned coverage always satisfies the Istanbul merge invariant
 /// `keys(s) ⊆ keys(statementMap)` (and `f`/`fnMap`, `b`/`bT`/`branchMap`):

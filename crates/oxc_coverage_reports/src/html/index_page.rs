@@ -36,8 +36,9 @@ pub(super) fn render_folder_index(
     if let Some(section) = &wall_time {
         body.push_str(section);
     }
-    body.push_str(&render_threshold_summary(children, threshold));
-    body.push_str(&render_filter_group(children.len()));
+    let files = FileCounts::of(node, threshold);
+    body.push_str(&render_threshold_summary(&files, threshold));
+    body.push_str(&render_filter_group(files.total));
     body.push_str("      <table class=\"coverage-summary\" id=\"cov-file-table\">\n");
     body.push_str(&render_summary_table_header());
     body.push_str("        <tbody>\n");
@@ -55,28 +56,47 @@ pub(super) fn render_folder_index(
     })
 }
 
+/// The files below one node, and how many of them miss the threshold.
+struct FileCounts {
+    total: usize,
+    below: usize,
+}
+
+impl FileCounts {
+    /// Count the files of `node` and of its subfolders. A folder has no count of
+    /// its own: its average can meet the threshold while one of its files does not.
+    fn of(node: &ReportNode, threshold: f64) -> Self {
+        if node.is_file() {
+            return Self { total: 1, below: usize::from(node.summary.lines.pct < threshold) };
+        }
+        node.children().iter().map(|child| Self::of(child, threshold)).fold(
+            Self { total: 0, below: 0 },
+            |sum, counts| Self { total: sum.total + counts.total, below: sum.below + counts.below },
+        )
+    }
+}
+
 /// One-line summary above the file table: "N of M files fall below the
 /// X% coverage threshold".
 ///
 /// The count is against `summary.lines.pct`; `threshold` also drives colour
 /// bucketing for every metric, so a file with 95% lines and 30% branches
 /// counts as above while its branch cell still renders red.
-fn render_threshold_summary(children: &[ReportNode], threshold: f64) -> String {
-    let total = children.len();
+fn render_threshold_summary(files: &FileCounts, threshold: f64) -> String {
+    let FileCounts { total, below } = *files;
     if total == 0 {
         return String::new();
     }
-    let below = children.iter().filter(|c| c.summary.lines.pct < threshold).count();
     let attrs = format!(
         "id=\"cov-threshold-summary\" aria-live=\"polite\" data-threshold-pct=\"{threshold:.2}\" data-total-files=\"{total}\" data-below-files=\"{below}\""
     );
     if below == 0 {
         return format!(
-            "      <p class=\"threshold-summary\" {attrs}><strong>All {total} files</strong> meet the {threshold:.0}% coverage threshold.</p>\n",
+            "      <p class=\"threshold-summary\" {attrs}><strong>All {total} files</strong> meet the {threshold}% coverage threshold.</p>\n",
         );
     }
     format!(
-        "      <p class=\"threshold-summary\" {attrs}><strong>{below}</strong> of {total} files fall below the {threshold:.0}% coverage threshold.</p>\n",
+        "      <p class=\"threshold-summary\" {attrs}><strong>{below}</strong> of {total} files fall below the {threshold}% coverage threshold.</p>\n",
     )
 }
 
@@ -108,10 +128,12 @@ fn render_summary_row(child: &ReportNode, threshold: f64, paths: &PhysicalPaths)
     let href = html_attr(paths.href_from_parent(child));
     let display = html_text(&child.name);
     let row_class = pct_class(child.summary.lines.pct, threshold);
+    let files = FileCounts::of(child, threshold);
     let mut out = format!(
-        "          <tr class=\"row-{row_class}\" data-file=\"{file}\" data-lines-pct=\"{lines:.2}\">\n",
+        "          <tr class=\"row-{row_class}\" data-file=\"{file}\" data-files=\"{total}\" data-files-below=\"{below}\">\n",
         file = html_attr(&child.name),
-        lines = child.summary.lines.pct,
+        total = files.total,
+        below = files.below,
     );
     let _ = writeln!(out, "            <td class=\"file\"><a href=\"{href}\">{display}</a></td>");
     let metrics = [
@@ -144,10 +166,12 @@ fn render_summary_metric_cell(
     include_meter: bool,
 ) -> String {
     let mc = pct_class(metric.pct, threshold);
+    // The page policy blocks `style` attributes, so the width of the fill is an
+    // SVG attribute.
     let meter = if include_meter {
         let pct = metric.pct.clamp(0.0, 100.0);
         format!(
-            "<span class=\"cov-meter cov-meter--{mc}\" role=\"meter\" aria-label=\"{label} coverage\" aria-valuenow=\"{val}\" aria-valuemin=\"0\" aria-valuemax=\"100\"><span class=\"cov-meter__fill\" style=\"width:{val}%\" aria-hidden=\"true\"></span></span>",
+            "<span class=\"cov-meter cov-meter--{mc}\" role=\"meter\" aria-label=\"{label} coverage\" aria-valuenow=\"{val}\" aria-valuemin=\"0\" aria-valuemax=\"100\"><svg class=\"cov-meter__fill\" viewBox=\"0 0 100 1\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><rect width=\"{val}\" height=\"1\"/></svg></span>",
             val = pct as u32,
         )
     } else {

@@ -193,9 +193,11 @@
   // ---------- File filter (index pages) ---------------------------------
   // Hooks: <input id="cov-filter"> + <div id="cov-filter-count"> +
   // <p id="cov-threshold-summary"> + <table id="cov-file-table">.
-  // Each tbody row carries data-file="..." and data-lines-pct="..."
-  // populated by the Rust render. Without JS the input is inert and the
-  // count/threshold regions keep their render-time text.
+  // Each tbody row carries data-file="...", data-files="..." and
+  // data-files-below="..." populated by the Rust render. The last two count the
+  // files below a folder row, and are 1 and 0 or 1 for a file row.
+  // Without JS the input is inert and the count/threshold regions keep
+  // their render-time text.
   function initFilter() {
     var input = document.getElementById('cov-filter');
     var table = document.getElementById('cov-file-table');
@@ -205,7 +207,7 @@
     var tbody = table.tBodies[0];
     if (!tbody) { return; }
     var rows = Array.prototype.slice.call(tbody.rows);
-    var total = rows.length;
+    var total = sumRows(rows, 'data-files');
     if (count && count.getAttribute('data-total')) {
       total = parseInt(count.getAttribute('data-total'), 10) || total;
     }
@@ -219,7 +221,7 @@
         var name = (r.getAttribute('data-file') || '').toLowerCase();
         var match = q === '' || name.indexOf(q) !== -1;
         r.style.display = match ? '' : 'none';
-        if (match) { shown++; }
+        if (match) { shown += rowNumber(r, 'data-files'); }
       }
       if (count) {
         if (q === '') {
@@ -262,24 +264,27 @@
     });
   }
 
+  function rowNumber(row, attribute) {
+    return parseInt(row.getAttribute(attribute) || '0', 10) || 0;
+  }
+
+  function sumRows(rows, attribute) {
+    return rows.reduce(function (sum, row) { return sum + rowNumber(row, attribute); }, 0);
+  }
+
   function updateThresholdSummary(summary, rows, shown, unfiltered) {
     if (!summary) { return; }
     var threshold = parseFloat(summary.getAttribute('data-threshold-pct') || '80');
     if (isNaN(threshold)) { threshold = 80; }
     if (unfiltered) {
-      var total = parseInt(summary.getAttribute('data-total-files') || String(rows.length), 10);
+      var total = parseInt(summary.getAttribute('data-total-files') || String(sumRows(rows, 'data-files')), 10);
       var below = parseInt(summary.getAttribute('data-below-files') || '0', 10);
       summary.textContent = thresholdSentence(total, below, threshold, false);
       return;
     }
 
-    var belowVisible = 0;
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      if (r.style.display === 'none') { continue; }
-      var pct = parseFloat(r.getAttribute('data-lines-pct') || '100');
-      if (!isNaN(pct) && pct < threshold) { belowVisible++; }
-    }
+    var visible = rows.filter(function (row) { return row.style.display !== 'none'; });
+    var belowVisible = sumRows(visible, 'data-files-below');
     summary.textContent = thresholdSentence(shown, belowVisible, threshold, true);
   }
 
