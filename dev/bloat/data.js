@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797986623523,
+  "lastUpdate": 1797986918749,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "4708b72592ad5b217604dbd18005ca4c3358cc81",
-          "message": "feat(instrument): name callback arguments from the callee (opt-in) (#151)\n\nA function or arrow passed directly as a call or `new` argument has no\nbinding to inherit a name from, so both istanbul-lib-instrument and this\ninstrumenter fall back to `(anonymous_N)`. In callback-heavy code (route\nhandlers, `.map`/`.filter`, promise `.then`, `describe`/`it`,\n`new Promise`) that fallback dominates the fnMap.\n\nAdd an opt-in `name_callback_arguments` option (napi:\n`nameCallbackArguments`, vitest adapter: same) that names these from the\ncallee: `arr.map(cb)` -> \"map\", `new Promise(cb)` -> \"Promise\",\n`el.addEventListener(\"click\", cb)` -> \"addEventListener\". A binding name\nand an explicit named function expression still take precedence; this only\nreplaces the `(anonymous_N)` fallback.\n\nOnly the callee is used, never a sibling string argument: the traversal\nancestor for an argument position exposes the callee but not the other\narguments. The name is also stable across rebuilds (the `(anonymous_N)`\ncounter renumbers when unrelated functions are added), which matters for\ntools that key function identity on the name.\n\nDefaults to false, so default output stays byte-identical to Istanbul.\nDocumented under README \"Differences from istanbul-lib-instrument\".",
-          "timestamp": "2026-07-01T15:26:55+02:00",
-          "tree_id": "3c1a76cef758b2529696438c81eaec91828be1df",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/4708b72592ad5b217604dbd18005ca4c3358cc81"
-        },
-        "date": 1782912575167,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86991128,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2969,6 +2940,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 111359096,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71723160,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 75452808,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8b06f087ae3e935052095852f4cf787b96a8fbf6",
+          "message": "refactor(reports)!: merge the reporter crates and make html and highlight opt-in (#420)\n\n* refactor(reports)!: merge oxc_coverage_report into oxc_coverage_reports\n\nThe two crates had no user that takes one without the other. The split copied\nthe npm layout of Istanbul. `oxc_coverage_reports` now owns the summary\nmetrics, the report tree, the visitor and the reporters.\n\n- `summary.rs` and `projection.rs` read branch arms and line hits through the\n  same functions. The doc comment of `CoverageSummary` states which map sets\n  each total. No number in a report changes.\n- `CoverageMap` is the alias of `oxc_coverage_types`. The reporter crate\n  re-exports it.\n- The release workflow and the feature boundary rules no longer name the\n  removed crate.\n\nThe README of `oxc_coverage_reports` has a migration table.\n\nBREAKING CHANGE: the crate `oxc_coverage_report` is removed. Import\n`summarize`, `walk`, `Visitor`, `ReportNode`, `NodeKind`, `CoverageSummary`,\n`Metric` and `CoverageMap` from `oxc_coverage_reports`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* refactor(reports)!: make Format a stream format and html a separate entry point\n\n`Format::Html` made half of the calls on `Format` illegal: `write` returned an\nerror for `Html`, and `write_to_dir` returned an error for each other variant.\n\n- `Format` has only the five formats that write one stream. `write` returns\n  only the errors of the output.\n- `html::write` is the entry point of the HTML reporter. The module `html`\n  exists only with the `html` feature. The stub module is gone.\n- The CLI has its own `ReportTarget` for the choice between a stream format\n  and HTML. Its flags, messages and output do not change.\n- The N-API binding calls `html::write`. The WebAssembly binding keeps its\n  error for a threshold that is out of range.\n\nThe removed tests covered the runtime errors, which the types now exclude.\n\nBREAKING CHANGE: `Format::Html`, `Format::is_multi_file` and\n`Format::write_to_dir` are removed. Call `html::write`. `Format::parse(\"html\")`\nreturns `None`. `Format` is `#[non_exhaustive]`. `html::HtmlOptions` needs the\n`html` feature.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* feat(reports)!: make html opt-in and add the highlight feature\n\n`html` was a default feature, and it always built the syntax highlighter. The\nhighlighter is the largest part of a build with the HTML reporter.\n\n- `default` is empty.\n- `html` adds the HTML reporter. The source view is escaped text in the same\n  table, with the same gutter, hit counts and coverage classes.\n- `highlight` adds `html` and the token spans of the source view.\n- The CLI and the native N-API binding enable both features. Their output does\n  not change.\n- `check-feature-boundaries.mjs` rejects `syntect` and `two-face` in a build\n  with `html` and without `highlight`. CI tests that build.\n- docs.rs builds the crate with `highlight`.\n\nBREAKING CHANGE: the default build of `oxc_coverage_reports` has no HTML\nreporter. Enable `highlight` for the previous HTML report, or `html` for a\nreport without highlighted source.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* perf(reports): build the file names of a folder without a second map\n\n`name_files` moved each `FileCoverage` into a new `BTreeMap`, also in a folder\nwithout colliding names. CodSpeed reported `report_summarize/coverage_map[small]`\n10.39% slower for it.\n\n- The tree builder borrows each `FileCoverage`. The one clone goes into the\n  leaf node.\n- The files of a folder arrive in name order, so the names go into a `Vec`. A\n  sort runs only when a file got a numbered name.\n\nThe names and their order do not change.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs(reports): state the real file order of the json-summary report\n\nThe files follow `total` in the order of their keys, not in tree-walk order.\nThe collector is a `BTreeMap`, so `a.js` comes before `z/b.js`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T00:44:48Z",
+          "tree_id": "0d7c188918fc4a7ee539efa3e7ac1450502621ee",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/8b06f087ae3e935052095852f4cf787b96a8fbf6"
+        },
+        "date": 1797986918015,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110893832,
             "unit": "bytes"
           },
           {
