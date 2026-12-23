@@ -474,3 +474,14 @@ fn a_failed_write_to_stdout_or_stderr_exits_with_the_io_failure_code() {
         assert_eq!(output.status.code(), Some(code), "{args:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_valid_unicode_exits_failure() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let output = cli().arg(OsStr::from_bytes(b"\xff.js")).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("not valid Unicode"), "{stderr}");
+}
