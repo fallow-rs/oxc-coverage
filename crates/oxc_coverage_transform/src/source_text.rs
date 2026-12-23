@@ -1,4 +1,4 @@
-//! ECMAScript line terminators.
+//! ECMAScript line terminators and whitespace.
 
 /// Find the first ECMAScript line terminator and return its byte offset and
 /// byte width. CRLF is one logical terminator spanning two bytes.
@@ -15,6 +15,14 @@ pub fn find_line_terminator(source: &str) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+/// Whether `\s` in a JavaScript regular expression matches `ch`.
+///
+/// The set differs from [`char::is_whitespace`] in two characters: it has the
+/// byte order mark U+FEFF, and it does not have U+0085.
+pub fn is_js_whitespace(ch: char) -> bool {
+    ch == '\u{feff}' || (ch != '\u{85}' && ch.is_whitespace())
 }
 
 #[cfg(test)]

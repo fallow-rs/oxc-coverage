@@ -231,7 +231,7 @@ impl PragmaMap {
         let mut cursor = offset as usize;
         while cursor < source.len() {
             let ch = source[cursor..].chars().next()?;
-            if ch.is_whitespace() {
+            if source_text::is_js_whitespace(ch) {
                 cursor += ch.len_utf8();
                 continue;
             }
@@ -297,14 +297,14 @@ impl PragmaMap {
     }
 
     fn previous_non_whitespace(source: &str, offset: u32) -> Option<char> {
-        source[..offset as usize].chars().rev().find(|ch| !ch.is_whitespace())
+        source[..offset as usize].chars().rev().find(|&ch| !source_text::is_js_whitespace(ch))
     }
 
     /// Parse a pragma comment text into an ignore type.
     ///
     /// Matches `<tool> ignore <kind>` where `<tool>` is one of `istanbul`, `v8`, `c8`,
-    /// and `<kind>` is one of `next`, `if`, `else`, `file`, `start`, or `stop`. Any ASCII whitespace run
-    /// (spaces, tabs, newlines) between tokens is accepted, matching Istanbul's behavior.
+    /// and `<kind>` is one of `next`, `if`, `else`, `file`, `start`, or `stop`. Any run of
+    /// JavaScript whitespace between tokens is accepted, as in Istanbul.
     /// As in Istanbul, `<kind>` ends at the first character that is not an
     /// ASCII letter, digit or `_`, so `next: reason` and `next-reason` are `next`.
     ///
@@ -318,10 +318,12 @@ impl PragmaMap {
     /// forms (`v8`, `c8`, `start`, `stop` and the legal-comment marker) are
     /// reported as unhandled.
     fn parse_pragma(text: &str, istanbul_compat: bool) -> Option<PragmaResult> {
-        let trimmed = text.trim();
+        let trimmed = text.trim_matches(source_text::is_js_whitespace);
         let legal_marker = trimmed.starts_with('!');
         let after_legal_marker = trimmed.strip_prefix('!').unwrap_or(trimmed);
-        let mut tokens = after_legal_marker.split_whitespace();
+        let mut tokens = after_legal_marker
+            .split(source_text::is_js_whitespace)
+            .filter(|token| !token.is_empty());
         let tool = tokens.next()?;
         if !matches!(tool, "istanbul" | "v8" | "c8") {
             return None;
