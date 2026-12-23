@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn a_map_without_files_is_not_fully_covered() {
         let out = render("{}");
-        assert!(out.contains("All files") && !out.contains("100.00"), "got: {out}");
+        assert_eq!(out.matches("    0.00 |").count(), 4, "got: {out}");
     }
 
     #[test]

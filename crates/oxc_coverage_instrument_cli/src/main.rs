@@ -54,7 +54,8 @@ const DEFAULT_GREEN_THRESHOLD: f64 = 80.0;
 /// Exit code for line coverage below `--fail-under`.
 const EXIT_COVERAGE_THRESHOLD: u8 = 2;
 
-/// Exit code for a valid coverage map that contains no files.
+/// Exit code for a valid coverage map that contains no files, or for
+/// `--fail-under` with a report that contains no files.
 const EXIT_EMPTY_COVERAGE: u8 = 3;
 
 /// Write a line to stderr. `eprintln!` panics when the reader closed the pipe,
@@ -638,6 +639,11 @@ fn render_report_stream(args: &ReportArgs, format: Format, root: &ReportNode) ->
 /// `root` is the tree that the report shows, so the gate and the report agree.
 fn apply_fail_under(root: &ReportNode, fail_under: Option<f64>) -> ExitCode {
     if let Some(floor) = fail_under {
+        // The HTML report remaps the map, and the remap can drop each file.
+        if root.children().is_empty() {
+            diagnostic!("error: the report contains no files, so --fail-under has no coverage");
+            return ExitCode::from(EXIT_EMPTY_COVERAGE);
+        }
         let actual = root.summary.lines.pct;
         if actual < floor {
             diagnostic!("coverage {actual:.2}% is below --fail-under {floor:.2}%");
