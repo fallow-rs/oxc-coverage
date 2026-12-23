@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797948411202,
+  "lastUpdate": 1797984079667,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "be38e0fb656ada69d2cbc99986b18ce0ad862fb2",
-          "message": "chore: release v0.9.1",
-          "timestamp": "2026-06-18T11:06:36+02:00",
-          "tree_id": "78d9dc6d1593f7c0e1fa47398b412074021acc5e",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/be38e0fb656ada69d2cbc99986b18ce0ad862fb2"
-        },
-        "date": 1781773802477,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86970096,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2914,6 +2885,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/64357c037d1ff3ad206365e8cbfea547fca8114c"
         },
         "date": 1797948410673,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110217240,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71436784,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 74596968,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "360823a16882aa49b874bbce0085159891b6da08",
+          "message": "test(instrument): instrument each conformance fixture once (#413)\n\nThe seven tests of a conformance fixture each instrumented the fixture and\nmost of them parsed the Istanbul reference again.\n\nStore both in one `OnceLock` per fixture. The seven tests read the shared\nvalue. The test names and the assertions stay the same.\n\nA panic in the initializer leaves a `OnceLock` empty. Each test then loads\nthe fixture again and reports the path of the missing file.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T23:56:41Z",
+          "tree_id": "a867655989163c5c94f77c0ee5d29bd55c7006d8",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/360823a16882aa49b874bbce0085159891b6da08"
+        },
+        "date": 1797984078881,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
