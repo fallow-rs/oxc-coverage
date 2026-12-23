@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798043188535,
+  "lastUpdate": 1798043892449,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "e3e9486f4882cd53eaa541d110f5fc88cb8f67a2",
-          "message": "fix(instrument): keep new API surfaces extensible",
-          "timestamp": "2026-07-21T17:15:17+02:00",
-          "tree_id": "45e51ba2bae9dade60b264abe321e4e8b2aee67f",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/e3e9486f4882cd53eaa541d110f5fc88cb8f67a2"
-        },
-        "date": 1784647311336,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92132216,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3199,6 +3170,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 112771704,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43827712,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49463896,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5b1b5d47cc2fad78e5d8c220aa821eaaddea305",
+          "message": "docs(reports): state which symlinks and paths the html reporter rejects (#468)\n\n`html::write` follows a symlink in `output_dir`. It rejects a symlink only in a\ndirectory below `output_dir`. Absolute coverage paths are valid.",
+          "timestamp": "2026-12-23T16:34:22Z",
+          "tree_id": "f3b78f41685d04e8f7c18930de6f67b97d4657cc",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/a5b1b5d47cc2fad78e5d8c220aa821eaaddea305"
+        },
+        "date": 1798043891651,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112673568,
             "unit": "bytes"
           },
           {
