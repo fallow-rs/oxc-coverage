@@ -185,6 +185,26 @@ const results = await Promise.allSettled([
     /optionalDependencies/,
   ),
   expectParityFailure(
+    'WASI cpu field enabled in the napi configuration',
+    ({ napiDir }) => {
+      const manifestPath = resolve(napiDir, 'package.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      delete manifest.napi.wasm.cpu;
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    },
+    /napi\.wasm\.cpu: expected false/,
+  ),
+  expectParityFailure(
+    'WASI manifest limited to one cpu',
+    ({ napiDir }) => {
+      const manifestPath = resolve(napiDir, 'npm/wasm32-wasi/package.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      manifest.cpu = ['wasm32'];
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    },
+    /WASI host fields: wasm32-wasi must not declare cpu/,
+  ),
+  expectParityFailure(
     'missing release target',
     ({ fixture }) => {
       const workflowPath = resolve(fixture, '.github/workflows/release-npm.yml');

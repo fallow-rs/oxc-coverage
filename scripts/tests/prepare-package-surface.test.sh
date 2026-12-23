@@ -63,6 +63,11 @@ write_fake_surface_fixture() {
     "$napi_dir/npm/wasm32-wasi-singlethreaded/package.json"
 
   while IFS= read -r file; do
+    if [ -d "$ROOT/crates/oxc_coverage_instrument_napi/$file" ]; then
+      mkdir -p "$napi_dir/$file"
+      printf 'original-root:%s\n' "$file" >"$napi_dir/$file/source"
+      continue
+    fi
     printf 'original-root:%s\n' "$file" >"$napi_dir/$file"
   done < <(node -e 'for (const file of require(process.argv[1]).files) console.log(file)' "$napi_dir/package.json")
   printf 'original-root:%s\n' 'coverage-instrument.wasm32-wasi.wasm' \
