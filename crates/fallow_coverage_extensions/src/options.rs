@@ -54,8 +54,9 @@ impl ExtensionOptions {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ExtensionError {
-    /// The wall-time sample rate is outside `(0.0, 1.0]` or below the minimum
-    /// representable stride (`1 / i32::MAX`).
+    /// The wall-time sample rate is not a finite number in `(0.0, 1.0]`, or its
+    /// stride is above `i32::MAX`. The stride is `1 / rate`, rounded to the
+    /// nearest integer.
     InvalidWallTimeSampleRate(f64),
     /// The instrumenter failed. The text of this error is the text of the
     /// inner one.

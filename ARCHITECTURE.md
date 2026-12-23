@@ -171,7 +171,9 @@ consumer that only needs the default path can depend on that one crate.
 ## Core Coverage and Extensions
 
 The workspace has two goals. The instrumenter does not reach the extensions or
-their dependencies, and its binary has no extension text.
+their dependencies, and its binary has no code of an extension. The binary does
+have the key `x_fallow_functionMap`, because its serializer writes that field of
+the data model.
 
 - **Core coverage** is the Istanbul and V8 pipeline: instrumentation, the data
   model, source-map remapping, V8 conversion, coverage merging, and the
@@ -207,8 +209,10 @@ Four rules keep the boundary.
    calls the methods of the trait. The trait has no method that selects
    counters, and no name or fact of a specific extension. The host is generic
    over the extension type, so a run without an extension has no call and no
-   branch for one. The TypeScript strip pass is not an extension: it runs before
-   the semantic pass, in `src/typescript.rs`, which one `cfg` attribute gates.
+   branch for one. The TypeScript strip pass is not an extension: it runs
+   before the instrumentation, in `src/typescript.rs`, which one `cfg` attribute
+   gates. It builds the semantic data, gives it to the transformer, and returns
+   the scoping of the stripped program.
 2. **No extension code in the transform kernel.** `oxc_coverage_transform` has
    no Cargo feature for an extension and no extension text. The kernel calls a
    `TransformHooks` value. `src/adapter.rs` implements it and passes the calls
@@ -241,8 +245,9 @@ benchmark target runs only under `cargo codspeed`. It then runs
 - It reads the normal and build dependencies from `cargo tree` for each
   feature set. No build of the instrumenter may reach
   `fallow_coverage_extensions` or `sha2`. A core build must not reach
-  `oxc_transformer`, and the default build must reach it. The extensions must
-  not add `oxc_transformer`. No instrumenter build may reach the reporter crate
+  `oxc_transformer`, and the default build must reach it. Without default
+  features, the extensions must not reach `oxc_transformer`. Their default
+  `typescript` feature adds it. No instrumenter build may reach the reporter crate
   or an `html` dependency. No reporter build may reach the instrumenter. A
   reporter build without `html` must not reach `oxc_coverage_source_maps`. A
   reporter build without `highlight` must not reach `syntect` or `two-face`. The
@@ -252,12 +257,16 @@ benchmark target runs only under `cargo codspeed`. It then runs
   another crate of the workspace.
 - It builds the `instrument` example of the instrumenter with no feature and
   with `typescript` alone, and the `extensions` example of the extensions. It
-  searches each executable for text that only one part writes. A build with a
-  part must contain the text of that part, which proves that the search can find
-  it. No build may contain the text of a part that it does not have.
+  searches each executable for text that only one part writes: the name of the
+  wall-time store (`__fallow_wall_time__`), the prefix of an identity
+  (`fallow:fn:`), and the module of the decorator helpers. A build with a part
+  must contain the text of that part, which proves that the search can find it.
+  No build may contain the text of a part that it does not have. The
+  instrumenter builds with `ast-api` have the dependency check only.
 
-The Binary Size workflow tracks the size of the CLI and of the core example.
-The core example has no TypeScript strip pass.
+The Binary Size workflow tracks the size of the CLI, of the core example, and of
+the example of the extensions. Neither example has the TypeScript strip pass, so
+the difference between them is the cost of the extensions.
 
 ## Cross-Cutting Concerns
 

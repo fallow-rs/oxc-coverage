@@ -27,8 +27,9 @@
 //!
 //! Each wrapped function checks an inline `Int32Array` countdown. Unsampled
 //! calls do not read a clock or allocate an object. Sampled calls update
-//! `globalThis.__fallow_wall_time__[path]` with monotonic totals keyed by the
-//! `fnMap` ids from `globalThis.__coverage__`:
+//! `globalThis.__fallow_wall_time__[path]` with monotonic totals. The keys are
+//! the `fnMap` ids of the coverage object, which is in the global variable that
+//! [`InstrumentOptions::coverage_variable`] selects:
 //! `{ path, hash, sampleRate, sampleEvery, f: { [id]: { samples, totalMs, selfMs, maxTotalMs, histogram } } }`.
 //!
 //! - **Total time (`totalMs`)**: measures elapsed wall time from entry to
@@ -45,7 +46,9 @@
 //! - **Skipped functions**: the extension skips generators (`function*`,
 //!   `async function*`) and pragma-ignored functions. It also skips bodies
 //!   whose top-level function declarations collide with a parameter, a `var`,
-//!   another function declaration, or a direct `eval` call.
+//!   another top-level function declaration, or a function declaration in a
+//!   nested block. It also skips a body that has a top-level function
+//!   declaration and a direct `eval` call.
 
 mod extensions;
 mod function_identity;
@@ -93,7 +96,10 @@ pub fn instrument(
 ///
 /// The wall-time wrappers and helpers have no semantic data. With
 /// [`ExtensionOptions::wall_time`], the returned scoping is thus the result of a
-/// new semantic pass, and its ids differ from the ids of `scoping`.
+/// new semantic pass. Discard each scope, symbol and reference id of the earlier
+/// scoping, also when a value is equal to a new id. For a file with an
+/// ignore-file hint, the function returns `scoping` and does not change the
+/// program.
 ///
 /// # Errors
 ///

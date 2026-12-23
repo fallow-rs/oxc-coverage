@@ -73,8 +73,9 @@ cargo test -p fallow_coverage_extensions
 A workspace command such as `cargo test --workspace` enables `typescript` and
 `ast-api`, because the extensions crate does. Only the feature matrix compiles
 the core build, the default build, and each of them with `ast-api`. It also
-proves that no build of this crate reaches the extensions, and that its binary
-has no extension text:
+proves that no build of this crate reaches the extensions. For the core build
+and the default build, it proves that the example executable has no wall-time
+helper and no identity prefix:
 
 ```sh
 ./scripts/check.sh feature-matrix

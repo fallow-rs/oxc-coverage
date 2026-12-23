@@ -145,19 +145,32 @@ The `coverage_map_json` field of `InstrumentResult` and
 `InstrumentResult`.
 
 This crate has no function identity overlay and no wall-time sampling. The
-[extension API](#extension-api) is the public way to add such a part:
+[extension API](#extension-api) is the public way to add such a part. Version
+`0.22` had both parts in each build, without a crate feature. They are now in
+[`fallow_coverage_extensions`][extensions]:
 
-| `0.22` | Now |
-|:-------|:----|
-| the `function-identity`, `wall-time` and `fallow` crate features | no feature |
-| `InstrumentOptions::function_identity_overlay` | [`fallow_coverage_extensions`][extensions]: `ExtensionOptions::function_identity_overlay` |
-| `InstrumentOptions::wall_time`, `WallTimeOptions`, `WALL_TIME_VARIABLE` | `fallow_coverage_extensions`: `ExtensionOptions::wall_time`, and the same two names |
-| `instrument(source, filename, &options)` with one of these options | `fallow_coverage_extensions::instrument(source, filename, &options, &extensions)` |
-| `InstrumentError::InvalidWallTimeSampleRate` | `fallow_coverage_extensions::ExtensionError::InvalidWallTimeSampleRate` |
+| `0.22`, in `oxc_coverage_instrument` | Now, in `fallow_coverage_extensions` |
+|:-------------------------------------|:-------------------------------------|
+| `InstrumentOptions::function_identity_overlay` | `ExtensionOptions::function_identity_overlay` |
+| `InstrumentOptions::with_function_identity_overlay` | `ExtensionOptions::with_function_identity_overlay` |
+| `InstrumentOptions::wall_time` | `ExtensionOptions::wall_time` |
+| `InstrumentOptions::with_wall_time` | `ExtensionOptions::with_wall_time` |
+| `WallTimeOptions`, `WALL_TIME_VARIABLE` | The same names |
+| `instrument(source, filename, &options)` with one of these options | `instrument(source, filename, &options, &extensions)` |
+| `instrument_program(&allocator, &mut program, scoping, source, filename, &options)` with one of these options | `instrument_program(&allocator, &mut program, scoping, source, filename, &options, &extensions)` |
+| `InstrumentError::InvalidWallTimeSampleRate` | `ExtensionError::InvalidWallTimeSampleRate` |
 
-`fallow_coverage_extensions` is not on crates.io, so depend on it from Git. The
-npm options `functionIdentityOverlay` and `wallTime` and the `--wall-time` flag
-of the command did not change.
+The features `function-identity`, `wall-time` and `fallow` existed only on the
+`main` branch after `0.22`, and in no release. Remove them from a Git dependency
+that enables one.
+
+`fallow_coverage_extensions` is not on crates.io, so depend on it from Git. Take
+`oxc_coverage_instrument` from the same Git source and revision, because the two
+crates exchange `InstrumentOptions`. Cargo treats a type from crates.io and the
+same type from Git as two different types.
+
+The npm options `functionIdentityOverlay` and `wallTime` and the `--wall-time`
+flag of the command did not change.
 
 [extensions]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md
 
@@ -249,7 +262,9 @@ assert_eq!(names, ["add"]);
 |:-------|:-----------------------|
 | `reserved_binding_suffixes` | Before it picks the name of the coverage function. The program uses none of the reserved names. |
 | `begin` | After it picked that name, before it adds a counter. |
-| `enter_function_body`, `exit_function_body`, `exit_arrow_function_expression` | For each function body, with the `fnMap` id of the function. |
+| `enter_function_body` | When it enters a function body. The argument is the `fnMap` id of the function, or `None` for a function without a counter. |
+| `exit_function_body` | When it leaves a function body, after the counters of that body are in place. |
+| `exit_arrow_function_expression` | When it leaves an arrow function, after `exit_function_body` for its body. No other function gets this call. |
 | `coverage_map` | Before it composes the map with an input source map and serializes it. |
 | `after_setup` | After it inserted the coverage setup. |
 
@@ -258,8 +273,12 @@ says what each method can change. The host is generic over the extension, so
 `instrument` and `instrument_program` have no call for one. For a file with an
 ignore-file hint, the host calls no method.
 
-An extension does not decide which counters exist. A host that needs that
-decision uses the `TransformHooks` trait of
+An extension that needs the global object calls `SetupSite::global_object` in
+`after_setup`. The documentation of that method gives the context in which the
+expression is correct.
+
+An extension must not decide which counters exist, so it must not change the
+state of the host in `TraverseCtx::state`. A host that needs that decision uses the `TransformHooks` trait of
 [`oxc_coverage_transform`](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/README.md).
 
 ### Composing the input source map eagerly

@@ -38,7 +38,8 @@ With the default `ExtensionOptions`, the code and the coverage map equal those o
 `oxc_coverage_instrument`.
 
 `ExtensionError::InvalidWallTimeSampleRate` reports a sample rate that is not a
-finite number in `(0, 1]`, or that has a stride above `i32::MAX`.
+finite number in `(0, 1]`, or that has a stride above `i32::MAX`. The stride is
+`1 / rate`, rounded to the nearest integer.
 `ExtensionError::Instrument` holds each error of the instrumenter.
 
 The `typescript` feature, a default feature, enables the feature of the same name
@@ -78,15 +79,17 @@ canonical form per project, typically a workspace-root-relative POSIX path.
 ## Wall-time sampling
 
 Set `with_wall_time(Some(WallTimeOptions::default()))` (npm: `wallTime: true` or
-`wallTime: { sampleRate: 0.01 }`) to add wall-time sampling to each function.
+`wallTime: { sampleRate: 0.01 }`) to add wall-time sampling to each eligible
+function. The list below gives the functions that the extension skips.
 
 - Unsampled calls check an inline `Int32Array` countdown. They do not read a
   clock or allocate an object.
 - Sampled calls write monotonic totals to
   `globalThis.__fallow_wall_time__[path]`. Each entry holds `{ path, hash,
   sampleRate, sampleEvery, f }`. Each `f[id]` holds `{ samples, totalMs,
-  selfMs, maxTotalMs, histogram }` under the `fnMap` id from
-  `globalThis.__coverage__`.
+  selfMs, maxTotalMs, histogram }` under the `fnMap` id of the coverage object.
+  That object is in the global coverage variable that
+  `InstrumentOptions::coverage_variable` selects, `__coverage__` by default.
 - `histogram` is an array of 16 monotonic call counts by total wall time.
   Bucket `0` counts calls below 0.25 ms. Bucket `k` counts calls in
   `[2^(k-3), 2^(k-2))` ms. Bucket `15` counts calls of 4096 ms or more.
@@ -100,13 +103,17 @@ Set `with_wall_time(Some(WallTimeOptions::default()))` (npm: `wallTime: true` or
   on custom thenables or Promise subclasses.
 - The extension skips generators (`function*`, `async function*`) and
   ignored functions. It also skips bodies whose top-level function declarations
-  collide with a parameter, a `var`, another function declaration, or a direct
-  `eval` call.
+  collide with a parameter, a `var`, another top-level function declaration, or
+  a function declaration in a nested block. It also skips a body that has a
+  top-level function declaration and a direct `eval` call.
 - An `async` function that uses `for await` or `await using` records `totalMs`
   and `0` `selfMs`.
 
 The wrappers and the helpers have no semantic data. `instrument_program` with
-wall-time sampling thus returns the scoping of a new semantic pass.
+wall-time sampling thus returns the scoping of a new semantic pass. Discard each
+scope, symbol and reference id of the earlier scoping, also when a value is
+equal to a new id. A file with an ignore-file hint is the exception: the program
+does not change, and the function returns the scoping of the caller.
 
 ## License
 
