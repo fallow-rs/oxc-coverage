@@ -503,3 +503,39 @@ fn class_member_spans_select_the_initializer_range() {
     assert_eq!(count_at(3, 9, Some(&with_key)), 7, "a computed key skips both initializer ranges");
     assert_eq!(count_at(2, 6, None), 1, "with no member spans, the first record wins");
 }
+
+/// The V8 records of Node.js 26 for a file that starts with a byte order mark.
+/// The ES module loader removes the mark before V8 compiles the file. The
+/// CommonJS loader keeps it.
+#[test]
+fn byte_order_mark_does_not_shift_the_counts() {
+    let code = "function a(){return 1}function b(){return 2}\na();a();\n";
+    let source = format!("\u{feff}{code}");
+    // The last character of `a` and the first of `b`, so that a shift of one in
+    // either direction moves one of them into the other function.
+    let character = |column: u32| Location {
+        start: Position { line: 1, column },
+        end: Position { line: 1, column: column + 1 },
+    };
+    let counts = |shift: u32, with_script: bool| {
+        let record = |start: u32, end: u32, count: u32| V8FunctionCoverage {
+            function_name: String::new(),
+            ranges: vec![V8CoverageRange { start_offset: start, end_offset: end, count }],
+            is_block_coverage: true,
+        };
+        // The mark is one column of line 1 in the coverage.
+        let mut coverage = single_statement_coverage(character(22));
+        coverage.statement_map.insert("1".to_string(), character(23));
+        coverage.s.insert("1".to_string(), 0);
+        let mut functions = vec![record(shift, 22 + shift, 2), record(22 + shift, 44 + shift, 0)];
+        if with_script {
+            functions.insert(0, record(0, utf16_len(code) + shift, 1));
+        }
+        apply_v8_coverage(&mut coverage, &source, &functions, 0, &BTreeMap::new());
+        (coverage.s["0"], coverage.s["1"])
+    };
+
+    assert_eq!(counts(0, true), (2, 0), "V8 compiled the text without the mark");
+    assert_eq!(counts(1, true), (2, 0), "V8 compiled the text with the mark");
+    assert_eq!(counts(1, false), (2, 0), "a partial report has no record of the script");
+}
