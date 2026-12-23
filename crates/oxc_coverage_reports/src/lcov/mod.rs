@@ -83,7 +83,8 @@ fn write_file_record<W: io::Write>(
 
 fn source_path(file: &FileCoverage, node: &ReportNode, root_dir: &Path) -> String {
     let raw = if file.path.is_empty() { node.relative_path.as_str() } else { file.path.as_str() };
-    relative_source_path(raw, root_dir)
+    // LCOV has no escape syntax, and a line break ends the record.
+    relative_source_path(raw, root_dir).cow_replace(&['\r', '\n'][..], "_").into_owned()
 }
 
 #[expect(
@@ -125,8 +126,9 @@ fn sanitize_fn_name(name: &str) -> String {
     }
     // Replace residual parens (asymmetric inputs like `(` alone, or names
     // containing internal parens from minified output) with `_`; lcov 2.x's
-    // genhtml treats `(` and `)` as delimiters in FN: records.
-    stripped.cow_replace(&['(', ')'][..], "_").into_owned()
+    // genhtml treats `(` and `)` as delimiters in FN: records. A line
+    // break in the name, as in `{ "a\nb"() {} }`, ends the record.
+    stripped.cow_replace(&['(', ')', '\r', '\n'][..], "_").into_owned()
 }
 
 #[expect(

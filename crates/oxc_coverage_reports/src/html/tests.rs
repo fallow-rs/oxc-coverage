@@ -59,7 +59,15 @@ mod output_safety {
     #[test]
     fn rejects_windows_parent_traversal_before_writing_assets() {
         let json = r#"{"safe/a.js":{"path":"safe/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"..\\escape\\pwn.js":{"path":"..\\escape\\pwn.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
-        assert_rejects_unsafe_report_path(json, r"..\escape\pwn.js");
+        assert_rejects_unsafe_report_path(json, "../escape/pwn.js");
+    }
+
+    #[test]
+    fn writes_pages_for_windows_paths_and_dot_segments() {
+        let json = r#"{"C:\\p\\src\\a.js":{"path":"C:\\p\\src\\a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}},"C:\\p\\.\\b.js":{"path":"C:\\p\\.\\b.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+        let dir = write_to_temp(json);
+        assert!(dir.path().join("src/a.js.html").is_file());
+        assert!(dir.path().join("b.js.html").is_file());
     }
 
     #[test]
@@ -339,12 +347,12 @@ mod markup {
             "threshold summary should expose a stable id",
         );
         assert!(
-            root_index.contains("data-threshold-pct=\"80.00\""),
+            root_index.contains("data-threshold-pct=\"80\""),
             "threshold summary should expose its threshold for JS updates",
         );
         assert!(
-            root_index.contains("data-lines-pct=\"100.00\""),
-            "summary rows should expose line pct for filter-reactive threshold counts",
+            root_index.contains("data-files=\"1\" data-files-below=\"0\""),
+            "summary rows should expose file counts for filter-reactive threshold counts",
         );
         assert!(root_index.contains("id=\"cov-filter\""), "filter input missing");
         assert!(
@@ -480,6 +488,30 @@ mod markup {
             detail.contains(&html_text(&dir.path().display().to_string())),
             "search root missing from notice:\n{detail}",
         );
+    }
+
+    #[test]
+    fn threshold_summary_counts_the_files_of_a_folder() {
+        let file = |path: &str, hits: u32| {
+            format!(
+                r#""{path}":{{"path":"{path}","statementMap":{{"0":{{"start":{{"line":1,"column":0}},"end":{{"line":1,"column":1}}}}}},"fnMap":{{}},"branchMap":{{}},"s":{{"0":{hits}}},"f":{{}},"b":{{}}}}"#
+            )
+        };
+        let entries =
+            [file("src/a.js", 1), file("src/b.js", 1), file("src/c/d.js", 0), file("lib/e.js", 1)];
+        let map = parse_coverage_map(&format!("{{{}}}", entries.join(","))).unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        // The folder `src` is at 66.66%, above the threshold. One file below it is not.
+        let options = HtmlOptions::new(62.5).unwrap();
+        write(&map, Path::new(""), dir.path(), &options).unwrap();
+        let root = fs::read_to_string(dir.path().join("index.html")).unwrap();
+        assert!(
+            root.contains("<strong>1</strong> of 4 files fall below the 62.5% coverage threshold"),
+            "got: {root}"
+        );
+        assert!(root.contains("data-total-files=\"4\" data-below-files=\"1\""), "got: {root}");
+        assert!(root.contains("data-files=\"3\" data-files-below=\"1\""), "got: {root}");
+        assert!(!root.contains("style="), "the page policy blocks style attributes: {root}");
     }
 
     #[test]

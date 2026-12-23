@@ -177,3 +177,48 @@ fn remap_skips_positions_with_unknown_line() {
     assert_eq!(blank.start.line, 0, "unknown line stays unknown");
     assert_eq!(blank.end.line, 0);
 }
+
+#[test]
+fn dot_sources_resolve_against_the_generated_file() {
+    let path_of = |generated: &str, source: &str, root: Option<&str>| {
+        let mut map = identity_three_line_map(root);
+        map["sources"] = serde_json::json!([source]);
+        let mut fc = full_shape_file_coverage(Some(map));
+        fc.path = generated.to_string();
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds").path
+    };
+    for (generated, source, root, expected) in [
+        ("/r/a/dist/i.js", "../src/i.ts", None, "/r/a/src/i.ts"),
+        ("/r/a/dist/i.js", "./i.ts", None, "/r/a/dist/i.ts"),
+        ("/r/a/dist/i.js", "i.ts", Some("../src/./x/.."), "/r/a/src/i.ts"),
+        ("/i.js", "../../src/i.ts", None, "/src/i.ts"),
+        ("dist/i.js", "../../src/i.ts", None, "../src/i.ts"),
+        ("./dist/i.js", "../../src/i.ts", None, "../src/i.ts"),
+        ("i.js", "../src/i.ts", None, "../src/i.ts"),
+        (r"C:\r\dist\i.js", "../src/i.ts", None, r"C:\r\src\i.ts"),
+        (r"C:\i.js", "../src/i.ts", None, r"C:\src\i.ts"),
+        (r"C:\r\dist\i.js", r"..\src\i.ts", None, r"C:\r\src\i.ts"),
+        (r"\\nas\share\dist\i.js", "../../i.ts", None, r"\\nas\share\i.ts"),
+        ("https://a.example/dist/i.js", "../../i.ts", None, "https://a.example/i.ts"),
+        ("file:///r/dist/i.js", "../i.ts", None, "file:///r/i.ts"),
+        ("./dist/i.js", "../src/i.ts", None, "src/i.ts"),
+        ("/r/dist/i.js", "src/i.ts", None, "src/i.ts"),
+        ("/r/dist/i.js", "webpack://p/./i.ts", None, "webpack://p/./i.ts"),
+    ] {
+        assert_eq!(path_of(generated, source, root), expected, "{generated} {source} {root:?}");
+    }
+}
+
+#[test]
+fn equal_dot_sources_of_two_directories_stay_separate_files() {
+    let mut coverage_map = BTreeMap::new();
+    for path in ["/r/a/dist/i.js", "/r/b/dist/i.js"] {
+        let mut map = identity_three_line_map(None);
+        map["sources"] = serde_json::json!(["../src/i.ts"]);
+        let mut fc = full_shape_file_coverage(Some(map));
+        fc.path = path.to_string();
+        coverage_map.insert(path.to_string(), fc);
+    }
+    let out = remap_coverage_map(&coverage_map, SourceMaps::Embedded, RemapOptions::new());
+    assert_eq!(out.keys().collect::<Vec<_>>(), ["/r/a/src/i.ts", "/r/b/src/i.ts"]);
+}

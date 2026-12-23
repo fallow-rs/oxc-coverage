@@ -4,7 +4,7 @@
 //! [`CoverageSummary`](crate::CoverageSummary) states which map sets each total.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use cow_utils::CowUtils as _;
 use oxc_coverage_types::{BranchEntry, FileCoverage};
@@ -112,11 +112,31 @@ pub fn branched_lines(file: &FileCoverage) -> BTreeMap<u32, (u32, u32)> {
 /// A path that does not sit under `root_dir` is kept verbatim (minus the
 /// separator normalisation): the reporters emit whatever the coverage map
 /// recorded rather than inventing a relative path.
+///
+/// A relative `root_dir` such as `.` starts at the working directory when `path`
+/// is absolute.
 pub fn relative_source_path(path: &str, root_dir: &Path) -> String {
     let relative = Path::new(path)
         .strip_prefix(root_dir)
-        .map_or_else(|_| path.to_owned(), |stripped| stripped.to_string_lossy().into());
+        .ok()
+        .or_else(|| Path::new(path).strip_prefix(absolute_root(root_dir)?).ok())
+        .map_or_else(|| path.to_owned(), |stripped| stripped.to_string_lossy().into());
     relative.cow_replace('\\', "/").into_owned()
+}
+
+/// `root_dir` as an absolute path without `..` segments. [`None`] for the file
+/// system root: a WebAssembly host reports it as the working directory, and it is
+/// a prefix of every path.
+fn absolute_root(root_dir: &Path) -> Option<PathBuf> {
+    let mut root = PathBuf::new();
+    for component in std::path::absolute(root_dir).ok()?.components() {
+        if component == Component::ParentDir {
+            root.pop();
+        } else {
+            root.push(component);
+        }
+    }
+    root.parent().is_some().then_some(root)
 }
 
 #[cfg(test)]
@@ -133,6 +153,20 @@ mod tests {
         let entry = &file.branch_map["0"];
         assert_eq!(aligned_branch_hits(file, "0", entry), vec![4, 0]);
         assert_eq!(branch_counts(file), (2, 1));
+    }
+
+    #[test]
+    fn a_relative_root_dir_starts_at_the_working_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let path = cwd.join("src").join("a.js");
+        let path = path.to_str().unwrap();
+        assert_eq!(relative_source_path(path, Path::new(".")), "src/a.js");
+        assert_eq!(relative_source_path(path, Path::new("lib/../src")), "a.js");
+        assert_eq!(relative_source_path(path, &cwd.join("lib/..")), "src/a.js");
+        assert_eq!(relative_source_path("src/a.js", Path::new(".")), "src/a.js");
+        let verbatim = path.cow_replace('\\', "/");
+        assert_eq!(relative_source_path(path, Path::new("lib")), verbatim);
+        assert_eq!(relative_source_path(path, Path::new("")), verbatim);
     }
 
     #[test]

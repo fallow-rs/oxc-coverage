@@ -354,7 +354,8 @@ const remapped = remapCoverageMap(coverageJson);
 ```
 
 The file path in the result comes from `sources` in the source map, so set
-`sources` (or `sourceRoot`) to the path that you want in the report. When the
+`sources` (or `sourceRoot`) to the path that you want in the report. A source that
+starts with `./` or `../` is relative to the built file. When the
 maps are separate files, read them first and pass them to
 `remapCoverageMapWithLoader(coverageJson, { [filePath]: mapJson })`. To skip
 this step, pass the source map to `instrument()` as `inputSourceMap` and set

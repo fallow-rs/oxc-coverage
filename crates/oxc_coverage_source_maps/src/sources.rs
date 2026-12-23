@@ -4,13 +4,28 @@ use std::collections::BTreeSet;
 
 use srcmap_sourcemap::SourceMap;
 
+/// Separators of a POSIX path, a URL, and a Windows path.
+const SEPARATORS: [char; 2] = ['/', '\\'];
+
 /// Whether at least one `sources` entry resolves to a coverage path.
 pub fn has_resolved_source(sm: &SourceMap) -> bool {
     sm.sources.iter().any(|source| !source.is_empty())
 }
 
-/// Coverage path for one `sources` entry, `None` when it is absent or empty.
-pub fn resolve_source_path(sm: &SourceMap, source: u32) -> Option<String> {
+/// Coverage path for one `sources` entry of the map of `generated_path`, `None`
+/// when the entry is absent or empty.
+///
+/// A path that starts with a `.` or `..` segment is relative to the directory of
+/// the generated file, as in `istanbul-lib-source-maps`. Without this step,
+/// `../src/index.ts` of two packages is one path, and the remap adds the counters
+/// of two files. Any other path stays as the map gives it.
+pub fn resolve_source_path(sm: &SourceMap, source: u32, generated_path: &str) -> Option<String> {
+    let path = join_source_root(sm, source)?;
+    let is_dot_path = matches!(path.split(SEPARATORS).next(), Some("." | ".."));
+    Some(if is_dot_path { resolve_dot_path(&path, generated_path) } else { path })
+}
+
+fn join_source_root(sm: &SourceMap, source: u32) -> Option<String> {
     let source = sm.sources.get(source as usize)?;
     if source.is_empty() {
         return None;
@@ -33,16 +48,63 @@ pub fn resolve_source_path(sm: &SourceMap, source: u32) -> Option<String> {
     }
 }
 
+/// Join `path` to the directory of `generated_path` without file system access.
+///
+/// The result has no `.` segment, and a `..` segment only at the start of a
+/// relative path. The separator is the last one of `generated_path`.
+fn resolve_dot_path(path: &str, generated_path: &str) -> String {
+    let directory_len = generated_path.rfind(SEPARATORS).map_or(0, |index| index + 1);
+    let directory = &generated_path[..directory_len];
+    let separator = if directory.ends_with('\\') { "\\" } else { "/" };
+    let (root, folders) = directory.split_at(root_len(directory));
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in folders.split(SEPARATORS).chain(path.split(SEPARATORS)) {
+        match segment {
+            "" | "." => {}
+            ".." if segments.last().is_some_and(|last| *last != "..") => {
+                segments.pop();
+            }
+            // The parent of a root is the root.
+            ".." if !root.is_empty() => {}
+            _ => segments.push(segment),
+        }
+    }
+    format!("{root}{}", segments.join(separator))
+}
+
+/// Length of the part of `directory` that `..` cannot remove: `/`, `C:\`,
+/// `\\server\share\`, or `https://host/`. It is `0` for a relative directory.
+/// `directory` is empty or ends with a separator.
+fn root_len(directory: &str) -> usize {
+    let after_segments = |start: usize, count: usize| {
+        directory[start..]
+            .match_indices(SEPARATORS)
+            .nth(count - 1)
+            .map_or(directory.len(), |(index, _)| start + index + 1)
+    };
+    if let Some(scheme_len) = directory.find("://") {
+        after_segments(scheme_len + 3, 1)
+    } else if directory.starts_with(r"\\") {
+        after_segments(2, 2)
+    } else if directory.starts_with(SEPARATORS) {
+        1
+    } else if directory.as_bytes().get(1) == Some(&b':') {
+        after_segments(2, 1)
+    } else {
+        0
+    }
+}
+
 /// The one coverage path every `sources` entry resolves to, or `None` when the
 /// map declares several distinct sources.
-pub fn sole_resolved_source_path(sm: &SourceMap) -> Option<String> {
+pub fn sole_resolved_source_path(sm: &SourceMap, generated_path: &str) -> Option<String> {
     let mut paths: BTreeSet<String> = sm
         .sources
         .iter()
         .enumerate()
         .filter_map(|(source, _)| {
             let source = u32::try_from(source).ok()?;
-            resolve_source_path(sm, source)
+            resolve_source_path(sm, source, generated_path)
         })
         .collect();
     if paths.len() != 1 {
