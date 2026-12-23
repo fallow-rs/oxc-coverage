@@ -20,6 +20,12 @@ x = /* istanbul ignore next */ (async function () {});
 x = /* istanbul ignore next */ (function* () {});
 x = /* istanbul ignore next */ (async () => a);
 
+// The last pragma before the expression replaces the pragmas before it.
+x = /* istanbul ignore next */ (/* istanbul ignore else */ (a ? b : c));
+x = /* istanbul ignore next */ (/* istanbul ignore if */ (a || b));
+x = /* istanbul ignore next */ (/* istanbul ignore if */ (function () { return a; }));
+x = /* istanbul ignore if */ (/* istanbul ignore next */ (a ? b : c));
+
 // The call or member that starts at the parenthesis owns the pragma.
 x = /* istanbul ignore next */ (function () { return a; })();
 x = /* istanbul ignore next */ (function () { return a; }).call(this);

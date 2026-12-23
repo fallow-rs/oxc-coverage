@@ -447,8 +447,16 @@ impl PragmaOwners<'_> {
             paren_starts.push(inner.span.start);
             expr = &inner.expression;
         }
-        if paren_starts.iter().any(|start| self.ignores.get(start) == Some(&IgnoreType::Next)) {
-            if generic_arrow_params_start(inner).is_some() {
+        // Istanbul reads only the last pragma that Babel attaches to a node, so
+        // the pragma nearest to the expression replaces each pragma before it.
+        let arrow_params = generic_arrow_params_start(inner);
+        let last = paren_starts
+            .iter()
+            .chain(&arrow_params)
+            .rev()
+            .find_map(|start| self.ignores.get(start));
+        if last == Some(&IgnoreType::Next) {
+            if arrow_params.is_some() {
                 self.arrow_owned.insert(inner_start);
             } else {
                 self.ignores.entry(inner_start).or_insert(IgnoreType::Next);
