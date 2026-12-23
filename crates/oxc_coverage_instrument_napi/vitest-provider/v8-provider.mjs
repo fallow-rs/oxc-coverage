@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import { OxcCoverageProvider, slash } from './base-provider.mjs';
-import { moduleSourceMap } from './source-map.mjs';
+import { linkedSourceMap, moduleSourceMap } from './source-map.mjs';
 
 const THREAD_POOLS = ['threads', 'vmThreads'];
 
@@ -87,12 +87,12 @@ export class V8Provider extends OxcCoverageProvider {
    */
   async #executedCode(path, transform) {
     const result = await transform().catch(() => null);
-    if (result?.code != null) {
-      const { code, map } = result;
-      return { code, map: moduleSourceMap(map, path) };
-    }
-    const code = await readFile(path, 'utf8').catch(() => null);
-    return code === null ? null : { code };
+    const code = result?.code ?? (await readFile(path, 'utf8').catch(() => null));
+    if (code === null) return null;
+    const map = result?.map
+      ? moduleSourceMap(result.map, path)
+      : await linkedSourceMap(code, path);
+    return { code, map };
   }
 
   #convert(path, module, convert) {

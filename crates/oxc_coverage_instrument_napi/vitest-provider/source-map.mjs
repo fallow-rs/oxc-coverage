@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const withoutQuery = (id) => id.split('?')[0];
 
@@ -48,4 +49,28 @@ export function moduleSourceMap(map, id) {
     ),
     mappings: map.mappings,
   });
+}
+
+/**
+ * The source map that the `sourceMappingURL` comment at the end of `code` names, as
+ * JSON for the native binding: a data URL, or a file relative to the script at
+ * `path`. A child process runs a build output as it is, so Vite has no source map
+ * for it. The result is undefined when the script has no usable map.
+ */
+export async function linkedSourceMap(code, path) {
+  const link = code.match(/(?:^|\n)[ \t]*\/\/[#@]\s*sourceMappingURL=(\S+)\s*$/)?.[1];
+  if (!link) return undefined;
+  try {
+    const data = link.match(/^data:application\/json[^,]*;base64,(.*)$/)?.[1];
+    if (data) return linkedMapJson(Buffer.from(data, 'base64').toString(), path);
+    const mapPath = fileURLToPath(new URL(link, pathToFileURL(path)));
+    return linkedMapJson(await readFile(mapPath, 'utf8'), mapPath);
+  } catch {
+    return undefined;
+  }
+}
+
+function linkedMapJson(json, path) {
+  const map = JSON.parse(json);
+  return map.sources.some(Boolean) ? moduleSourceMap(map, path) : undefined;
 }
