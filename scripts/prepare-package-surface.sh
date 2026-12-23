@@ -103,8 +103,12 @@ restore_manifest_files() {
     return 1
   fi
   while IFS= read -r file; do
-    # A directory in `files` is source, not a build output.
-    if [ -z "$file" ] || [ -d "$target_dir/$file" ]; then
+    if [ -z "$file" ]; then
+      continue
+    fi
+    # A directory in `files` is source, not a build output. If the snapshot has
+    # a file for this path, the build replaced it, and the removal must fail.
+    if [ -d "$target_dir/$file" ] && [ ! -f "$snapshot_dir/$file" ]; then
       continue
     fi
     if ! rm -f "$target_dir/$file"; then

@@ -195,9 +195,9 @@ const platformPackages = new Set(platformPackageNames);
 checkSet('platform manifests', expectedPackages, platformPackages);
 
 // npm skips an optional dependency whose `cpu` or `os` does not match the host.
-// browser.js and the Node.js WASI fallback import the WASI packages on each
-// host. `napi pre-publish` adds `cpu: ["wasm32"]` to the threaded manifest
-// unless `napi.wasm.cpu` is false.
+// browser.js imports one of the two WASI packages, and the Node.js loader
+// imports the threaded package, on any host. `napi pre-publish` adds
+// `cpu: ["wasm32"]` to the threaded manifest unless `napi.wasm.cpu` is false.
 if (rootManifest.napi?.wasm?.cpu !== false) {
   contractErrors.push('napi.wasm.cpu: expected false');
 }
