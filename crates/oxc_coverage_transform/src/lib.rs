@@ -138,7 +138,7 @@ pub use setup::{CoverageJson, SetupInputs, insert_coverage_setup};
 
 /// State carried through the traverse for coverage instrumentation.
 pub struct CoverageState {
-    /// Pragma map for istanbul/v8 ignore directives.
+    /// Pragma map for istanbul/v8/c8 ignore directives.
     pub pragmas: PragmaMap,
 }
 

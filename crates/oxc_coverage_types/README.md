@@ -16,7 +16,9 @@ no conversion step.
 ## Key Features
 
 - `FileCoverage` with the `statementMap`, `fnMap`, `branchMap`, `s`, `f`, `b`,
-  and `bT` fields, serializing to Istanbul's exact field set and ordering.
+  and `bT` fields under their Istanbul names. `bT`, `inputSourceMap`, and the
+  `x_fallow_functionMap` extension are optional. The JSON omits each one that
+  has no value.
 - `FnEntry`, `BranchEntry`, `Location`, and `Position` as the shared span
   vocabulary: 1-based line, 0-based UTF-16 column.
 - `UnhandledPragma` for coverage pragma comments that were recognized but not

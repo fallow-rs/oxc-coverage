@@ -66,8 +66,8 @@
 //! map on the coverage map for downstream composition.
 //!
 //! The resulting [`FileCoverage`] (and the `coverageData` literal baked into
-//! the instrumented code's preamble, hence the runtime coverage variable)
-//! carries original-source positions, is re-keyed by the original source
+//! the coverage setup of the instrumented code, hence the runtime coverage
+//! variable) carries original-source positions, is re-keyed by the original source
 //! `path`, and has no `inputSourceMap` field. A subsequent [`remap_coverage`]
 //! / `remapCoverageMap` on the result is a no-op. This trades the
 //! per-collection remap round-trip (instrument, then walk every entry through
@@ -98,9 +98,9 @@
 //! TypeScript-strip pass on the parsed AST before coverage instrumentation.
 //! Set it when passing raw TypeScript that has not been pre-transformed by
 //! Babel / tsc / esbuild. The output is instrumented JavaScript whose
-//! `statementMap` / `branchMap` positions reference the original TypeScript
-//! byte offsets, because surviving AST nodes retain their `Span` through the
-//! strip pass. **If it is left off and raw TypeScript is passed, the output
+//! `statementMap` / `branchMap` positions are lines and UTF-16 columns of the
+//! original TypeScript source, because surviving AST nodes retain their `Span`
+//! through the strip pass. **If it is left off and raw TypeScript is passed, the output
 //! contains TypeScript syntax and is not executable as JavaScript** (no error
 //! is returned). JSX is preserved verbatim on `.tsx` files: the codegen pass
 //! emits it unchanged.

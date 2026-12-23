@@ -23,7 +23,7 @@
 //! | Function | Input | Result |
 //! |:---------|:------|:-------|
 //! | [`remap_coverage`] | one file | one original file, or `None` |
-//! | [`remap_coverage_to_map`] | one file | every original file of its map, or `None` |
+//! | [`remap_coverage_to_map`] | one file | each original file with surviving coverage, or `None` |
 //! | [`remap_coverage_map`] | a `coverage-final.json` shaped map | a map keyed by original path |
 //!
 //! Each function takes a [`SourceMaps`] value, which selects where the remap
@@ -44,9 +44,9 @@
 //!
 //! Surviving positions resolve through istanbul's `getMapping` range
 //! semantics: starts resolve with greatest-lower-bound, ends resolve to the
-//! next original segment or the end of the original line, matching
-//! `istanbul-lib-source-maps`'s `createSourceMapStore().transformCoverage`
-//! byte-for-byte.
+//! next original segment or the end of the original line, as in
+//! `istanbul-lib-source-maps`'s `createSourceMapStore().transformCoverage`. A
+//! test of the npm package compares the spans of both for single-source maps.
 //!
 //! ## Files
 //!

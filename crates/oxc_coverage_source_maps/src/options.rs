@@ -51,6 +51,10 @@ impl RemapOptions {
 /// Where a remap finds the source map of a file.
 ///
 /// The variants differ in which map wins for a file that has more than one.
+///
+/// The type is not `Send` and not `Sync`, whichever variant it holds, because
+/// [`SourceMaps::Loader`] holds a `dyn Fn` without these bounds. A caller with
+/// worker threads builds the value inside each worker.
 #[derive(Clone, Copy, Default)]
 #[non_exhaustive]
 pub enum SourceMaps<'a> {

@@ -17,7 +17,7 @@ Three functions cover both modes. The function selects the shape of the result:
 | Function | Input | Result |
 |:---------|:------|:-------|
 | `remap_coverage` | one `FileCoverage` | one original file, or `None` |
-| `remap_coverage_to_map` | one `FileCoverage` | every original file of its map, or `None` |
+| `remap_coverage_to_map` | one `FileCoverage` | each original file with surviving coverage, or `None` |
 | `remap_coverage_map` | a `coverage-final.json` shaped map | a map keyed by original path |
 
 Each function takes a `SourceMaps` value, which selects where the remap finds
@@ -31,6 +31,17 @@ the source map of a file:
 
 A store entry that did not parse gives no source map. The remap does not use the
 embedded map in that case.
+
+`SourceMaps` is not `Send` and not `Sync`, whichever variant it holds. A caller
+with worker threads builds the value inside each worker.
+
+`remap_coverage_to_map` returns `None` only when there is no usable source map.
+When no coverage survives, it returns an empty map. `remap_coverage_map` then has
+no entry for that file.
+
+`remap_coverage_map` keeps an entry without a usable source map under its key. It
+sets `FileCoverage.path` to that key, and removes orphan counters and function
+identities without a function.
 
 Mode A, remap at report time: use `SourceMaps::Embedded`. When the map sits next
 to the instrumented file on disk rather than embedded, use `SourceMaps::Loader`.
@@ -71,7 +82,8 @@ let remapped = remap_coverage(&fc, SourceMaps::Store(&store), RemapOptions::new(
   addition.
 - Istanbul `getMapping` range semantics. Starts resolve by greatest lower bound,
   ends resolve to the next original segment or to the end of the original line.
-  This matches `createSourceMapStore().transformCoverage` byte for byte. An
+  A test of the npm package compares the statement, function, and branch spans
+  with `createSourceMapStore().transformCoverage` for single-source maps. An
   exclusive end that lands between source-map segments therefore widens to the
   full token instead of truncating backwards, and a sub-segment span such as a
   one-character arrow declaration widens to its enclosing span. Line numbers and
