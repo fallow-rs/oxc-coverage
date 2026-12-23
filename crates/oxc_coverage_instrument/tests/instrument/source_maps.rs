@@ -9,6 +9,8 @@ use oxc_coverage_instrument::{
     RemapOptions, SourceMapStore, SourceMaps, instrument, remap_coverage, remap_coverage_map,
 };
 
+use crate::common::eval_in_node_worker;
+
 /// An input source map that the instrumenter composes into the coverage map.
 fn composed_input(json: impl Into<String>) -> InputSourceMap {
     InputSourceMap::new(json)
@@ -748,6 +750,38 @@ fn assert_no_dangling_branch_counters(result: &oxc_coverage_instrument::Instrume
     let dangling: Vec<_> =
         counter_ids_in_code(&result.code, 'b').difference(&branch_ids).copied().collect();
     assert!(dangling.is_empty(), "dangling branch counters in code: {dangling:?}");
+}
+
+/// The input map can map a statement in an `if` arm and not map the `if`. The
+/// arm then has no branch counter, and so no block that takes the statement
+/// counter.
+#[test]
+fn compose_keeps_the_statement_counter_in_an_if_arm_with_no_branch_counter() {
+    // Only `run()` and `stop()` map to the original source.
+    let intermediate = "if (ready)\n  run();\nelse label:\n  stop();\n";
+    let input_sm = r#"{"version":3,"sources":["app.ts"],"sourcesContent":["run();\nstop();\n"],"mappings":";EAAA,M;;EACA,O","names":[]}"#;
+    let result = instrument(
+        intermediate,
+        "intermediate.js",
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm))),
+    )
+    .unwrap();
+
+    assert!(result.coverage_map.branch_map.is_empty(), "the `if` has no original location");
+    let statements: BTreeSet<usize> =
+        result.coverage_map.statement_map.keys().map(|id| id.parse().unwrap()).collect();
+    assert_eq!(statements.len(), 2, "`run()` and `stop()`");
+    assert_eq!(counter_ids_in_code(&result.code, 's'), statements, "{}", result.code);
+
+    for (ready, hits) in [(true, r#"{"0":1,"1":0}"#), (false, r#"{"0":0,"1":1}"#)] {
+        let evaluated = eval_in_node_worker(&format!(
+            "const ready = {ready}, run = () => {{}}, stop = () => {{}};\n{}\n\
+             console.log(JSON.stringify(Object.values(__coverage__)[0].s));",
+            result.code,
+        ));
+        assert!(evaluated.ok, "{}", evaluated.stderr);
+        assert_eq!(evaluated.stdout.trim(), hits, "ready = {ready}");
+    }
 }
 
 #[test]

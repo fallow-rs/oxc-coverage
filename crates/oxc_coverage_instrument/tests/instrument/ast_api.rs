@@ -11,8 +11,8 @@ use oxc_ast::ast::{BindingIdentifier, IdentifierReference, Program};
 use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_coverage_instrument::{
-    CompatProfile, InstrumentError, InstrumentOptions, InstrumentProgramResult, instrument,
-    instrument_program,
+    CompatProfile, InputMapCoverage, InputSourceMap, InstrumentError, InstrumentOptions,
+    InstrumentProgramResult, RangeEnds, instrument, instrument_program,
 };
 use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilder};
@@ -537,6 +537,29 @@ fn a_wrapped_statement_has_the_scoping_of_a_new_semantic_pass() {
     ] {
         let allocator = Allocator::default();
         let (program, result) = instrument_as_host(&allocator, source, "wrapped.js", &options);
+        let maintained = semantic_facts(&program, &result.scoping);
+        let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
+        assert_eq!(maintained, semantic_facts(&program, &rebuilt), "{source}");
+    }
+}
+
+/// The input map maps only the arm, so the arm has a statement counter and no
+/// branch counter. The arm then moves into a block after the traversal.
+#[test]
+fn an_if_arm_with_no_branch_counter_has_the_scoping_of_a_new_semantic_pass() {
+    for (source, mappings) in [("if (a)\nb && c();", ";AACA,S"), ("if (a)\neval('x');", ";AACA,U")]
+    {
+        let map = format!(
+            r#"{{"version":3,"sources":["a.ts"],"sourcesContent":[{source:?}],"mappings":"{mappings}","names":[]}}"#,
+        );
+        let options =
+            InstrumentOptions::default()
+                .with_input_source_map(Some(InputSourceMap::new(map).with_coverage(
+                    InputMapCoverage::Compose { range_ends: RangeEnds::default() },
+                )));
+        let allocator = Allocator::default();
+        let (program, result) = instrument_as_host(&allocator, source, "wrapped.js", &options);
+        assert_eq!(result.coverage_map.statement_map.len(), 1, "{source}");
         let maintained = semantic_facts(&program, &result.scoping);
         let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
         assert_eq!(maintained, semantic_facts(&program, &rebuilt), "{source}");

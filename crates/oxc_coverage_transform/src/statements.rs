@@ -215,13 +215,18 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
     }
 
-    /// Wrap a loop or `with` body that is not a block in a block that holds
-    /// its pending counters. `parent` is the scope of the loop or `with`
-    /// statement when it has one. `None` is the current scope of the
+    /// Wrap a loop body, a `with` body or an `if` arm that is not a block in a
+    /// block that holds its pending counters. `parent` is the scope of the loop
+    /// or `with` statement when it has one. `None` is the current scope of the
     /// traversal.
+    ///
+    /// `owner_start` is the start of the statement that holds `body`. A host
+    /// can give both the same start. The pending counter at that start can
+    /// then be the one of the owner, so it stays before the owner.
     pub(super) fn inject_pending_counters_into_statement_child(
         &mut self,
         body: &mut Statement<'arena>,
+        owner_start: u32,
         parent: Option<ScopeId>,
         ctx: &mut TraverseCtx<'arena, CoverageState>,
     ) {
@@ -230,7 +235,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
 
         let span = body.span();
-        if is_synthetic_span(span) {
+        if is_synthetic_span(span) || span.start == owner_start {
             return;
         }
 
