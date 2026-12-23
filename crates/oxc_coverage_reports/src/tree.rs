@@ -47,6 +47,12 @@ impl ReportNode {
         matches!(self.kind, NodeKind::File { .. })
     }
 
+    /// `true` for the root of a map without files. Its totals are zero because
+    /// nothing was measured, so its percentages are not known.
+    pub(crate) fn has_no_files(&self) -> bool {
+        self.is_folder() && self.children().is_empty()
+    }
+
     /// Child nodes, or an empty slice for a file node.
     pub fn children(&self) -> &[ReportNode] {
         match &self.kind {

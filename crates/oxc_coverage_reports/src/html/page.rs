@@ -86,11 +86,15 @@ pub(super) fn render_summary_header(input: SummaryHeaderInput<'_>) -> String {
         ("Functions", summary.functions),
         ("Lines", summary.lines),
     ] {
-        let class = pct_class(m.pct, threshold);
+        let (class, value) = if node.has_no_files() {
+            (String::new(), "Unknown%".to_owned())
+        } else {
+            (format!(" kpi-cell--{}", pct_class(m.pct, threshold)), format!("{:.2}%", m.pct))
+        };
         let _ = writeln!(
             out,
-            "        <li class=\"kpi-cell kpi-cell--{class}\"><span class=\"kpi-cell__label\">[ {label} ]</span><span class=\"kpi-cell__value\">{:.2}%</span><span class=\"kpi-cell__sub\">{}/{}</span></li>",
-            m.pct, m.covered, m.total
+            "        <li class=\"kpi-cell{class}\"><span class=\"kpi-cell__label\">[ {label} ]</span><span class=\"kpi-cell__value\">{value}</span><span class=\"kpi-cell__sub\">{}/{}</span></li>",
+            m.covered, m.total
         );
     }
     out.push_str("      </ul>\n");

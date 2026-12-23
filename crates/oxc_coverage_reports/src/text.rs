@@ -17,6 +17,8 @@
 //! Uncovered line numbers are emitted for file rows when there are gaps; they
 //! are collapsed into ranges (`1-3`, `7`, `10-12`).
 //!
+//! For a map without files, each percentage is `0.00`: istanbul-reports writes `0`.
+//!
 //! ANSI colour codes are omitted so the output is byte-stable for snapshot
 //! tests and safe to pipe.
 
@@ -26,7 +28,7 @@ use std::io;
 
 use oxc_coverage_types::FileCoverage;
 
-use crate::{ReportNode, Visitor, walk};
+use crate::{Metric, ReportNode, Visitor, walk};
 
 const FILE_COL: usize = 50;
 const PCT_COL: usize = 8;
@@ -102,14 +104,15 @@ fn write_row<W: io::Write>(
     let display = format!("{indent}{name}");
     let truncated = truncate(&display, FILE_COL);
     let s = &node.summary;
+    let pct = |metric: &Metric| format_pct(if node.has_no_files() { 0.0 } else { metric.pct });
     let uncov = uncovered.unwrap_or("");
     writeln!(
         out,
         "{truncated:<file_w$}{sep}{stmts:>pct_w$}{sep}{branches:>pct_w$}{sep}{funcs:>pct_w$}{sep}{lines:>pct_w$}{sep} {uncov}",
-        stmts = format_pct(s.statements.pct),
-        branches = format_pct(s.branches.pct),
-        funcs = format_pct(s.functions.pct),
-        lines = format_pct(s.lines.pct),
+        stmts = pct(&s.statements),
+        branches = pct(&s.branches),
+        funcs = pct(&s.functions),
+        lines = pct(&s.lines),
         file_w = FILE_COL,
         pct_w = PCT_COL,
         sep = SEP,
@@ -191,6 +194,12 @@ mod tests {
         let mut buf = Vec::new();
         write(&root, &mut buf).unwrap();
         String::from_utf8(buf).unwrap()
+    }
+
+    #[test]
+    fn a_map_without_files_is_not_fully_covered() {
+        let out = render("{}");
+        assert!(out.contains("All files") && !out.contains("100.00"), "got: {out}");
     }
 
     #[test]

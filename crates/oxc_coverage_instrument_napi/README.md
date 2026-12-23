@@ -135,7 +135,8 @@ default reporters of Vitest, only `json` does not come from that package.
 
 The native `lcovonly` writes `anonymous_0` for `(anonymous_0)`, and `-` for a
 branch in code that never ran. The native `json-summary` has no `branchesTrue`
-entry.
+entry. For a report without files, the native `cobertura` writes `1.0000` for the
+rates, not `NaN`.
 
 `native-html` writes the HTML report of this package. Its source view has no
 syntax colors.
