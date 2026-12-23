@@ -45,9 +45,17 @@ oxc-coverage-instrument --coverage-map -- -app.js
 Without `--compat`, the default profile records more branches and function names.
 
 `--strip-typescript` removes types, interfaces, and other TypeScript syntax.
-Without it, the output of a TypeScript file is TypeScript. Types and interfaces
-have no coverage entries, so their removal does not change the coverage map. An
-`enum` or a `namespace` becomes JavaScript code that has its own entries.
+Without it, the output of a TypeScript file is TypeScript. The flag can change
+the coverage map:
+
+- Interfaces, type aliases, and type annotations have no coverage entries, with
+  or without the flag.
+- The span of an entry can become shorter where the flag removes syntax inside
+  an expression: `as`, `satisfies`, or a non-null `!`. For example, the statement
+  span of `const x = 1 as number` covers `1 as number` without the flag and `1`
+  with it.
+- An `enum`, or a `namespace` with runtime code, becomes JavaScript code that has
+  its own entries.
 
 `--wall-time` and `--wall-time-sample-rate <r>` are the Fallow extension. They add
 per-function wall-time sampling to the output.

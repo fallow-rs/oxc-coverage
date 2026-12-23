@@ -189,7 +189,7 @@ fn compat_flag_selects_the_istanbul_profile_and_rejects_other_names() {
 }
 
 #[test]
-fn strip_typescript_flag_removes_types_and_keeps_the_coverage_map() {
+fn strip_typescript_flag_removes_type_declarations_and_annotations() {
     let src = write_temp(
         "strip.ts",
         "interface Point { x: number }\nexport const getX = (point: Point): number => point.x ?? 0;\n",
@@ -206,7 +206,8 @@ fn strip_typescript_flag_removes_types_and_keeps_the_coverage_map() {
     assert!(!stripped.contains("interface"), "got: {stripped}");
     assert!(!stripped.contains(": Point") && !stripped.contains(": number"), "got: {stripped}");
 
-    // A type has no coverage entry, and positions refer to the TypeScript input.
+    // The input has no TypeScript syntax inside an expression and no `enum` or
+    // `namespace`, so the flag does not change its coverage map.
     assert_eq!(run(&["--strip-typescript", "--coverage-map"]), run(&["--coverage-map"]));
 }
 
