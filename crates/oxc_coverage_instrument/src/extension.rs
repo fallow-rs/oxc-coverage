@@ -6,9 +6,12 @@
 //! for one.
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ArrowFunctionExpression, FunctionBody, Program};
-use oxc_coverage_transform::CoverageState;
+use oxc_ast::ast::{ArrowFunctionExpression, Expression, FunctionBody, Program};
+use oxc_coverage_transform::{
+    CoverageState, global_object_expression, program_declares_global_this,
+};
 use oxc_coverage_types::FileCoverage;
+use oxc_semantic::Scoping;
 use oxc_traverse::TraverseCtx;
 
 /// One extension of one instrumentation run.
@@ -37,6 +40,13 @@ use oxc_traverse::TraverseCtx;
 /// each scope, symbol and reference of the nodes through the
 /// [`TraverseCtx`], or it returns `true` from [`Self::after_setup`].
 ///
+/// # Host state
+///
+/// The extension must not change `ctx.state` of the [`TraverseCtx`]. That state
+/// belongs to the host, which reads it for each later node. For example, a new
+/// ignore range in `ctx.state.pragmas` removes counters from code that the
+/// traverse did not visit yet. The host does not check this rule.
+///
 /// # Source maps
 ///
 /// Give each new node an empty span. The printer then writes no source-map
@@ -47,8 +57,11 @@ pub trait InstrumentExtension<'a> {
     ///
     /// The host picks a coverage function name for which the program uses none
     /// of the resulting names. The extension can then declare them at any
-    /// place in the program. The suffixes `_bt`, `_oc` and `_temp` belong to
-    /// the coverage setup.
+    /// place in the program.
+    ///
+    /// The empty suffix, `_bt`, `_oc` and `_temp` belong to the coverage setup.
+    /// The extension must not return one of these four. The host panics for the
+    /// empty suffix, because it gives the name of the coverage function itself.
     #[inline]
     fn reserved_binding_suffixes(&self) -> &'static [&'static str] {
         &[]
@@ -87,6 +100,9 @@ pub trait InstrumentExtension<'a> {
     /// concise body does not return its expression yet, and the host still
     /// reads the last statement. Change the body of an arrow in
     /// [`Self::exit_arrow_function_expression`].
+    ///
+    /// The extension must not change `ctx.state`, because the host reads that
+    /// state to select the counters of each later node.
     #[inline]
     fn exit_function_body(
         &mut self,
@@ -102,6 +118,9 @@ pub trait InstrumentExtension<'a> {
     ///
     /// The extension can add, move and wrap statements of the body, and it must
     /// keep each counter, as in [`Self::exit_function_body`].
+    ///
+    /// The extension must not change `ctx.state`, because the host reads that
+    /// state to select the counters of each later node.
     #[inline]
     fn exit_arrow_function_expression(
         &mut self,
@@ -197,11 +216,58 @@ pub struct SetupSite<'s> {
     /// The name of the coverage function, as in
     /// [`TransformSite::coverage_function`].
     ///
-    /// The setup declares it as a function in `program.body`. The initializer
-    /// of the variable `coverage` in that function is an expression that gives
-    /// the global object. It reads no name that the program makes unusable, so
-    /// an extension that needs the global object can use a copy of it.
+    /// The setup declares it as a function in `program.body`. The statements of
+    /// that function are not part of this API. An extension that needs the
+    /// global object calls [`Self::global_object`].
     pub coverage_function: &'s str,
     /// A number that is higher than each function id of the run.
     pub function_count: usize,
+    /// The semantic data of the program with the setup.
+    pub(crate) scoping: &'s Scoping,
+}
+
+#[cfg_attr(
+    not(feature = "ast-api"),
+    expect(dead_code, reason = "only an extension calls the methods")
+)]
+impl SetupSite<'_> {
+    /// Build an expression that gives the global object of the host. It is the
+    /// expression that the coverage setup uses, and it reads no name that the
+    /// program makes unusable.
+    ///
+    /// The expression is correct only in this context:
+    ///
+    /// - It is in the body of an ordinary function, and the code calls that
+    ///   function without a receiver:
+    ///   `var g = (function () { return <expression>; })();`.
+    /// - That call runs at [`Self::index`], before the first statement of the
+    ///   source. A later statement can give a new value to a name that the
+    ///   expression reads. Keep the result in a variable for later use.
+    /// - No function around the expression declares `globalThis`, `global`,
+    ///   `self`, or the name of the coverage function.
+    ///
+    /// The expression can read `this`. It is thus wrong at the top level of a
+    /// CommonJS file, where `this` is `module.exports`. It is also wrong in an
+    /// arrow function or a method. A module is strict code, where `this` is
+    /// `undefined` in such a function. The expression then uses its next
+    /// operand.
+    ///
+    /// The identifiers of the expression have no semantic data. Return `true`
+    /// from [`InstrumentExtension::after_setup`] when you add it to the
+    /// program.
+    #[must_use]
+    pub fn global_object<'a>(&self, allocator: &'a Allocator) -> Expression<'a> {
+        global_object_expression(allocator, self.scoping, self.coverage_function)
+    }
+
+    /// `true` when the program declares `globalThis` at run time.
+    ///
+    /// Code of the extension must then not read that name. The name can be in
+    /// its temporal dead zone, or have a value of the program. Use the result
+    /// of [`Self::global_object`] as the global object. A TypeScript `declare`
+    /// statement does not count.
+    #[must_use]
+    pub fn program_declares_global_this(&self) -> bool {
+        program_declares_global_this(self.scoping)
+    }
 }

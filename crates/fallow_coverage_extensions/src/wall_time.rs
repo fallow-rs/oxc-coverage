@@ -82,8 +82,9 @@ impl WallTimeOptions {
     /// # Errors
     ///
     /// Returns [`ExtensionError::InvalidWallTimeSampleRate`] when
-    /// `sample_rate` is not finite, outside `(0.0, 1.0]`, or smaller than
-    /// `1 / i32::MAX`.
+    /// `sample_rate` is not finite, is outside `(0.0, 1.0]`, or has a stride
+    /// above `i32::MAX`. The stride is `1 / sample_rate`, rounded to the nearest
+    /// integer.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -1214,8 +1215,8 @@ struct WallTimeHelperInputs<'a> {
 /// clears every span, because a helper node has no position in the source of
 /// the program and must get no source-map segment.
 ///
-/// The helpers find the global object with a copy of the expression that the
-/// setup uses. That expression reads no name that the program makes unusable.
+/// The helpers get the global object from [`SetupSite::global_object`]. The
+/// text reads it only in an ordinary function that it calls without a receiver.
 ///
 /// The function registers no scope, symbol or reference for the helpers.
 fn insert_wall_time_helpers<'a>(
@@ -1226,8 +1227,8 @@ fn insert_wall_time_helpers<'a>(
     if inputs.site.function_count == 0 {
         return;
     }
-    let global = setup_global_object(program, inputs.site.coverage_function).clone_in(allocator);
-    let clock = if program_declares_global_this(&global) {
+    let global = inputs.site.global_object(allocator);
+    let clock = if inputs.site.program_declares_global_this() {
         ClockSource::GlobalObject
     } else {
         ClockSource::GlobalThis
@@ -1269,51 +1270,6 @@ impl<'a> VisitMut<'a> for GlobalObjectWriter<'a, '_> {
         } else {
             walk_mut::walk_expression(self, it);
         }
-    }
-}
-
-/// The initializer of `var coverage` in the coverage function: the expression
-/// that gives the global object.
-///
-/// # Panics
-///
-/// Panics when `program` has no coverage setup.
-fn setup_global_object<'p, 'a>(program: &'p Program<'a>, cov_fn_name: &str) -> &'p Expression<'a> {
-    program
-        .body
-        .iter()
-        .find_map(|statement| match statement {
-            Statement::FunctionDeclaration(function)
-                if function.id.as_ref().is_some_and(|id| id.name == cov_fn_name) =>
-            {
-                function.body.as_ref()
-            }
-            _ => None,
-        })
-        .and_then(|body| {
-            body.statements.iter().find_map(|statement| match statement {
-                Statement::VariableDeclaration(declaration) => declaration
-                    .declarations
-                    .iter()
-                    .find(|declarator| {
-                        declarator.id.get_identifier_name().is_some_and(|name| name == "coverage")
-                    })
-                    .and_then(|declarator| declarator.init.as_ref()),
-                _ => None,
-            })
-        })
-        .expect("the coverage setup declares `var coverage`")
-}
-
-/// True when the program declares `globalThis` at run time. Only then does the
-/// setup read `this` before `global` and `self`, with a `||`.
-fn program_declares_global_this(global: &Expression<'_>) -> bool {
-    match global {
-        Expression::LogicalExpression(_) => true,
-        Expression::ConditionalExpression(chain) => {
-            matches!(chain.alternate, Expression::LogicalExpression(_))
-        }
-        _ => false,
     }
 }
 

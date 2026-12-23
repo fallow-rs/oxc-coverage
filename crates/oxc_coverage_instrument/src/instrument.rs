@@ -722,8 +722,9 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
 
     let lines = LineIndex::new(source);
     let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
-    let bindings =
-        CoverageBindings::resolve(filename, &scoping, extension.reserved_binding_suffixes());
+    let suffixes = extension.reserved_binding_suffixes();
+    assert!(!suffixes.contains(&""), "an extension cannot reserve the empty suffix");
+    let bindings = CoverageBindings::resolve(filename, &scoping, suffixes);
     extension.begin(allocator, &TransformSite { coverage_function: bindings.coverage_function() });
     let eager_remapper =
         prepared_input_source_map.filter(|_| composed_range_ends(options).is_some());
@@ -786,6 +787,7 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
             coverage_hash: &coverage_hash,
             coverage_function: bindings.coverage_function(),
             function_count: transform_fn_count.max(coverage_map.fn_map.len()),
+            scoping: &scoping,
         },
     );
     if scoping_is_stale && host_owns_scoping {

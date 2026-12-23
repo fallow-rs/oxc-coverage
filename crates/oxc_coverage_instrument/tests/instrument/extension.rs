@@ -2,9 +2,11 @@
 //! what the arguments say, and what the host does with the result.
 
 use std::cell::RefCell;
+use std::process::Command;
 
 use oxc_allocator::{Allocator, Vec as ArenaVec};
 use oxc_ast::ast::{ArrowFunctionExpression, Expression, FunctionBody, Program, Statement};
+use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_coverage_instrument::{
     CoverageMapFacts, FileCoverage, InputMapCoverage, InputSourceMap, InstrumentExtension,
     InstrumentOptions, InstrumentProgramResult, RangeEnds, SetupSite, TransformSite, instrument,
@@ -262,4 +264,123 @@ fn an_extension_can_add_bindings_without_semantic_data() {
         "{printed}\nconsole.log(run(), {default_name}_1_calls.count, {default_name}_1().f[0]);"
     ));
     assert_eq!(run.stdout.trim(), "mine 3 3", "{}\n{printed}", run.stderr);
+}
+
+/// Reads the global object in the documented context, and keeps it in a
+/// binding with the suffix `_host`.
+struct GlobalReader<'l>(&'l mut Option<bool>);
+
+impl<'a> InstrumentExtension<'a> for GlobalReader<'_> {
+    fn reserved_binding_suffixes(&self) -> &'static [&'static str] {
+        &["_host"]
+    }
+
+    fn after_setup(
+        &mut self,
+        allocator: &'a Allocator,
+        program: &mut Program<'a>,
+        site: &SetupSite<'_>,
+    ) -> bool {
+        *self.0 = Some(site.program_declares_global_this());
+        let helper = format!(
+            "var {}_host = (function () {{ return PLACEHOLDER; }})();",
+            site.coverage_function
+        );
+        let mut parsed =
+            Parser::new(allocator, allocator.alloc_str(&helper), SourceType::cjs()).parse();
+        PlaceholderWriter(Some(site.global_object(allocator))).visit_program(&mut parsed.program);
+        program.body.insert(site.index, parsed.program.body.pop().expect("one statement"));
+        true
+    }
+}
+
+struct PlaceholderWriter<'a>(Option<Expression<'a>>);
+
+impl<'a> VisitMut<'a> for PlaceholderWriter<'a> {
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        if it.is_specific_id("PLACEHOLDER") {
+            *it = self.0.take().expect("the helper has one placeholder");
+        } else {
+            walk_mut::walk_expression(self, it);
+        }
+    }
+}
+
+/// Run `code` in its own process, as the kind of file that `filename` shows: a
+/// CommonJS file, a module, or a script in a new global scope.
+fn run_as_file(code: &str, filename: &str) -> String {
+    let mut node = Command::new("node");
+    match filename.rsplit_once('.').expect("extension").1 {
+        "cjs" => node.args([
+            "--input-type=commonjs",
+            "--eval",
+            "new (require('node:module'))('probe')._compile(process.argv[1], 'probe.cjs');",
+            code,
+        ]),
+        "mjs" => node.args(["--input-type=module", "--eval", code]),
+        _ => node.args([
+            "--input-type=commonjs",
+            "--eval",
+            "require('node:vm').runInNewContext(process.argv[1], { console });",
+            code,
+        ]),
+    };
+    let output = node.output().expect("node must be available");
+    assert!(output.status.success(), "{}\n{code}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).expect("UTF-8 output").trim().to_string()
+}
+
+/// The top-level `this` of a CommonJS file is not the global object, and a
+/// program can declare each name that the expression reads.
+#[test]
+fn the_site_gives_the_global_object_in_its_documented_context() {
+    let cases = [
+        ("plain.cjs", "", false),
+        ("plain.mjs", "", false),
+        ("plain.js", "", false),
+        ("lexical.cjs", "const globalThis = 0;", true),
+        ("lexical.mjs", "const globalThis = 0;", true),
+        ("every-name.cjs", "const globalThis = 0, global = 1, self = 2;", true),
+        ("every-name.mjs", "const globalThis = 0, global = 1, self = 2;", true),
+        ("var.cjs", "var globalThis = 42;", true),
+        ("var.mjs", "var globalThis = 42;", true),
+        ("var.js", "var globalThis = 42;", true),
+    ];
+    for (filename, declaration, declares_global_this) in cases {
+        let host = format!("{}_host", coverage_function(filename));
+        let source =
+            format!("{declaration}\nfunction f() {{ return 1; }}\nf();\nconsole.log('done');");
+        let mut fact = None;
+        let code = instrument_with(
+            &Allocator::default(),
+            &source,
+            filename,
+            &InstrumentOptions::default(),
+            GlobalReader(&mut fact),
+        )
+        .expect("instrument source")
+        .code;
+        assert_eq!(fact, Some(declares_global_this), "{filename}");
+
+        // An indirect `eval` runs as a script, where `this` is the global
+        // object.
+        let probe = format!("{code}\nconsole.log({host} === (0, eval)('this'));");
+        assert_eq!(run_as_file(&probe, filename), "done\ntrue", "{filename}\n{code}");
+    }
+}
+
+/// Reserves the name of the coverage function itself.
+struct EmptySuffix;
+
+impl InstrumentExtension<'_> for EmptySuffix {
+    fn reserved_binding_suffixes(&self) -> &'static [&'static str] {
+        &[""]
+    }
+}
+
+#[test]
+#[should_panic(expected = "an extension cannot reserve the empty suffix")]
+fn the_host_rejects_the_empty_suffix() {
+    let options = InstrumentOptions::default();
+    drop(instrument_with(&Allocator::default(), "", "empty.js", &options, EmptySuffix));
 }

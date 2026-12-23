@@ -54,7 +54,7 @@ use oxc_syntax::{
     },
     reference::{Reference, ReferenceFlags},
     scope::{ScopeFlags, ScopeId},
-    symbol::SymbolFlags,
+    symbol::{SymbolFlags, SymbolId},
 };
 
 use super::bindings::{Binding, SetupBindings};
@@ -148,6 +148,56 @@ pub fn insert_coverage_setup<'a>(
     inserted
 }
 
+/// Build an expression that gives the global object of the host. The coverage
+/// setup uses the same expression.
+///
+/// Use it for generated code that runs next to the setup and needs the global
+/// object. `scoping` describes the program, and `coverage_function` is the name
+/// of its coverage function.
+///
+/// The expression is correct only in this context:
+///
+/// - It is in the body of an ordinary function, and the code calls that
+///   function without a receiver: `(function () { return <expression>; })()`.
+///   An arrow function is not sufficient. The expression can read `this`. At
+///   the top level of a CommonJS file, `this` is `module.exports`.
+/// - It runs after the setup and before the first statement of the source. The
+///   program can give a new value to a name that the expression reads. Keep
+///   the result in a variable for later use.
+/// - No scope between the expression and the root scope declares `globalThis`,
+///   `global`, `self`, or the name of the coverage function.
+///
+/// Sloppy code and strict code can both use it. When the program declares
+/// `globalThis`, a content security policy without `unsafe-eval` can reject the
+/// last fallback, as it does for the setup.
+///
+/// The identifiers have no reference id, and `scoping` does not change. A host
+/// that needs semantic data for them registers the references, or builds new
+/// semantic data.
+pub fn global_object_expression<'a>(
+    allocator: &'a Allocator,
+    scoping: &Scoping,
+    coverage_function: &str,
+) -> Expression<'a> {
+    let nodes = Nodes { ast: AstBuilder::new(allocator) };
+    global_object(&nodes, GlobalShadows::of_program(scoping), |name| {
+        let name = match name {
+            RootName::CoverageFunction => allocator.alloc_str(coverage_function),
+            RootName::Global(name) => name,
+        };
+        Expression::new_identifier(SPAN, Ident::from(name), &nodes.ast)
+    })
+}
+
+/// True when the program declares `globalThis` at run time.
+///
+/// Generated code can then not use that name for the global object: the name
+/// can be in its temporal dead zone, or have a value of the program. A
+/// TypeScript `declare` statement has no effect at run time and does not count.
+pub fn program_declares_global_this(scoping: &Scoping) -> bool {
+    Shadow::of_root_name(scoping, "globalThis") != Shadow::None
+}
+
 /// Bytes that `template_raw` tests in one step.
 const ESCAPE_SCAN_CHUNK: usize = 64;
 
@@ -237,6 +287,117 @@ impl Shadow {
             Self::Var
         }
     }
+
+    /// How the program shadows the global `name` at run time. One symbol can
+    /// have several declarations, so each one is tested.
+    fn of_root_name(scoping: &Scoping, name: &'static str) -> Self {
+        let Some(symbol) = root_value(scoping, name) else {
+            return Self::None;
+        };
+        match scoping.symbol_redeclarations(symbol) {
+            [] => Self::of_declaration(scoping.symbol_flags(symbol)),
+            declarations => declarations
+                .iter()
+                .map(|declaration| Self::of_declaration(declaration.flags))
+                .max()
+                .unwrap_or(Self::None),
+        }
+    }
+}
+
+/// The root binding of the program with the name `name`, if it is a value.
+fn root_value(scoping: &Scoping, name: &'static str) -> Option<SymbolId> {
+    scoping
+        .get_root_binding(Ident::from(name))
+        .filter(|&symbol| scoping.symbol_flags(symbol).can_be_referenced_by_value())
+}
+
+/// A name that [`global_object`] reads.
+#[derive(Debug, Clone, Copy)]
+enum RootName {
+    CoverageFunction,
+    Global(&'static str),
+}
+
+/// How the program shadows each name that can give the global object.
+#[derive(Debug, Clone, Copy)]
+struct GlobalShadows {
+    global_this: Shadow,
+    global: Shadow,
+    self_: Shadow,
+}
+
+impl GlobalShadows {
+    fn of_program(scoping: &Scoping) -> Self {
+        Self {
+            global_this: Shadow::of_root_name(scoping, "globalThis"),
+            global: Shadow::of_root_name(scoping, "global"),
+            self_: Shadow::of_root_name(scoping, "self"),
+        }
+    }
+}
+
+/// `typeof globalThis !== "undefined" ? globalThis : ...`, then `global`, then
+/// `self`, then `this`.
+///
+/// The chain has no name with a [`Shadow::Value`] declaration. It keeps a name
+/// with only `var` declarations. In a script, the `var` has the value of the
+/// host until its initializer runs. In a module or a function wrapper it is
+/// `undefined`, and `typeof` selects the next operand.
+///
+/// When the program declares `globalThis` at run time, the operand after
+/// `globalThis` is `this || (<global, then self>)`. The `this` of sloppy code
+/// is the global object, and a property named `global` can be another object.
+/// The last operand is then `cov_fn.constructor("return this")()`, which a
+/// content security policy without `unsafe-eval` rejects. That call runs only
+/// when all of these conditions are true:
+///
+/// - The program declares `globalThis`, and the chain does not keep it or it is
+///   `undefined`.
+/// - The setup is strict code, as in a module, so `this` is `undefined`.
+/// - `global` and `self` are each left out of the chain or `undefined`.
+///
+/// `read` builds an identifier that reads the name.
+fn global_object<'a>(
+    n: &Nodes<'a>,
+    shadows: GlobalShadows,
+    mut read: impl FnMut(RootName) -> Expression<'a>,
+) -> Expression<'a> {
+    let this = Expression::new_this_expression(SPAN, &n.ast);
+    let named = [("global", shadows.global), ("self", shadows.self_)];
+    let rest = if shadows.global_this == Shadow::None {
+        first_defined(n, &named, this, &mut read)
+    } else {
+        let function_constructor = n.member(read(RootName::CoverageFunction), "constructor");
+        let global_getter = n.call(function_constructor, [n.string("return this")]);
+        let last = n.call(global_getter, []);
+        let named = first_defined(n, &named, last, &mut read);
+        n.logical(this, LogicalOperator::Or, named)
+    };
+    first_defined(n, &[("globalThis", shadows.global_this)], rest, &mut read)
+}
+
+/// `typeof <name> !== "undefined" ? <name> : ...` for each name in order, then
+/// `otherwise`. A name with a [`Shadow::Value`] declaration is left out.
+fn first_defined<'a>(
+    n: &Nodes<'a>,
+    names: &[(&'static str, Shadow)],
+    otherwise: Expression<'a>,
+    read: &mut impl FnMut(RootName) -> Expression<'a>,
+) -> Expression<'a> {
+    let mut selected = otherwise;
+    for &(name, shadow) in names.iter().rev() {
+        if shadow == Shadow::Value {
+            continue;
+        }
+        let operand = read(RootName::Global(name));
+        let type_of =
+            Expression::new_unary_expression(SPAN, UnaryOperator::Typeof, operand, &n.ast);
+        let defined = n.binary(type_of, BinaryOperator::StrictInequality, n.string("undefined"));
+        let value = read(RootName::Global(name));
+        selected = Expression::new_conditional_expression(SPAN, defined, value, selected, &n.ast);
+    }
+    selected
 }
 
 struct SetupBuilder<'a, 's> {
@@ -269,7 +430,11 @@ impl<'a, 's> SetupBuilder<'a, 's> {
         body.push(n.var(path, Some(n.string(inputs.path))));
         body.push(n.var(hash, Some(n.string(inputs.hash))));
         body.push(n.var(gcv, Some(n.string(inputs.coverage_variable))));
-        let global = self.global_object(function, scope);
+        let shadows = GlobalShadows::of_program(self.scoping);
+        let global = global_object(n, shadows, |name| match name {
+            RootName::CoverageFunction => self.read(function, scope),
+            RootName::Global(name) => self.global(name, scope),
+        });
         body.push(n.var(coverage, Some(global)));
 
         body.push(n.var(data, Some(self.coverage_data(inputs.coverage_json, coverage, scope))));
@@ -364,67 +529,6 @@ impl<'a, 's> SetupBuilder<'a, 's> {
             self.global("JSON", scope)
         };
         n.call(n.member(json_object, "parse"), [n.template(json)])
-    }
-
-    /// `typeof globalThis !== "undefined" ? globalThis : ...`, then `global`,
-    /// then `self`, then `this`.
-    ///
-    /// The chain has no name with a [`Shadow::Value`] declaration. It keeps a
-    /// name with only `var` declarations. In a script, the `var` has the value
-    /// of the host until its initializer runs. In a module or a function
-    /// wrapper it is `undefined`, and `typeof` selects the next operand.
-    ///
-    /// When the program declares `globalThis` at run time, the operand after
-    /// `globalThis` is `this || (<global, then self>)`. The `this` of sloppy
-    /// code is the global object, and a property named `global` can be another
-    /// object. The last operand is then `cov_fn.constructor("return this")()`,
-    /// which a content security policy without `unsafe-eval` rejects. That call
-    /// runs only when all of these conditions are true:
-    ///
-    /// - The program declares `globalThis`, and the chain does not keep it or it
-    ///   is `undefined`.
-    /// - The setup is strict code, as in a module, so `this` is `undefined`.
-    /// - `global` and `self` are each left out of the chain or `undefined`.
-    fn global_object(&mut self, function: Binding<'a>, scope: ScopeId) -> Expression<'a> {
-        let n = self.nodes;
-        let this = Expression::new_this_expression(SPAN, &n.ast);
-        let rest = if self.shadow("globalThis") == Shadow::None {
-            self.first_defined(&["global", "self"], this, scope)
-        } else {
-            let function_constructor = n.member(self.read(function, scope), "constructor");
-            let global_getter = n.call(function_constructor, [n.string("return this")]);
-            let last = n.call(global_getter, []);
-            let named = self.first_defined(&["global", "self"], last, scope);
-            n.logical(this, LogicalOperator::Or, named)
-        };
-        self.first_defined(&["globalThis"], rest, scope)
-    }
-
-    /// `typeof <name> !== "undefined" ? <name> : ...` for each name in order,
-    /// then `otherwise`. A name with a [`Shadow::Value`] declaration is left
-    /// out.
-    fn first_defined(
-        &mut self,
-        names: &[&'static str],
-        otherwise: Expression<'a>,
-        scope: ScopeId,
-    ) -> Expression<'a> {
-        let n = self.nodes;
-        let mut selected = otherwise;
-        for &name in names.iter().rev() {
-            if self.shadow(name) == Shadow::Value {
-                continue;
-            }
-            let operand = self.global(name, scope);
-            let type_of =
-                Expression::new_unary_expression(SPAN, UnaryOperator::Typeof, operand, &n.ast);
-            let defined =
-                n.binary(type_of, BinaryOperator::StrictInequality, n.string("undefined"));
-            let value = self.global(name, scope);
-            selected =
-                Expression::new_conditional_expression(SPAN, defined, value, selected, &n.ast);
-        }
-        selected
     }
 
     /// The `Object` constructor of the host: `Object`, or `({}).constructor`
@@ -663,26 +767,11 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     /// The root binding of the program with the name `name`, if it is a value.
     /// A setup function declares no binding with the name of a global it reads.
     fn program_binding(&self, name: &'static str) -> Option<Binding<'a>> {
-        self.scoping
-            .get_root_binding(Ident::from(name))
-            .filter(|&symbol| self.scoping.symbol_flags(symbol).can_be_referenced_by_value())
-            .map(|symbol| Binding { name, symbol })
+        root_value(self.scoping, name).map(|symbol| Binding { name, symbol })
     }
 
-    /// How the program shadows the global `name` at run time. One symbol can
-    /// have several declarations, so each one is tested.
     fn shadow(&self, name: &'static str) -> Shadow {
-        let Some(Binding { symbol, .. }) = self.program_binding(name) else {
-            return Shadow::None;
-        };
-        match self.scoping.symbol_redeclarations(symbol) {
-            [] => Shadow::of_declaration(self.scoping.symbol_flags(symbol)),
-            declarations => declarations
-                .iter()
-                .map(|declaration| Shadow::of_declaration(declaration.flags))
-                .max()
-                .unwrap_or(Shadow::None),
-        }
+        Shadow::of_root_name(self.scoping, name)
     }
 
     /// Read a global such as `Object`. The reference resolves to a binding of
@@ -691,10 +780,10 @@ impl<'a, 's> SetupBuilder<'a, 's> {
     /// TypeScript `declare` statement: the setup does not read a name that
     /// another declaration shadows.
     fn global(&mut self, name: &'static str, scope: ScopeId) -> Expression<'a> {
-        let n = self.nodes;
         if let Some(binding) = self.program_binding(name) {
             return self.read(binding, scope);
         }
+        let n = self.nodes;
         let reference = self.scoping.create_reference(Reference::new(
             NodeId::DUMMY,
             scope,

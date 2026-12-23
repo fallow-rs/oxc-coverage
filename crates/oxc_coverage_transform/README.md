@@ -129,6 +129,15 @@ let code = Codegen::new().with_scoping(Some(scoping)).build(&program).code;
 assert!(code.contains(&format!("++{}().f[0]", bindings.coverage_function())));
 ```
 
+### Global object
+
+A host can add code of its own that needs the global object. The program can
+declare `globalThis`, `global` or `self`, so that code must not read these names
+directly. `global_object_expression` builds the expression that the setup uses,
+without semantic data. Its documentation gives the context in which the
+expression is correct. `program_declares_global_this` tells the host that its
+code cannot use the name `globalThis`.
+
 ### Coverage data
 
 A counter increments a number that the coverage data already contains. The JSON
