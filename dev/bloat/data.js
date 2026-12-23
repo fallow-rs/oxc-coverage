@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798048638566,
+  "lastUpdate": 1798048901453,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "4218578c6e5e31cfa577d0d760376b1e5eafe8db",
-          "message": "chore: release v0.13.0",
-          "timestamp": "2026-09-26T07:44:19+02:00",
-          "tree_id": "6858f590db38ca08585edc16139f4732c3b72d24",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/4218578c6e5e31cfa577d0d760376b1e5eafe8db"
-        },
-        "date": 1790401700325,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92419600,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3269,6 +3240,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 115167488,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45094256,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 50668392,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "44f0216b583287862a7b3f9b6ed87a4e8ca2dabc",
+          "message": "fix(napi): give each function of a file its own name in the providers (#482)\n\n* fix(napi): give each function of a file its own name in the providers\n\nThe providers for Vitest did not rename functions with the same name in\none file. An LCOV report finds the count of a function by its name, so\n`lcov.info` had two records with one name and different counts.\n\n`@vitest/istanbul-lib-coverage` renames the second function to `name_2`\nwhen it merges the coverage of two workers. `ast-v8-to-istanbul` always\ndoes it. The collector adds counters without that merge, so it now does\nthe rename itself.\n\n`oxc_coverage_types` exports `rename_conflicting_functions` for this.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(napi): rename the functions of each V8 script before the merge\n\n`ast-v8-to-istanbul` gives the functions of one script unique names, and the\nmerge of two scripts does it again. The V8 provider renamed only after the\nmerge, so the suffixes were different.\n\nIn Istanbul mode, an ignored function no longer takes a name. The rename ran\nbefore the collector removed the ignored functions.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T17:58:19Z",
+          "tree_id": "587ea4dcb95e6692a9ad0a2f1b22879b24bcb7a9",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/44f0216b583287862a7b3f9b6ed87a4e8ca2dabc"
+        },
+        "date": 1798048900549,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 115167496,
             "unit": "bytes"
           },
           {
