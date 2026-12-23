@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798044975520,
+  "lastUpdate": 1798045237714,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "3b218d664923cf644638aff0662daca3cad94cbd",
-          "message": "chore(deps): batch the open dependency updates (#202)\n\nactions/setup-node 7.0.0, codeql upload-sarif 4.37.3, CodSpeedHQ/action 4.18.5, and @napi-rs/cli 3.7.4 with a regenerated lockfile; full cargo gate, zizmor, and the napi suite green locally.\n\nCloses #200\nCloses #198\nCloses #190\nCloses #188",
-          "timestamp": "2026-08-04T16:37:22+02:00",
-          "tree_id": "fd44d6767901f8b5945fb5532f28594ff5c568a8",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/3b218d664923cf644638aff0662daca3cad94cbd"
-        },
-        "date": 1785856435953,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92904296,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3229,6 +3200,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 50662144,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0f8be01d2b2a6bd185784e422bedfb5446e17dac",
+          "message": "fix(transform): count a statement in an if arm that has no branch counter (#459)\n\n* fix(transform): count a statement in an if arm that has no branch counter\n\nWith `composeInputSourceMap`, the instrumenter drops the branch counter of an\n`if` arm that has no original location. That counter also puts the arm in a\nblock. A statement in the arm, such as `run()` in `if (ready) run();`, can\nstill have an original location. The coverage map then had the statement, but\nthe code had no counter, so the report showed a statement that never ran.\n\nThe transform now wraps such an arm on exit, as it does for a loop body.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(transform): keep the counter of a statement out of its body\n\nA host can give the body of an `if` or a loop the start of the statement that\nholds it. The body then took the pending counter of that statement. The\ncounter now stays before the statement.\n\nThe tests also check the hits of each arm and the scoping of an arm that moves\ninto a block after the traversal.\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-23T17:56:23+01:00",
+          "tree_id": "93abc9fdfd7554b0cf08d2d2eba37ae5ff460be7",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/0f8be01d2b2a6bd185784e422bedfb5446e17dac"
+        },
+        "date": 1798045236798,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 114359736,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45089360,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 50661360,
             "unit": "bytes"
           }
         ]
