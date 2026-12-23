@@ -27,18 +27,20 @@ to pull in SWC or Babel.
 | Branches | `if`/`else`, ternary, `switch`, `&&`/`\|\|`/`??`, `??=`/`\|\|=`/`&&=`, default arguments, optional-chain links |
 | Pragmas | `istanbul`, `v8`, and `c8` `ignore next/if/else/file/start/stop` |
 
-On top of instrumentation, the crate re-exports the rest of the suite:
-`remap_coverage`, `remap_coverage_to_map`, and `remap_coverage_map` from
-`oxc_coverage_source_maps`, `v8_to_istanbul` from the V8 converter, and
-`FileCoverage`, `Location`, `Position`, and `parse_coverage_map` from
-`oxc_coverage_types`. A consumer on the default path therefore needs one
-dependency.
+On top of instrumentation, the crate re-exports `remap_coverage`,
+`remap_coverage_to_map`, and `remap_coverage_map` from
+`oxc_coverage_source_maps`, and `FileCoverage`, `Location`, `Position`, and
+`parse_coverage_map` from `oxc_coverage_types`. Its `v8_to_istanbul` function
+calls the V8 converter of `oxc_coverage_v8`. The reporters are in
+`oxc_coverage_reports`, which this crate does not re-export. A consumer on the
+default path therefore needs one dependency.
 
 ## Architecture
 
 Instrumentation is a single `oxc_traverse` pass over the parsed AST, run after
 `SemanticBuilder` has produced the scope tree. The visitor assigns ids, records
-each `Location` in the coverage map, and injects the counter expression; codegen
+byte spans, and injects the counter expressions. The crate converts the spans to
+the `Location` entries of the coverage map and adds the coverage setup. Codegen
 then emits the rewritten AST and a source map from the instrumented output back
 to the input. When an `inputSourceMap` is supplied it is composed with the
 codegen map, so downstream remappers resolve positions to the original source.
@@ -231,10 +233,10 @@ coordinate past the end of the original file.
 The composed result therefore keeps the same surviving entries at the same
 original-source positions as instrument-without-compose followed by
 `remap_coverage` with `RemapOptions::new().with_drop_unmapped(true)`, and the
-two are byte-identical when nothing drops. When entries do drop, eager
-composition and the map-level remap APIs renumber the surviving ids contiguously,
-while the single-file `remap_coverage` preserves original ids including gaps. Istanbul treats the two shapes as equivalent, because it merges
-entries by location.
+two are equal when nothing drops. When entries do drop, eager composition and
+the map-level remap APIs renumber the surviving ids contiguously, while the
+single-file `remap_coverage` preserves original ids including gaps. Istanbul
+treats the two shapes as equivalent, because it merges entries by location.
 
 Some input maps cannot compose. The coverage map then keeps the path and the
 positions of the input code, and the instrumenter returns no error:
@@ -271,12 +273,14 @@ fields for display and same-line disambiguation, but are excluded from the hash
 so producers observing the same function at different positional fidelity agree
 on the id.
 
-This is not part of Istanbul. Standard consumers ignore `x_`-prefixed fields, so
-with the option off the output stays byte-identical to what nyc, Vitest, Jest,
-and Codecov expect. When an `inputSourceMap` is consumed the overlay still
-references pre-remap positions, so a consumer that remaps downstream must
-recompute identity against the post-remap positions. The remap pipeline does not
-rewrite the overlay.
+This is not part of Istanbul. Standard consumers ignore `x_`-prefixed fields,
+and with the option off the coverage map has no overlay. When an
+`inputSourceMap` is consumed the overlay still references pre-remap positions,
+so a consumer that remaps downstream must recompute identity against the
+post-remap positions. The remap does not change an identity. It keys the overlay
+by the ids of the remapped `fnMap` and removes the identities of dropped
+functions. When merged functions have different identities, it removes the
+overlay of that file.
 
 The path enters the hash verbatim from the `filename` argument. `./app.js`,
 `app.js`, and `/abs/repo/app.js` all hash differently, so callers that need
@@ -290,12 +294,14 @@ covering every branch type, function form, Unicode columns, pragma boundaries,
 hashbangs, directive prologues, binding collisions, class fields, stripped
 TypeScript, and edge cases. The corpus lives in `tests/conformance/`. The suite
 asserts that statement, function, and branch counts match exactly, that branch
-types and per-branch location counts match, that the JSON field set matches, and
-that the instrumented output re-parses as valid JavaScript.
+types and per-branch location counts match, that the JSON has the required
+Istanbul fields, and that the instrumented output re-parses as valid JavaScript.
 
-CI also runs a blocking byte-for-byte diff over the same corpus under the strict
-Istanbul profile, without divergence filters. That catches span-level and
-counter-shape drift which count-only tests miss.
+CI also compares the coverage maps of both tools over the same corpus under the
+strict Istanbul profile, without divergence filters. The `path`, location, name,
+type, and initial counter fields must be equal. The check catches span-level and
+counter-shape drift which count-only tests miss. It does not compare the
+instrumented code.
 
 All `start.column` and `end.column` values in `statementMap`, `fnMap`,
 `branchMap`, and `unhandledPragmas` are UTF-16 code units (JavaScript string
@@ -373,7 +379,7 @@ For class and object methods with a non-computed key, the whole key is the
 declaration span. `istanbul-lib-instrument` marks only the first character of
 the method, which can be a decorator or a modifier, so
 `class C { static bar() {} }` gives `bar` here and `s` there. A computed key
-keeps the one-character marker. The byte-diff check accepts a key span only
+keeps the one-character marker. The default-profile check accepts a key span only
 between that marker and the body. It still pins the line, the body `loc`, and
 every non-method declaration span.
 
@@ -401,10 +407,10 @@ that walk `branchMap` by shape pick the entries up automatically; reporters
 that hard-code the Istanbul type names need to learn the label.
 
 Set `with_track_optional_chain(false)` to opt out. Optional chains are then left
-native, with no `_oc` helper and no `optional-chain` branches, which matches
-`istanbul-lib-instrument` byte for byte on `?.` and removes the per-operand
-helper call in optional-chain-dense code. Statement, function, and other branch
-coverage are unaffected. Defaults to `true`.
+native, with no `_oc` helper and no `optional-chain` branches.
+`istanbul-lib-instrument` also records no branch for `?.`. The option removes
+the per-operand helper call in optional-chain-dense code. Statement, function,
+and other branch coverage are unaffected. Defaults to `true`.
 
 The strict Istanbul profile always leaves optional chains native.
 
@@ -432,7 +438,7 @@ function expression both take precedence; this only replaces the
 `(anonymous_N)` fallback. Because the name comes from the callee rather than a
 running counter, it is stable across rebuilds, where the `(anonymous_N)` index
 renumbers whenever an unrelated function is added. Defaults to `false`, so
-default output stays byte-identical to what Istanbul consumers expect.
+default output keeps the `(anonymous_N)` name of Istanbul for these callbacks.
 
 ### 7. Anonymous class-field values lose inferred runtime names
 

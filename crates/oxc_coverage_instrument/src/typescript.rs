@@ -78,7 +78,7 @@ pub enum DecoratorMode {
     /// The transformer emits ES module imports from
     /// `@oxc-project/runtime/helpers/*` at the top of the file; consumers
     /// must install `@oxc-project/runtime` (or provide an equivalent
-    /// shim). See the README for details and troubleshooting.
+    /// shim).
     Experimental,
     /// Lower experimental decorators AND emit TypeScript-style decorator
     /// metadata (`design:type`, `design:paramtypes`, `design:returntype`)

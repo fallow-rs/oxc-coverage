@@ -717,7 +717,7 @@ fn compose_input_source_map_keeps_entries_deferred_drop_keeps() {
         "eager compose keeps the col-0 statement whose line maps at col 2"
     );
 
-    // The eager result is byte-identical to the deferred drop path, so
+    // The eager result equals the result of the deferred drop path, so
     // `remapCoverageMap` on it is a no-op for this shape.
     assert_eq!(
         serde_json::to_value(&eager.coverage_map).unwrap(),

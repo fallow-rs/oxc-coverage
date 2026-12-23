@@ -4,7 +4,6 @@ version = "0.4.6"
 authors.workspace = true
 edition.workspace = true
 description = "Coverage summaries, report tree and reporters (text, text-summary, json-summary, lcov, cobertura, html) for the oxc-coverage suite (port of istanbul-lib-report and istanbul-reports)"
-homepage.workspace = true
 include = ["/README.md", "/src"]
 keywords.workspace = true
 license.workspace = true

@@ -756,8 +756,8 @@ jobs:
         run: npm run typecheck
 
   native-vs-wasm-parity:
-    # Byte-for-byte parity between the native binding and each WASM variant
-    # napi bindings on every conformance fixture. The existing `istanbul-diff`
+    # Coverage-map parity between the native binding and each WASM variant on
+    # every `.js` conformance fixture. The existing `istanbul-diff`
     # job only runs the native binding; this job catches the case where a
     # future change subtly diverges WASM output from native (e.g. a
     # cfg(target_arch = "wasm32") branch that affects coverage shape).
@@ -908,7 +908,7 @@ jobs:
     # Secret-free Workers acceptance smoke for the single-threaded wasm target.
     # The job builds the local wasm32-wasip1 artifact, creates a local optional
     # package from that artifact, bundles with Wrangler, then runs the Worker in
-    # local workerd and compares its FileCoverage byte-for-byte with native.
+    # local workerd and checks that its parsed FileCoverage equals the native one.
     name: Cloudflare Workers example
     runs-on: ubuntu-26.04
     timeout-minutes: 20

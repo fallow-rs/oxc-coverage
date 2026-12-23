@@ -57,8 +57,11 @@ pub fn remap_coverage(
     apply_source_map_single_result(coverage, &sm, options)
 }
 
-/// Remap one `FileCoverage` into every original source represented by its
-/// mappings. Returns `None` only when no usable source map is available.
+/// Remap one `FileCoverage` into the original sources of its source map.
+///
+/// The result holds only the sources with surviving coverage. When no coverage
+/// survives, the result is `Some` of an empty map. The result is `None` only
+/// when no usable source map is available.
 ///
 /// Unlike [`remap_coverage`], this API can represent a true multi-source
 /// result. Each returned file has contiguous metadata ids, aligned counters,
@@ -75,9 +78,11 @@ pub fn remap_coverage_to_map(
 
 /// Remap every `FileCoverage` in a coverage map.
 ///
-/// An entry without a usable source map stays under its original key, and only
-/// its orphan counters are dropped. Every other entry is rewritten and re-keyed
-/// by its resolved original source path. The lookup in `source_maps` uses
+/// An entry without a usable source map stays under its original key. Its
+/// `FileCoverage.path` becomes that key, and its orphan counters and its function
+/// identities without a function are removed. Every other entry is rewritten and
+/// re-keyed by its resolved original source paths. Such an entry has no output
+/// when none of its coverage survives. The lookup in `source_maps` uses
 /// `FileCoverage.path`, not the key of the coverage map.
 ///
 /// Entries that fan into the same original path merge by remapped location.

@@ -506,7 +506,8 @@ other packages are JavaScript ports of the Istanbul packages. This project
 replaces all of them with Rust code behind a native or WebAssembly binding.
 
 The instrumenter is checked against `istanbul-lib-instrument` on a shared
-fixture corpus, by count and byte for byte. This repository was previously
+fixture corpus. The Rust tests compare the counts, and a CI check compares the
+coverage-map fields under the strict profile. This repository was previously
 named `oxc-coverage-instrument`; that name now belongs to the npm package, the
 instrumenter crate, and the CLI binary.
 
@@ -648,7 +649,7 @@ node scripts/replacement-benchmarks.mjs --runs=15
 ## Compatibility
 
 - Rust 1.97 or newer, 2024 edition
-- Oxc 0.155.x
+- Oxc 0.158.x
 - Istanbul `coverage-final.json` v3 or newer
 - Node.js 18 or newer, through napi-rs
 

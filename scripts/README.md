@@ -6,7 +6,7 @@ prints the check profiles.
 | Script | Purpose |
 |:-------|:--------|
 | `scripts/check.sh` | Dispatcher for every local verification profile. |
-| `scripts/istanbul-diff.mjs` | Strict byte diff plus the default-profile documented-delta gate. |
+| `scripts/istanbul-diff.mjs` | Strict-profile comparison of the coverage-map fields, plus the default-profile documented-delta gate. |
 | `scripts/istanbul-upstream-specs.mjs` | Runtime cases taken from upstream Istanbul specs. |
 | `scripts/real-world-output.mjs` | Runtime behaviour and counter placement on production-like sources. |
 | `scripts/real-world-parity.mjs` | Strict-profile entry parity and default-profile count parity over the benchmark corpus. |
@@ -22,8 +22,14 @@ prints the check profiles.
 | `scripts/replacement-benchmarks.mjs` | Timing of each coverage stage against the Istanbul package it replaces and its Vitest fork. |
 | `scripts/generate-types-merge-fixtures.mjs` | Regenerates the `oxc_coverage_types` merge fixtures from `@vitest/istanbul-lib-coverage`; `--check` fails on drift. |
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
+| `scripts/check-self-test.sh` | Regression tests of the `check.sh` dispatcher. |
 | `scripts/check-version-sync.sh` | Internal version pins and release-workflow coverage. |
 | `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that core coverage, the TypeScript strip pass, and the Fallow extensions do not reach each other, and that the transform kernel uses its Oxc crates only. |
 | `scripts/sync-npm-versions.sh` | Version sync across the npm and platform manifests. |
 | `scripts/pack-local-package.mjs` | Packs the npm package with the locally built native binary, so a project can install the code of a branch. |
 | `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |
+| `scripts/npm-pack-surface-check.mjs` | File list and metadata check of the npm package and its platform packages. |
+| `scripts/force-local-wasm-artifacts.mjs` | Removes installed WASI package binaries, so a test loads the locally built one. |
+| `scripts/prepare-local-wasm-package.mjs` | Writes a local WASI package from the built artifact into an install root. |
+| `scripts/wasm-instrument-smoke.mjs` | Instruments one generated fixture through the binding that loads. |
+| `scripts/wasm-size-check.mjs` | Maximum Brotli size of a WebAssembly binary. |

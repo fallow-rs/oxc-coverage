@@ -80,7 +80,8 @@ pub struct FileCoverage {
     /// as `fn_map`; ignored by standard Istanbul consumers because the field
     /// name is prefixed with `x_`. Present only when the instrumenter was
     /// invoked with `InstrumentOptions::function_identity_overlay = true`.
-    /// See the "Function identity overlay" section of the workspace README.
+    /// See the "Function identity overlay" section of the
+    /// `oxc_coverage_instrument` README.
     #[serde(rename = "x_fallow_functionMap", default, skip_serializing_if = "Option::is_none")]
     pub x_fallow_function_map: Option<BTreeMap<String, FunctionIdentity>>,
 }
@@ -161,8 +162,8 @@ impl FileCoverage {
 ///
 /// Positions in `decl` / `loc` follow the same source as `FnEntry` in
 /// `fn_map` (original TS when the TypeScript strip pass runs; instrumented JS
-/// otherwise). The remap pipeline carries overlay entries through unchanged,
-/// so consumers that remap through `inputSourceMap` must recompute identity
+/// otherwise). The remap does not change the content of an overlay entry, so
+/// consumers that remap through `inputSourceMap` must recompute identity
 /// against the post-remap positions themselves.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FunctionIdentity {
@@ -210,7 +211,7 @@ impl Serialize for Position {
     {
         // Istanbul writes `{}` for an unknown branch-arm position. `line` is
         // 1-based, so no real position lands here, and emitting
-        // `{"line":0,"column":0}` instead would lose byte-parity with
+        // `{"line":0,"column":0}` instead would differ from
         // `istanbul-lib-instrument` output.
         if self.line == 0 && self.column == 0 {
             return serializer.serialize_struct("Position", 0)?.end();

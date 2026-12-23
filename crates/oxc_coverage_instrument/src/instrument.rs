@@ -110,9 +110,9 @@ pub struct InstrumentOptions {
     /// instrumentation cannot detach the method from its `this` value.
     ///
     /// Set to false to leave optional chains native: no `cov_fn_oc` helper is
-    /// emitted and no `optional-chain` branch is registered. This matches
-    /// `istanbul-lib-instrument` byte-for-byte on `?.` and avoids the
-    /// per-operand helper-call overhead in optional-chain-dense hot paths.
+    /// emitted and no `optional-chain` branch is registered.
+    /// `istanbul-lib-instrument` also records no branch for `?.`. This avoids
+    /// the per-operand helper-call overhead in optional-chain-dense hot paths.
     /// Statement, function, and other branch coverage are unaffected.
     ///
     /// Defaults to `true`.
@@ -139,8 +139,8 @@ pub struct InstrumentOptions {
     /// When true, attach an optional `x_fallow_functionMap` overlay to the
     /// resulting `FileCoverage`. The overlay carries a stable
     /// `fallow:fn:<hex>` identity per function, keyed by the same ids as
-    /// `fnMap`, derived from `(path, name, decl span, loc span)`. Standard
-    /// Istanbul consumers ignore the `x_`-prefixed field; downstream
+    /// `fnMap`, derived from the path, the name, and the start line of `decl`.
+    /// Standard Istanbul consumers ignore the `x_`-prefixed field; downstream
     /// code-quality tools (Fallow et al.) use it to join AST inventories,
     /// runtime coverage, and source-mapped positions across runs without
     /// reconstructing identity from `(path, name, line, column)` after the
@@ -1074,9 +1074,9 @@ pub struct V8CollectResult {
 }
 
 /// Parse, scan pragmas, traverse the AST, and build the `FileCoverage` map
-/// without performing codegen, preamble emission, or coverage-map JSON
+/// without performing codegen, coverage setup insertion, or coverage-map JSON
 /// serialization. This is the visit-only path `v8_to_istanbul` uses; the
-/// codegen + preamble + hash work that `instrument()` performs is dead work
+/// codegen + setup + hash work that `instrument()` performs is dead work
 /// when the caller only needs the location maps to intersect against V8
 /// UTF-16 ranges.
 ///
@@ -1275,8 +1275,8 @@ fn emit_code(
 pub enum InstrumentError {
     /// The source could not be parsed.
     ParseError(String),
-    /// The instrumenter no longer returns this error: the coverage setup is
-    /// part of the AST, so no placement step can fail.
+    /// The instrumenter does not return this error: the coverage setup is part
+    /// of the AST, so no placement step can fail.
     #[deprecated(note = "the instrumenter no longer returns this error")]
     PreambleError(String),
     /// The coverage variable is not a standalone safe JavaScript identifier.

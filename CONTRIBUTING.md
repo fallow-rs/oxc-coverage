@@ -6,7 +6,7 @@ Thanks for your interest in contributing.
 
 ```bash
 git clone https://github.com/fallow-rs/oxc-coverage
-cd oxc-coverage-instrument
+cd oxc-coverage
 cargo build
 cargo test --workspace
 cargo run -p oxc_coverage_instrument --example instrument
@@ -47,8 +47,8 @@ SKIP_PRE_PUSH=1 git push  # skip the hook entirely
 
 ## Dependency and supply-chain gates
 
-CI runs `cargo audit`, `cargo deny`, and `cargo shear` on every push. Reproduce
-them before touching a `Cargo.toml`:
+CI runs `cargo audit`, `cargo deny`, and `cargo shear` on every pull request to
+`main` and every push to `main`. Reproduce them before touching a `Cargo.toml`:
 
 ```bash
 cargo install cargo-audit && ./scripts/check.sh audit
@@ -58,8 +58,8 @@ cargo install cargo-shear && ./scripts/check.sh shear
 
 ## Workflow files
 
-CI runs `actionlint` and `zizmor` against anything under `.github/workflows/`
-and `.github/actions/`:
+CI runs `zizmor` against `.github/`. CI does not run `actionlint`, so run it
+locally against `.github/workflows/`:
 
 ```bash
 brew install actionlint

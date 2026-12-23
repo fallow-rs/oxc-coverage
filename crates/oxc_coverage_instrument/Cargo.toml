@@ -4,7 +4,6 @@ version = "0.22.0"
 authors.workspace = true
 categories = ["development-tools::testing", "web-programming"]
 edition.workspace = true
-homepage.workspace = true
 include = ["/README.md", "/benches", "/examples", "/src"]
 keywords.workspace = true
 license.workspace = true

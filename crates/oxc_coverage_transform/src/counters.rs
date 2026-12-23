@@ -93,7 +93,7 @@ fn computed_index<'a>(
 
 /// Build the `cov_fn()` call that returns the coverage object. A call, not a
 /// plain identifier, keeps a counter safe in a hoisted function that runs
-/// before the preamble initializes the coverage object.
+/// before the coverage setup initializes the coverage object.
 fn coverage_call<'a>(
     cov_fn: Binding<'a>,
     scope: Option<ScopeId>,

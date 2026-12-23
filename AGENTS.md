@@ -35,14 +35,24 @@ Core coverage is the Istanbul and V8 pipeline. The Fallow extensions are the
 `x_fallow_functionMap` overlay (`function-identity` feature) and wall-time
 sampling (`wall-time` feature) of `oxc_coverage_instrument`. The default build
 of that crate is core coverage and the TypeScript strip pass (`typescript`
-feature). The core build has no default feature. Neither side pays for the
-other in dependencies, binary size, or work in the traverse.
+feature). The core build has no default feature. It does not reach the
+dependencies of the extensions, and its binary has no extension text. Some
+extension code is outside the gated modules:
+
+- The host files `src/instrument.rs` and `src/adapter.rs` have `cfg(feature)`
+  call sites.
+- The HTML reporter has the wall-time view in each build with the `html`
+  feature.
+- `FileCoverage` in `oxc_coverage_types` has `x_fallow_function_map` in each
+  build.
+
 [ARCHITECTURE.md](ARCHITECTURE.md#core-coverage-and-extensions) has the rules.
 When you change either side:
 
 - Put extension code in a module that one `cfg` attribute gates. The strip pass
   in `src/typescript.rs` follows the same rule. Do not add an extension field or
-  branch to the traverse or to a core module.
+  branch to the traverse. To a host file, add only the option and the code that
+  connects the module.
 - Do not add a dependency of `oxc_coverage_instrument` on a reporter crate.
 - Do not add a dependency or extension code to `oxc_coverage_transform`. An
   extension implements its `TransformHooks` trait from the outside.
@@ -95,8 +105,8 @@ binding. Rebuild the artifact after a revert or a branch switch.
 
 `all-local` needs Node.js 26, npm dependencies installed at the repository root,
 in the N-API crate, and in the Vitest example, plus `typos`, `cargo-audit`,
-`cargo-shear`, `actionlint`, and `uv`. Build the native N-API artifact and both
-generated WASI package surfaces first:
+`cargo-shear`, `actionlint`, `uv`, and Python 3.11 or newer. Build the native
+N-API artifact and both generated WASI package surfaces first:
 
 ```bash
 npm install
@@ -122,9 +132,10 @@ directly by `node`, not through a test runner.
 
 The conformance tests compare output against `istanbul-lib-instrument` on a
 shared fixture corpus. `./scripts/check.sh istanbul-diff` runs both profile
-gates over the same corpus: the strict profile must match Istanbul byte for
-byte, and the default profile may differ only through extensions documented in
-the README. The crate guide has the fixture steps.
+gates over the same corpus: the coverage-map fields of the strict profile must
+equal those of Istanbul, and the default profile may differ only through
+extensions documented in the README. The gates do not compare the instrumented
+code. The crate guide has the fixture steps.
 
 ## What only runs in CI
 

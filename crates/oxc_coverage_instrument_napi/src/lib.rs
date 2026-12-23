@@ -186,13 +186,12 @@ pub struct InstrumentOptions {
     /// Attach an `x_fallow_functionMap` overlay to the returned coverage map.
     ///
     /// The overlay carries a stable `fallow:fn:<hex>` identity per function,
-    /// keyed by the same ids as `fnMap` and derived from
-    /// `(path, name, decl span, loc span)`. Istanbul consumers ignore the
+    /// keyed by the same ids as `fnMap` and derived from the path, the name, and
+    /// the start line of `decl`. Istanbul consumers ignore the
     /// `x_`-prefixed field; downstream code quality tools use it as a long-lived
     /// join key.
     ///
-    /// Defaults to `false`, which keeps the JSON output byte-identical to what
-    /// Istanbul consumers expect.
+    /// Defaults to `false`, which writes no overlay.
     pub function_identity_overlay: Option<bool>,
     /// Name an otherwise-anonymous callback argument after its callee.
     ///
@@ -360,7 +359,6 @@ pub struct InstrumentResult {
 ///   * `wallTime.sampleRate` is not finite, outside `(0, 1]`, or has stride above `2147483647`
 ///   * `source` fails to parse
 ///   * the TypeScript-strip pass reports a diagnostic
-///   * generated output cannot place the coverage setup after directives
 #[napi(
     ts_args_type = "source: string, filename: string, options?: InstrumentOptions | undefined | null"
 )]
@@ -396,9 +394,10 @@ pub fn instrument(
 /// Remap a `coverage-final.json`-shaped JSON string through each entry's
 /// embedded `inputSourceMap`.
 ///
-/// Entries without an `inputSourceMap` are returned unchanged under their
-/// original key. Entries with one are walked through the map and re-keyed by the
-/// original source path, with `sourceRoot` joined per `istanbul-lib-source-maps`
+/// Entries without a usable `inputSourceMap` keep their key. Their `path`
+/// becomes that key, and orphan counters and function identities without a
+/// function are removed. Entries with a usable map are walked through the map
+/// and re-keyed by the original source path, with `sourceRoot` joined per `istanbul-lib-source-maps`
 /// semantics. A generated file that maps to several original sources fans out to
 /// one entry per source; entries from several chunks that resolve to the same
 /// path merge by Istanbul location identity and sum their counters. Equivalent
