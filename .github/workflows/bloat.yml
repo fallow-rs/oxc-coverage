@@ -100,8 +100,8 @@ jobs:
             echo "## Instrumenter example size"
             echo "| Build | Bytes |"
             echo "|:------|------:|"
-            echo "| Core coverage | $CORE_SIZE |"
-            echo "| With the Fallow extensions | $FALLOW_SIZE |"
+            echo "| Core coverage, no TypeScript pass | $CORE_SIZE |"
+            echo "| Fallow extensions, no TypeScript pass | $FALLOW_SIZE |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           CLI_SIZE="$CLI_SIZE" CORE_SIZE="$CORE_SIZE" FALLOW_SIZE="$FALLOW_SIZE" python3 - <<'PY' > bloat-bench.json
@@ -115,12 +115,12 @@ jobs:
                   "value": int(os.environ["CLI_SIZE"]),
               },
               {
-                  "name": "Binary Size (instrumenter example, core coverage)",
+                  "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
                   "unit": "bytes",
                   "value": int(os.environ["CORE_SIZE"]),
               },
               {
-                  "name": "Binary Size (instrumenter example, Fallow extensions)",
+                  "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
                   "unit": "bytes",
                   "value": int(os.environ["FALLOW_SIZE"]),
               },

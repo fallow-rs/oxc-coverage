@@ -249,7 +249,8 @@ does three checks:
   of a part that it did not enable.
 
 The Binary Size workflow tracks the size of the CLI, of the core example, and
-of the core example with the extensions.
+of the core example with the extensions. Neither example has the TypeScript
+strip pass.
 
 ## Cross-Cutting Concerns
 
