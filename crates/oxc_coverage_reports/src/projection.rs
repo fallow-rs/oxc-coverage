@@ -81,11 +81,12 @@ pub fn line_hits(file: &FileCoverage) -> BTreeMap<u32, u32> {
 ///
 /// `istanbul-lib-source-maps` writes entries without `line`, so the start of
 /// `loc` comes next, as in `getBranchCoverageByLine` of istanbul-lib-coverage.
-/// The first arm is the last choice, for an entry with an unknown `loc`.
+/// The first arm with a known position is the last choice, for an entry with an
+/// unknown `loc`.
 pub fn branch_line(entry: &BranchEntry) -> u32 {
     [entry.line, entry.loc.start.line]
         .into_iter()
-        .chain(entry.locations.first().map(|arm| arm.start.line))
+        .chain(entry.locations.iter().map(|arm| arm.start.line))
         .find(|&line| line > 0)
         .unwrap_or(0)
 }
@@ -166,6 +167,13 @@ mod tests {
         let json = r#"{"a.ts":{"path":"a.ts","statementMap":{},"fnMap":{},"branchMap":{"0":{"loc":{"start":{"line":7,"column":0},"end":{"line":9,"column":5}},"type":"cond-expr","locations":[{"start":{"line":8,"column":2},"end":{"line":8,"column":3}},{"start":{"line":9,"column":2},"end":{"line":9,"column":3}}]}},"s":{},"f":{},"b":{"0":[1,0]}}}"#;
         let map = parse_coverage_map(json).unwrap();
         assert_eq!(branched_lines(&map["a.ts"]), BTreeMap::from([(7, (2, 1))]));
+    }
+
+    #[test]
+    fn a_branch_without_a_location_uses_the_first_known_arm() {
+        let json = r#"{"a.ts":{"path":"a.ts","statementMap":{},"fnMap":{},"branchMap":{"0":{"loc":{"start":{},"end":{}},"type":"if","locations":[{"start":{},"end":{}},{"start":{"line":4,"column":2},"end":{"line":4,"column":3}}]}},"s":{},"f":{},"b":{"0":[1,0]}}}"#;
+        let map = parse_coverage_map(json).unwrap();
+        assert_eq!(branched_lines(&map["a.ts"]), BTreeMap::from([(4, (2, 1))]));
     }
 
     #[test]
