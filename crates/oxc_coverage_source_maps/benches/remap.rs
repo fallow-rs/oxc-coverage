@@ -5,9 +5,7 @@
 use std::collections::BTreeMap;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use oxc_coverage_source_maps::{
-    RemapOptions, SourceMapStore, remap_coverage, remap_coverage_with_options,
-};
+use oxc_coverage_source_maps::{RemapOptions, SourceMapStore, SourceMaps, remap_coverage};
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position};
 use srcmap_generator::SourceMapGenerator;
 
@@ -131,7 +129,10 @@ fn bench_remap(c: &mut Criterion) {
         let coverage = file_coverage(*entry_count, map.clone());
 
         group.bench_with_input(BenchmarkId::new("embedded", label), &coverage, |b, coverage| {
-            b.iter(|| remap_coverage(coverage).expect("embedded remap succeeds"));
+            b.iter(|| {
+                remap_coverage(coverage, SourceMaps::Embedded, RemapOptions::new())
+                    .expect("embedded remap succeeds")
+            });
         });
 
         let mut store = SourceMapStore::new();
@@ -143,7 +144,10 @@ fn bench_remap(c: &mut Criterion) {
             BenchmarkId::new("store", label),
             &coverage_without_map,
             |b, coverage| {
-                b.iter(|| store.transform_coverage(coverage).expect("store remap succeeds"));
+                b.iter(|| {
+                    remap_coverage(coverage, SourceMaps::Store(&store), RemapOptions::new())
+                        .expect("store remap succeeds")
+                });
             },
         );
 
@@ -152,8 +156,12 @@ fn bench_remap(c: &mut Criterion) {
             &coverage,
             |b, coverage| {
                 b.iter(|| {
-                    remap_coverage_with_options(coverage, RemapOptions { drop_unmapped: true })
-                        .expect("drop remap succeeds")
+                    remap_coverage(
+                        coverage,
+                        SourceMaps::Embedded,
+                        RemapOptions::new().with_drop_unmapped(true),
+                    )
+                    .expect("drop remap succeeds")
                 });
             },
         );
@@ -171,7 +179,8 @@ fn bench_eol_fallback(c: &mut Criterion) {
         {
             let map = eol_source_map_json(entry_count, include_sources_content);
             let coverage = file_coverage(entry_count, map);
-            let remapped = remap_coverage(&coverage).expect("EOL fixture must remap");
+            let remapped = remap_coverage(&coverage, SourceMaps::Embedded, RemapOptions::new())
+                .expect("EOL fixture must remap");
             assert_eq!(remapped.statement_map.len(), coverage.statement_map.len());
             let expected_end = if include_sources_content { EOL_CONTENT_COLUMN } else { 0 };
             let first = &remapped.statement_map["0"];
@@ -180,7 +189,10 @@ fn bench_eol_fallback(c: &mut Criterion) {
             assert_eq!((last.end.line, last.end.column), (entry_count, expected_end));
 
             group.bench_with_input(BenchmarkId::new(mode, label), &coverage, |b, coverage| {
-                b.iter(|| remap_coverage(coverage).expect("EOL remap succeeds"));
+                b.iter(|| {
+                    remap_coverage(coverage, SourceMaps::Embedded, RemapOptions::new())
+                        .expect("EOL remap succeeds")
+                });
             });
         }
     }
@@ -195,7 +207,8 @@ fn bench_sparse_eol_fallback(c: &mut Criterion) {
     let mut coverage = file_coverage(1, map);
     coverage.input_source_map = None;
 
-    let remapped = store.transform_coverage(&coverage).expect("sparse EOL fixture must remap");
+    let remapped = remap_coverage(&coverage, SourceMaps::Store(&store), RemapOptions::new())
+        .expect("sparse EOL fixture must remap");
     let first = &remapped.statement_map["0"];
     assert_eq!((first.end.line, first.end.column), (1, EOL_CONTENT_COLUMN));
 
@@ -204,7 +217,10 @@ fn bench_sparse_eol_fallback(c: &mut Criterion) {
         BenchmarkId::new("sources_content", "first_of_10000"),
         &coverage,
         |b, coverage| {
-            b.iter(|| store.transform_coverage(coverage).expect("sparse EOL remap succeeds"));
+            b.iter(|| {
+                remap_coverage(coverage, SourceMaps::Store(&store), RemapOptions::new())
+                    .expect("sparse EOL remap succeeds")
+            });
         },
     );
     group.finish();

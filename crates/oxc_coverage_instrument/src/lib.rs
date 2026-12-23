@@ -215,10 +215,8 @@ pub use instrument::{InstrumentProgramResult, instrument_program};
 #[cfg(feature = "wall-time")]
 pub use instrument::{WALL_TIME_VARIABLE, WallTimeOptions};
 pub use oxc_coverage_source_maps::{
-    PositionRemapper, RangeEnds, RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map,
-    remap_coverage_map_with_loader, remap_coverage_map_with_loader_and_options,
-    remap_coverage_map_with_options, remap_coverage_with_loader,
-    remap_coverage_with_loader_and_options, remap_coverage_with_options,
+    PositionRemapper, RangeEnds, RemapOptions, SourceMapStore, SourceMaps, remap_coverage,
+    remap_coverage_map, remap_coverage_to_map,
 };
 pub use oxc_coverage_types::{
     BranchEntry, CoverageMapValidationError, FileCoverage, FnEntry, Location, Position,

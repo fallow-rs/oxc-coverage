@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use oxc_coverage_source_maps::{
-    RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map_with_options,
-    remap_coverage_to_map_with_options, remap_coverage_with_options,
+    RemapOptions, SourceMapStore, SourceMaps, remap_coverage, remap_coverage_map,
+    remap_coverage_to_map,
 };
 use oxc_coverage_types::FileCoverage;
 
@@ -17,8 +17,11 @@ fn map_remap_fans_one_generated_file_out_by_original_source() {
     let mut coverage_map = BTreeMap::new();
     coverage_map.insert(coverage.path.clone(), coverage);
 
-    let remapped =
-        remap_coverage_map_with_options(&coverage_map, RemapOptions { drop_unmapped: true });
+    let remapped = remap_coverage_map(
+        &coverage_map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
 
     let a = remapped.get("src/a.ts").expect("source a coverage survives");
     let b = remapped.get("src/b.ts").expect("source b coverage survives");
@@ -39,7 +42,10 @@ fn multi_source_map_has_no_single_file_result() {
     let map = generated_map("dist/bundle.js", &[("src/a.ts", 0), ("src/b.ts", 0)]);
     let coverage = mapped_full_shape_coverage("dist/bundle.js", map, 0);
 
-    assert!(remap_coverage(&coverage).is_none(), "single-result API cannot discard a source");
+    assert!(
+        remap_coverage(&coverage, SourceMaps::Embedded, RemapOptions::new()).is_none(),
+        "single-result API cannot discard a source"
+    );
 }
 
 #[test]
@@ -47,9 +53,12 @@ fn multi_source_map_api_assigns_contiguous_ids() {
     let map = generated_map("dist/bundle.js", &[("src/a.ts", 0), ("src/b.ts", 0)]);
     let coverage = mapped_full_shape_coverage("dist/bundle.js", map, 0);
 
-    let remapped =
-        remap_coverage_to_map_with_options(&coverage, RemapOptions { drop_unmapped: true })
-            .expect("usable multi-source map");
+    let remapped = remap_coverage_to_map(
+        &coverage,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("usable multi-source map");
     for file in remapped.values() {
         assert_eq!(file.statement_map.keys().collect::<Vec<_>>(), vec!["0"]);
         assert_eq!(file.s.keys().collect::<Vec<_>>(), vec!["0"]);
@@ -77,9 +86,12 @@ fn branch_ownership_falls_back_to_first_retained_arm_when_umbrella_is_unmapped()
     branch.loc = loc(3, 0, 3, 5);
     branch.locations = vec![loc(1, 0, 1, 2), loc(1, 3, 1, 5)];
 
-    let remapped =
-        remap_coverage_to_map_with_options(&coverage, RemapOptions { drop_unmapped: true })
-            .expect("usable map");
+    let remapped = remap_coverage_to_map(
+        &coverage,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("usable map");
     let a = &remapped["src/a.ts"];
     let branch = a.branch_map.values().next().expect("branch survives");
     assert_eq!(branch.loc.start.line, branch.locations[0].start.line);
@@ -110,9 +122,12 @@ fn branch_ownership_uses_mapped_arms_when_umbrella_maps_to_another_source() {
     branch.loc = loc(2, 0, 2, 5);
     branch.locations = vec![loc(1, 0, 1, 2), loc(1, 3, 1, 5)];
 
-    let remapped =
-        remap_coverage_to_map_with_options(&coverage, RemapOptions { drop_unmapped: true })
-            .expect("usable map");
+    let remapped = remap_coverage_to_map(
+        &coverage,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("usable map");
     let a = &remapped["src/a.ts"];
     let branch = a.branch_map.values().next().expect("branch survives under arm source");
     assert_eq!(branch.loc.start.line, 3, "mapped umbrella metadata remains available");
@@ -165,17 +180,24 @@ fn single_result_api_preserves_sparse_nonzero_ids_for_multi_source_maps() {
         );
     };
 
-    let remapped = remap_coverage_with_options(&coverage, RemapOptions { drop_unmapped: true })
-        .expect("one surviving source returns coverage");
+    let remapped = remap_coverage(
+        &coverage,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("one surviving source returns coverage");
     assert_sparse_ids(&remapped);
 
     let mut stored_coverage = coverage;
     stored_coverage.input_source_map = None;
     let mut store = SourceMapStore::new();
     store.add_map("dist/bundle.js", &map);
-    let remapped = store
-        .transform_coverage_with_options(&stored_coverage, RemapOptions { drop_unmapped: true })
-        .expect("stored multi-source map returns one surviving source");
+    let remapped = remap_coverage(
+        &stored_coverage,
+        SourceMaps::Store(&store),
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("stored multi-source map returns one surviving source");
     assert_sparse_ids(&remapped);
 }
 
@@ -191,8 +213,11 @@ fn branch_with_cross_source_arms_is_dropped() {
     let mut coverage_map = BTreeMap::new();
     coverage_map.insert(coverage.path.clone(), coverage);
 
-    let remapped =
-        remap_coverage_map_with_options(&coverage_map, RemapOptions { drop_unmapped: true });
+    let remapped = remap_coverage_map(
+        &coverage_map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
     assert!(remapped.values().all(|file| file.branch_map.is_empty()));
 }
 
@@ -213,8 +238,12 @@ fn single_result_api_does_not_restore_cross_source_functions_or_branches() {
     coverage.branch_map.get_mut("0").expect("branch").locations =
         vec![loc(1, 0, 1, 2), loc(2, 0, 2, 2)];
 
-    let remapped = remap_coverage_with_options(&coverage, RemapOptions { drop_unmapped: true })
-        .expect("the source-a statement produces one output");
+    let remapped = remap_coverage(
+        &coverage,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("the source-a statement produces one output");
     assert_eq!(remapped.path, "src/a.ts");
     assert!(remapped.fn_map.is_empty(), "cross-source function stays dropped");
     assert!(remapped.branch_map.is_empty(), "cross-source branch stays dropped");
@@ -230,9 +259,12 @@ fn multi_source_if_branch_keeps_implicit_else_arm() {
     coverage.branch_map.retain(|id, _| id == "0");
     coverage.b.retain(|id, _| id == "0");
     coverage.b_t.as_mut().expect("bT").retain(|id, _| id == "0");
-    let remapped =
-        remap_coverage_to_map_with_options(&coverage, RemapOptions { drop_unmapped: true })
-            .expect("usable map");
+    let remapped = remap_coverage_to_map(
+        &coverage,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("usable map");
 
     let branch = remapped["src/a.ts"].branch_map.values().next().expect("branch survives");
     assert_eq!(branch.locations.len(), 2, "implicit else stays aligned with its counters");
@@ -247,9 +279,12 @@ fn ambiguous_unmapped_entries_drop_in_both_multi_source_modes() {
     coverage.s.insert("unmapped".to_string(), 99);
 
     for drop_unmapped in [false, true] {
-        let remapped =
-            remap_coverage_to_map_with_options(&coverage, RemapOptions { drop_unmapped })
-                .expect("usable map");
+        let remapped = remap_coverage_to_map(
+            &coverage,
+            SourceMaps::Embedded,
+            RemapOptions::new().with_drop_unmapped(drop_unmapped),
+        )
+        .expect("usable map");
         assert!(remapped.values().all(|file| file.s.values().all(|hits| *hits != 99)));
     }
 }

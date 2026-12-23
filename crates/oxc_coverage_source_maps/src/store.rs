@@ -2,27 +2,22 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_types::FileCoverage;
 use srcmap_sourcemap::SourceMap;
-
-use crate::{
-    apply::{apply_source_map_single_result, apply_source_map_to_map},
-    merge::fold_remap_result,
-    options::RemapOptions,
-    remap::{remap_coverage_to_map_with_options, remap_coverage_with_options},
-};
 
 /// Stateful map store for the Mode B "continuous remap during collection"
 /// flow.
 ///
 /// Some runners (Jest with `transform`) instrument files incrementally and want
 /// to record each file's source map as it is produced, then rewrite
-/// `FileCoverage` objects on the fly rather than once at report time.
+/// `FileCoverage` objects on the fly rather than once at report time. Pass the
+/// store to a remap function as [`SourceMaps::Store`].
+///
+/// [`SourceMaps::Store`]: crate::SourceMaps::Store
 ///
 /// # Example
 ///
 /// ```
-/// use oxc_coverage_source_maps::SourceMapStore;
+/// use oxc_coverage_source_maps::{RemapOptions, SourceMapStore, SourceMaps, remap_coverage};
 /// use oxc_coverage_types::FileCoverage;
 ///
 /// let mut store = SourceMapStore::new();
@@ -33,14 +28,15 @@ use crate::{
 ///     r#"{"path":"intermediate.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}"#,
 /// ).unwrap();
 ///
-/// let remapped = store
-///     .transform_coverage(&fc)
+/// let remapped = remap_coverage(&fc, SourceMaps::Store(&store), RemapOptions::new())
 ///     .expect("store has a map for the file");
 /// assert_eq!(remapped.path, "src/app.ts");
 /// ```
 #[derive(Debug, Default, Clone)]
 pub struct SourceMapStore {
-    maps: BTreeMap<String, Option<SourceMap>>,
+    /// Parsed maps by file path. `None` marks a registered map that did not
+    /// parse.
+    pub(super) maps: BTreeMap<String, Option<SourceMap>>,
 }
 
 impl SourceMapStore {
@@ -87,94 +83,5 @@ impl SourceMapStore {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.maps.is_empty()
-    }
-
-    /// Remap a single `FileCoverage` using the stored map for its `path`.
-    ///
-    /// The store takes precedence over any embedded `inputSourceMap`: when the
-    /// store has an entry for `coverage.path`, that map is used; otherwise the
-    /// embedded map (if any) is used; otherwise `None`.
-    ///
-    /// Returns `None` when neither the store nor the embedded map yields a
-    /// usable map, matching [`remap_coverage`]'s fallback semantics.
-    ///
-    /// [`remap_coverage`]: crate::remap_coverage
-    #[must_use]
-    pub fn transform_coverage(&self, coverage: &FileCoverage) -> Option<FileCoverage> {
-        self.transform_coverage_with_options(coverage, RemapOptions::default())
-    }
-
-    /// Like [`SourceMapStore::transform_coverage`], but with a
-    /// [`RemapOptions`] argument. See [`RemapOptions::drop_unmapped`] for the
-    /// pruning semantics.
-    ///
-    /// A `Some` result is reconciled to the Istanbul merge invariant, with
-    /// orphan counters dropped. A `None` result means "no usable map": the
-    /// caller keeps the original `FileCoverage` and owns reconciliation in that
-    /// case. The map-level [`SourceMapStore::transform_coverage_map`]
-    /// reconciles its `None` passthrough entries for you.
-    #[must_use]
-    pub fn transform_coverage_with_options(
-        &self,
-        coverage: &FileCoverage,
-        options: RemapOptions,
-    ) -> Option<FileCoverage> {
-        if let Some(sm) = self.maps.get(&coverage.path) {
-            return apply_source_map_single_result(coverage, sm.as_ref()?, options);
-        }
-        remap_coverage_with_options(coverage, options)
-    }
-
-    /// Remap one file into every source represented by its stored or embedded
-    /// source map.
-    #[must_use]
-    pub fn transform_coverage_to_map(
-        &self,
-        coverage: &FileCoverage,
-    ) -> Option<BTreeMap<String, FileCoverage>> {
-        self.transform_coverage_to_map_with_options(coverage, RemapOptions::default())
-    }
-
-    /// Like [`SourceMapStore::transform_coverage_to_map`], with remap options.
-    #[must_use]
-    pub fn transform_coverage_to_map_with_options(
-        &self,
-        coverage: &FileCoverage,
-        options: RemapOptions,
-    ) -> Option<BTreeMap<String, FileCoverage>> {
-        if let Some(sm) = self.maps.get(&coverage.path) {
-            let sm = sm.as_ref()?;
-            return apply_source_map_to_map(coverage, sm, options);
-        }
-        remap_coverage_to_map_with_options(coverage, options)
-    }
-
-    /// Remap every entry of a coverage map using the store.
-    ///
-    /// Entries whose `path` is not in the store and which carry no embedded
-    /// `inputSourceMap` pass through unchanged under their original key.
-    #[must_use]
-    pub fn transform_coverage_map(
-        &self,
-        coverage_map: &BTreeMap<String, FileCoverage>,
-    ) -> BTreeMap<String, FileCoverage> {
-        self.transform_coverage_map_with_options(coverage_map, RemapOptions::default())
-    }
-
-    /// Like [`SourceMapStore::transform_coverage_map`], but with a
-    /// [`RemapOptions`] argument. See [`RemapOptions::drop_unmapped`] for the
-    /// pruning semantics.
-    #[must_use]
-    pub fn transform_coverage_map_with_options(
-        &self,
-        coverage_map: &BTreeMap<String, FileCoverage>,
-        options: RemapOptions,
-    ) -> BTreeMap<String, FileCoverage> {
-        let mut out = BTreeMap::new();
-        for (path, fc) in coverage_map {
-            let remapped = self.transform_coverage_to_map_with_options(fc, options);
-            fold_remap_result(&mut out, path, fc, remapped);
-        }
-        out
     }
 }
