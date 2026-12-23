@@ -1099,6 +1099,17 @@ fn v8_conversion_leaves_out_a_private_method_in_an_ignored_range() {
 }
 
 #[test]
+fn v8_conversion_can_leave_range_hints_to_the_caller() {
+    // A transform removed the `ignore stop` comment at the end of the block.
+    let source = "if (a) {\n  /* v8 ignore start */\n  b();\n}\n/* v8 ignore next */\nc();\nd();";
+    let options = V8ToIstanbulOptions::default().with_read_range_hints(false);
+    let fc = v8_to_istanbul_with_options(source, "a.js", &[], &options).unwrap();
+    let mut lines: Vec<u32> = fc.statement_map.values().map(|loc| loc.start.line).collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [1, 3, 7]);
+}
+
+#[test]
 fn v8_conversion_records_private_accessors_and_modifiers() {
     let source = "class C {\n  get #a() { return 1; }\n  set #a(v) {}\n  static async *#g() {}\n  \"#q\"() {}\n  #q() {}\n}\n";
     let end = byte_len(source);

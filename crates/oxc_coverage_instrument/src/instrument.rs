@@ -1083,6 +1083,9 @@ pub fn collect_for_v8_to_istanbul(
     let allocator = Allocator::default();
     let mut parsed = parse_program(&allocator, source, filename, options.source_type)?;
 
+    if !options.read_range_hints {
+        parsed.program.comments.retain(|comment| !PragmaMap::is_range_hint(comment, source));
+    }
     let (mut pragmas, _unhandled_pragmas) = PragmaMap::from_program(&parsed.program, source, false);
     if pragmas.ignore_file {
         return Ok(V8CollectResult {

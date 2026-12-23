@@ -117,6 +117,19 @@ impl PragmaMap {
         )
     }
 
+    /// Whether `comment` is an `ignore start` or an `ignore stop` hint. `source`
+    /// is the text that the program of the comment was parsed from.
+    ///
+    /// A host that finds these ranges in another text removes the comments from
+    /// the program before it calls [`PragmaMap::from_program`].
+    #[must_use]
+    pub fn is_range_hint(comment: &Comment, source: &str) -> bool {
+        matches!(
+            Self::parse_pragma(&Self::comment_text(comment, source), false),
+            Some(PragmaResult::Start | PragmaResult::Stop)
+        )
+    }
+
     /// Ignore every node that starts in one of `ranges`, as `ignore start` and
     /// `ignore stop` do.
     ///

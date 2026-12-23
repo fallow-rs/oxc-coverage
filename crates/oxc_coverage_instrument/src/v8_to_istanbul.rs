@@ -66,6 +66,14 @@ pub struct V8ToIstanbulOptions {
     /// exports, the `import.meta.env` assignment, and in-source tests
     /// (`if (import.meta.vitest)`). Defaults to `false`.
     pub ignore_vite_code: bool,
+    /// Read the `ignore start` and `ignore stop` comments in the source.
+    /// Defaults to `true`.
+    ///
+    /// Set this to `false` when a transform wrote the source, and read the
+    /// comments in the original text. A transform can remove an `ignore stop`
+    /// comment at the end of a block. The `ignore start` comment then ignores
+    /// the rest of the file.
+    pub read_range_hints: bool,
 }
 
 impl Default for V8ToIstanbulOptions {
@@ -77,6 +85,7 @@ impl Default for V8ToIstanbulOptions {
             track_logical_assignment: true,
             ignore_class_methods: Vec::new(),
             ignore_vite_code: false,
+            read_range_hints: true,
         }
     }
 }
@@ -121,6 +130,13 @@ impl V8ToIstanbulOptions {
     #[must_use]
     pub const fn with_ignore_vite_code(mut self, ignore: bool) -> Self {
         self.ignore_vite_code = ignore;
+        self
+    }
+
+    /// Set [`V8ToIstanbulOptions::read_range_hints`].
+    #[must_use]
+    pub const fn with_read_range_hints(mut self, read: bool) -> Self {
+        self.read_range_hints = read;
         self
     }
 }

@@ -77,6 +77,8 @@ impl CoverageCollector {
             .with_track_optional_chain(false)
             .with_track_logical_assignment(false)
             .with_ignore_vite_code(true)
+            // The collector reads these comments in the original source.
+            .with_read_range_hints(false)
             .with_ignore_class_methods(ignored);
         Self { collector: Collector::default(), instrument, v8 }
     }
