@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798034100217,
+  "lastUpdate": 1798034324711,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "5f0983167e5a8039c65ec44e12216d9a5a0a0a28",
-          "message": "fix(source-maps): renumber canonical remap output in numeric id order\n\nThe canonicalizing remap assigned output ids in BTreeMap<String, _> iteration\norder, so incoming ids sorted as strings (0, 1, 10, 11, 2). istanbul-lib-source-maps\nenumerates the incoming object keys, and JavaScript enumerates integer-like keys\nin ascending numeric order, so from eleven entries per kind the two assignments\npaired the same location sets with different ids. Consumers reading entries by\nid across tool boundaries paired counters with the wrong locations.\n\nEvery site that assigns output ids from incoming maps (the fan-out and the\nmerge fold) now visits entries in ascending numeric id order, falling back to\nstring order for keys that do not parse as integers. The single-result remap\nkeeps the caller's ids, unchanged.\n\nVerified byte-equal against istanbul-lib-source-maps on a twelve-entry\nidentity-map repro across all three maps, and against real babel maps over the\nbenchmark libraries, where statement and function maps now match the eager\ncompose output exactly.\n\nFixes #194",
-          "timestamp": "2026-07-21T10:40:38+02:00",
-          "tree_id": "c6a38cc68c8146a9a582a573381e44550e5bb0cb",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/5f0983167e5a8039c65ec44e12216d9a5a0a0a28"
-        },
-        "date": 1784623351633,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92006176,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3149,6 +3120,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49432912,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2a0fec6e180fed65f54c9e220e3625f07d162726",
+          "message": "fix(v8): count short branch arms and optional chains from their own ranges (#443)\n\n* fix(v8): count short branch arms and optional chains from their own ranges\n\nA range near an `if` body or a default value gave its count to that arm, although it belongs to other code: `if (a||b)c()` minified gave the `if` the count of `||b`. An `if` in a loop could also take the count of the loop body.\n\nA ternary arm with no range now gets the count of the smallest range around it. The parent count minus the other arm is wrong in a loop clause and when V8 joins the ranges of both arms.\n\nAn optional-chain link now counts both arms. V8 has one range for each link, and it removes that range when the link runs on every call.\n\n* fix(v8): match an else range that starts at the else block\n\nThe body span of an `else` starts at the end of the `if` body. A producer can start the range at the `else` block instead, more than the tolerance away. The arm location then finds the range.\n\n* fix(v8): find a joined ternary range that starts after a space\n\nV8 joins the ranges of both ternary arms when they touch and have the same count. In `x ? 123:45678`, that range starts at the `?`, inside the body span of the first arm. The arm now inherits from the range around its expression.\n\nA reversed class member span no longer overflows, and only the first arm of an optional chain takes the remainder.",
+          "timestamp": "2026-12-23T14:55:23+01:00",
+          "tree_id": "e3a031ee192388a28a999ffff6c0b6b9afe0f442",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/2a0fec6e180fed65f54c9e220e3625f07d162726"
+        },
+        "date": 1798034323812,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112692032,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43785616,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49432952,
             "unit": "bytes"
           }
         ]
