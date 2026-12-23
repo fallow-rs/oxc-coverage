@@ -351,6 +351,9 @@ Module._resolveFilename = function (request, ...rest) {
     ['coverage/.cache/a.js', {}, false],
     ['src/.hidden/a.js', { include: ['src/**'] }, true],
     ['src/f2.js', { exclude: ['src/f{1..3}.js'] }, false],
+    ['src/a0b.js', { include: ['src/a[+-.]b.js'] }, false],
+    ['src/a.b.js', { include: ['src/a[+-.]b.js'] }, true],
+    ['src/a.js', { include: false }, true],
     ['src/a.es6', {}, false],
   ];
   const script = `
@@ -363,12 +366,18 @@ const decide = ([file, options]) => {
     plugins: [[plugin, { cwd, ...options, onCover: () => { covered = true; } }]] });
   return covered;
 };
-console.log(JSON.stringify(${JSON.stringify(decisions)}.map(decide)));`;
+let hasTestExclude = true;
+try { require('test-exclude'); } catch { hasTestExclude = false; }
+console.log(JSON.stringify({ hasTestExclude, decisions: ${JSON.stringify(decisions)}.map(decide) }));`;
   const expected = decisions.map(([, , covered]) => covered);
-  for (const preload of [[], ['-r', blocker]]) {
-    const run = spawnSync(process.execPath, [...preload, '-e', script], { encoding: 'utf8' });
+  for (const hasTestExclude of [true, false]) {
+    const preload = hasTestExclude ? [] : ['-r', blocker];
+    const run = spawnSync(process.execPath, [...preload, '-e', script], {
+      cwd: __dirname,
+      encoding: 'utf8',
+    });
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(JSON.parse(run.stdout), expected);
+    assert.deepEqual(JSON.parse(run.stdout), { hasTestExclude, decisions: expected });
   }
 });
 
