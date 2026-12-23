@@ -35,6 +35,7 @@
 // version. The tarball must contain the native binary of this platform.
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -139,19 +140,25 @@ const writeAdapter = (cwd, adapter) => {
   return `import { createRequire } from 'node:module';\nconst { createOxcInstrumenter } = createRequire(import.meta.url)('./${LOCAL_ADAPTER}');`;
 };
 
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
 const prepare = (project, oxcSpecifier, vitestOverride) => {
   const cwd = join(WORK_DIR, project.name);
   if (!existsSync(cwd)) {
     run(WORK_DIR, 'git', ['clone', '--quiet', '--filter=blob:none', project.repository, cwd]);
   }
-  // A checkout resets package.json, which drops the packages added below, so
-  // check out only when the commit differs.
-  const head = run(cwd, 'git', ['rev-parse', 'HEAD'], { quiet: true }).trim();
-  if (head !== project.commit) run(cwd, 'git', ['checkout', '--quiet', '--force', project.commit]);
   const stamp = join(cwd, '.coverage-bench-installed');
-  const wanted = `${project.commit} ${oxcSpecifier} ${vitestOverride ?? 'pinned'}`;
+  // A new build of a packed package has the path of the previous one.
+  const build = oxcSpecifier.startsWith('file:') ? sha256(oxcSpecifier.slice('file:'.length)) : 'published';
+  const wanted = `${project.commit} ${oxcSpecifier} ${build} ${vitestOverride ?? 'pinned'}`;
+  const head = run(cwd, 'git', ['rev-parse', 'HEAD'], { quiet: true }).trim();
   const installed = readFileSync(join(cwd, 'package.json'), 'utf8').includes(`"oxc-coverage-instrument"`);
-  if (installed && existsSync(stamp) && readFileSync(stamp, 'utf8') === wanted) return cwd;
+  if (head === project.commit && installed && existsSync(stamp) && readFileSync(stamp, 'utf8') === wanted) return cwd;
+
+  // The checkout removes the packages of the previous install from the manifest
+  // and the lockfile. Without a stamp, a failed install does not look complete.
+  rmSync(stamp, { force: true });
+  run(cwd, 'git', ['checkout', '--quiet', '--force', project.commit]);
 
   if (project.packageManager === 'yarn') {
     pmRun(project, cwd, ['install']);
