@@ -486,11 +486,13 @@ features. See
 
 The `oxc-coverage-instrument` command instruments files and writes reports. It
 is not on crates.io, so install it from Git. It keeps TypeScript types in its
-output:
+output unless you add `--strip-typescript`. Add `--compat istanbul` for the
+strict profile:
 
 ```bash
 cargo install --git https://github.com/fallow-rs/oxc-coverage oxc_coverage_instrument_cli
 oxc-coverage-instrument src/app.js -o dist/app.js --source-map
+oxc-coverage-instrument --compat istanbul --strip-typescript src/app.ts -o dist/app.js
 oxc-coverage-instrument report --format text coverage-final.json
 ```
 
