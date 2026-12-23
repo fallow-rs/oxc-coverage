@@ -588,15 +588,19 @@ impl Collector {
     }
 }
 
-/// Remove an `if` with an `ignore if` comment and no `else`, as
-/// `@vitest/coverage-v8` does. Only the implicit `else` is left of it, which is
-/// an empty range.
+/// Remove an `if` with an `ignore if` comment, as `@vitest/coverage-v8` does,
+/// also when it has an `else`. The comment removes the first path, which has
+/// the location of the `if`, so the path that is left has another location.
 fn remove_ignored_ifs(coverage: &mut FileCoverage) {
     coverage.branch_map.retain(|_, branch| {
         !(branch.branch_type == "if"
-            && matches!(&branch.locations[..], [arm] if is_empty_range(arm)))
+            && matches!(&branch.locations[..], [arm] if start_of(arm) != start_of(&branch.loc)))
     });
     coverage.prune_orphan_counters();
+}
+
+const fn start_of(location: &Location) -> (u32, u32) {
+    (location.start.line, location.start.column)
 }
 
 /// The type of an `if` without an `else` between [`mark_implicit_else`] and
@@ -619,7 +623,7 @@ fn mark_implicit_else(coverage: &mut FileCoverage) {
 /// implicit `else` map to different positions.
 ///
 /// The remap and the ignored lines use the location, which is the end of the
-/// `if` body. They remove the path when the body has no mapping or is ignored.
+/// `if` body. They remove the path when that end has no mapping or is ignored.
 fn clear_implicit_else_locations(coverage: &mut FileCoverage) {
     for branch in coverage.branch_map.values_mut() {
         if branch.branch_type != IF_WITHOUT_ELSE {
@@ -924,5 +928,20 @@ mod tests {
         add(&mut collector, "function f() {}\nfunction f() {}");
         add(&mut collector, "\n\nfunction f() {}\nfunction f() {}");
         assert_eq!(function_names(&mut collector), ["f", "f_2", "f_3", "f_2_2"], "two scripts");
+    }
+
+    #[test]
+    fn an_ignored_if_has_no_branch_in_v8_coverage() {
+        let source = "/* v8 ignore if */\nif (a) b(); else c();\n\
+                      /* v8 ignore if */\nif (a) b();\n\
+                      /* v8 ignore else */\nif (a) b(); else c();";
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(source, PATH, None, &V8ToIstanbulOptions::default())
+            .expect("the source is valid");
+        collector.finish_group().expect("the group is valid");
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        let lines: Vec<_> = file.branch_map.values().map(|branch| branch.line).collect();
+        assert_eq!(lines, [6]);
     }
 }
