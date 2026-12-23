@@ -39,8 +39,8 @@ use cow_utils::CowUtils as _;
 use oxc_coverage_types::FileCoverage;
 
 use crate::escape::xml_attr;
-use crate::projection::{branch_counts, branched_lines, line_hits, relative_source_path};
-use crate::{NodeKind, ReportNode, Visitor, walk};
+use crate::projection::{branched_lines, line_hits, relative_source_path};
+use crate::{CoverageSummary, Metric, NodeKind, ReportNode, Visitor, walk};
 
 /// Write a Cobertura XML report to `out` with a timestamp of "now".
 ///
@@ -69,11 +69,7 @@ pub fn write_with_timestamp<W: io::Write>(
     walk(root, &mut collector)?;
 
     let files = collector.files;
-    let (lines_total, lines_covered) = accumulate_lines(files.iter().map(|f| f.coverage.as_ref()));
-    let (branches_total, branches_covered) =
-        accumulate_branches(files.iter().map(|f| f.coverage.as_ref()));
-    let line_rate = rate(lines_covered, lines_total);
-    let branch_rate = rate(branches_covered, branches_total);
+    let CoverageSummary { lines, branches, .. } = &root.summary;
 
     writeln!(out, "<?xml version=\"1.0\" ?>")?;
     writeln!(
@@ -82,7 +78,13 @@ pub fn write_with_timestamp<W: io::Write>(
     )?;
     writeln!(
         out,
-        "<coverage lines-valid=\"{lines_total}\" lines-covered=\"{lines_covered}\" line-rate=\"{line_rate}\" branches-valid=\"{branches_total}\" branches-covered=\"{branches_covered}\" branch-rate=\"{branch_rate}\" timestamp=\"{timestamp_secs}\" complexity=\"0\" version=\"0.1\">"
+        "<coverage lines-valid=\"{}\" lines-covered=\"{}\" line-rate=\"{}\" branches-valid=\"{}\" branches-covered=\"{}\" branch-rate=\"{}\" timestamp=\"{timestamp_secs}\" complexity=\"0\" version=\"0.1\">",
+        lines.total,
+        lines.covered,
+        rate(lines),
+        branches.total,
+        branches.covered,
+        rate(branches),
     )?;
     writeln!(out, "  <sources>")?;
     writeln!(out, "    <source>.</source>")?;
@@ -105,17 +107,19 @@ fn write_package<W: io::Write>(
     files: &[FileEntry<'_>],
     root_dir: &Path,
 ) -> io::Result<()> {
-    let (lines_total, lines_covered) = accumulate_lines(files.iter().map(|f| f.coverage));
-    let (branches_total, branches_covered) = accumulate_branches(files.iter().map(|f| f.coverage));
-    let line_rate = rate(lines_covered, lines_total);
-    let branch_rate = rate(branches_covered, branches_total);
+    let mut summary = CoverageSummary::default();
+    for entry in files {
+        summary.merge(entry.summary);
+    }
 
     // `complexity` is #REQUIRED on <package> per the Cobertura 0.4 DTD;
     // strict validators (xmllint --valid) reject the document without it.
     writeln!(
         out,
-        "    <package name=\"{}\" line-rate=\"{line_rate}\" branch-rate=\"{branch_rate}\" complexity=\"0\">",
-        xml_attr(name)
+        "    <package name=\"{}\" line-rate=\"{}\" branch-rate=\"{}\" complexity=\"0\">",
+        xml_attr(name),
+        rate(&summary.lines),
+        rate(&summary.branches),
     )?;
     writeln!(out, "      <classes>")?;
     for entry in files {
@@ -126,10 +130,6 @@ fn write_package<W: io::Write>(
     Ok(())
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "istanbul counters are u32 on the wire, so a line count that does not fit is already outside the format"
-)]
 fn write_class<W: io::Write>(
     out: &mut W,
     entry: &FileEntry<'_>,
@@ -143,19 +143,16 @@ fn write_class<W: io::Write>(
 
     let lines = line_hits(file);
     let branches_by_line = branched_lines(file);
-    let (lines_total, lines_covered) =
-        (lines.len() as u32, lines.values().filter(|&&v| v > 0).count() as u32);
-    let (branches_total, branches_covered) = branch_counts(file);
-    let line_rate = rate(lines_covered, lines_total);
-    let branch_rate = rate(branches_covered, branches_total);
 
     // `complexity` is #REQUIRED on <class> per the Cobertura 0.4 DTD;
     // strict validators (xmllint --valid) reject the document without it.
     writeln!(
         out,
-        "        <class name=\"{}\" filename=\"{}\" line-rate=\"{line_rate}\" branch-rate=\"{branch_rate}\" complexity=\"0\">",
+        "        <class name=\"{}\" filename=\"{}\" line-rate=\"{}\" branch-rate=\"{}\" complexity=\"0\">",
         xml_attr(&class_name),
-        xml_attr(&relative)
+        xml_attr(&relative),
+        rate(&entry.summary.lines),
+        rate(&entry.summary.branches),
     )?;
 
     write_methods(out, file)?;
@@ -222,6 +219,7 @@ fn write_lines<W: io::Write>(
 
 struct FileEntry<'a> {
     coverage: &'a FileCoverage,
+    summary: &'a CoverageSummary,
     display_path: &'a str,
 }
 
@@ -232,6 +230,7 @@ struct FileCollector {
 
 struct OwnedFileEntry {
     coverage: Box<FileCoverage>,
+    summary: CoverageSummary,
     display_path: String,
 }
 
@@ -243,7 +242,11 @@ impl Visitor for FileCollector {
             } else {
                 coverage.path.clone()
             };
-            self.files.push(OwnedFileEntry { coverage: coverage.clone(), display_path });
+            self.files.push(OwnedFileEntry {
+                coverage: coverage.clone(),
+                summary: node.summary,
+                display_path,
+            });
         }
         Ok(())
     }
@@ -261,53 +264,23 @@ fn group_by_package<'a>(
             .map(|p| p.to_string_lossy().cow_replace('\\', "/").into_owned())
             .unwrap_or_default();
         let key = if parent.is_empty() { ".".to_owned() } else { parent };
-        out.entry(key)
-            .or_default()
-            .push(FileEntry { coverage: &owned.coverage, display_path: &owned.display_path });
+        out.entry(key).or_default().push(FileEntry {
+            coverage: &owned.coverage,
+            summary: &owned.summary,
+            display_path: &owned.display_path,
+        });
     }
     out
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "istanbul counters are u32 on the wire, so a line count that does not fit is already outside the format"
-)]
-fn accumulate_lines<'a>(files: impl Iterator<Item = &'a FileCoverage>) -> (u32, u32) {
-    let mut total: u32 = 0;
-    let mut covered: u32 = 0;
-    for file in files {
-        let lines = line_hits(file);
-        total += lines.len() as u32;
-        covered += lines.values().filter(|&&v| v > 0).count() as u32;
-    }
-    (total, covered)
-}
-
-fn accumulate_branches<'a>(files: impl Iterator<Item = &'a FileCoverage>) -> (u32, u32) {
-    let mut total: u32 = 0;
-    let mut covered: u32 = 0;
-    for file in files {
-        let (file_total, file_covered) = branch_counts(file);
-        total += file_total;
-        covered += file_covered;
-    }
-    (total, covered)
-}
-
-fn rate(covered: u32, total: u32) -> String {
-    if total == 0 {
-        // Use the 4-decimal form (not bare "0") so every line-rate /
-        // branch-rate attribute uses the same fixed shape; Azure DevOps'
-        // validator has been observed rejecting `"0"` where it expects a
-        // float-shaped value.
-        return "0.0000".to_owned();
-    }
-    let raw = (f64::from(covered) / f64::from(total)).clamp(0.0, 1.0);
-    // Round to 4 decimals; trailing zeros are kept (e.g. "0.5000") to match
-    // the istanbul-reports cobertura output shape. The clamp guards against
-    // corrupted coverage data (covered > total) producing >1.0, which
-    // DTD-strict validators (Azure DevOps) reject.
-    format!("{:.4}", (raw * 10_000.0).round() / 10_000.0)
+/// `pct` of `metric` as a fraction with four decimals.
+///
+/// istanbul-reports writes `pct / 100` too, so a rate has the rules of
+/// [`Metric::new`]: truncated, and full when the metric has no entries. The shape
+/// is fixed because the validator of Azure DevOps has been observed to reject
+/// `"0"` where it expects a float.
+fn rate(metric: &Metric) -> String {
+    format!("{:.4}", metric.pct / 100.0)
 }
 
 #[cfg(test)]
