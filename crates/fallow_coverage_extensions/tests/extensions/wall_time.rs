@@ -727,6 +727,18 @@ fn every_wall_time_helper_binding_is_reserved() {
 }
 
 #[test]
+fn the_helpers_take_no_comment_of_the_source() {
+    // The printer finds the comments of a node by the id of the node. The
+    // helpers come from a second parse, so their ids need new values.
+    let source = "const first = 1;\n".to_owned()
+        + &"/* note */ function f() { return /* note */ first; }\n".repeat(20);
+    let code = instrumented(&source, "wall_time.js", &wall_time(1.0));
+    let (setup, program) = code.split_once("const first = ").expect("the program is printed");
+    assert!(!setup.contains("/* note */"), "a helper has a comment of the source: {setup}");
+    assert_eq!(program.matches("/* note */").count(), 40);
+}
+
+#[test]
 fn monotonic_counters_and_reset_contract() {
     let source = "function ping() { return 1; }";
     let options = wall_time(1.0);

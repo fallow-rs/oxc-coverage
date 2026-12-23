@@ -261,8 +261,7 @@ fn group_by_package<'a>(
         let relative = relative_source_path(&owned.display_path, root_dir);
         let parent = Path::new(&relative)
             .parent()
-            .map(|p| p.to_string_lossy().cow_replace('\\', "/").into_owned())
-            .unwrap_or_default();
+            .map_or_default(|p| p.to_string_lossy().cow_replace('\\', "/").into_owned());
         let key = if parent.is_empty() { ".".to_owned() } else { parent };
         out.entry(key).or_default().push(FileEntry {
             coverage: &owned.coverage,

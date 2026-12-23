@@ -7,6 +7,7 @@
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{ArrowFunctionExpression, Expression, FunctionBody, Program};
+use oxc_ast::builder::AstBuilder;
 use oxc_coverage_transform::{
     CoverageState, global_object_expression, program_declares_global_this,
 };
@@ -49,8 +50,8 @@ use oxc_traverse::TraverseCtx;
 ///
 /// # Source maps
 ///
-/// Give each new node an empty span. The printer then writes no source-map
-/// segment for it.
+/// Give each new node an empty span. The source map of `instrument_with` then
+/// has no original position for it.
 pub trait InstrumentExtension<'a> {
     /// The suffixes that the extension appends to the name of the coverage
     /// function to name its own bindings.
@@ -147,6 +148,11 @@ pub trait InstrumentExtension<'a> {
     /// The extension can insert statements at [`SetupSite::index`]. They run
     /// after the setup and before the statements of the source. A hoisted
     /// function of the source can run earlier, for example in an import cycle.
+    ///
+    /// Each inserted node needs an id that is unique in `program`, because the
+    /// Oxc printer finds the comments of a node by its id. A node from
+    /// `AstBuilder::from_program` has one. The nodes of another parse do not:
+    /// give each of them an id from `program.next_node_id`.
     ///
     /// Return `true` when the extension added a node to the program without its
     /// semantic data, in this call or in an earlier one. The host then builds
@@ -255,9 +261,12 @@ impl SetupSite<'_> {
     /// The identifiers of the expression have no semantic data. Return `true`
     /// from [`InstrumentExtension::after_setup`] when you add it to the
     /// program.
+    ///
+    /// `ast` is the builder of the program that gets the expression, from
+    /// `AstBuilder::from_program`.
     #[must_use]
-    pub fn global_object<'a>(&self, allocator: &'a Allocator) -> Expression<'a> {
-        global_object_expression(allocator, self.scoping, self.coverage_function)
+    pub fn global_object<'a>(&self, ast: &AstBuilder<'a>) -> Expression<'a> {
+        global_object_expression(ast, self.scoping, self.coverage_function)
     }
 
     /// `true` when the program declares `globalThis` at run time.

@@ -5,8 +5,12 @@ use std::cell::RefCell;
 use std::process::Command;
 
 use oxc_allocator::{Allocator, Vec as ArenaVec};
-use oxc_ast::ast::{ArrowFunctionExpression, Expression, FunctionBody, Program, Statement};
-use oxc_ast_visit::{VisitMut, walk_mut};
+use oxc_ast::AstKind;
+use oxc_ast::ast::{
+    ArrowFunctionExpression, Expression, FunctionBody, NodeIdCounter, Program, Statement,
+};
+use oxc_ast::builder::AstBuilder;
+use oxc_ast_visit::{Visit, VisitMut, walk_mut};
 use oxc_coverage_instrument::{
     CoverageMapFacts, FileCoverage, InputMapCoverage, InputSourceMap, InstrumentExtension,
     InstrumentOptions, InstrumentProgramResult, RangeEnds, SetupSite, TransformSite, instrument,
@@ -225,6 +229,7 @@ impl<'a> InstrumentExtension<'a> for CallCounter<'a> {
         let parsed =
             Parser::new(allocator, allocator.alloc_str(&helper), SourceType::cjs()).parse();
         for (offset, statement) in parsed.program.body.into_iter().enumerate() {
+            NodeIdWriter(program.next_node_id).visit_statement(&statement);
             program.body.insert(site.index + offset, statement);
         }
         true
@@ -288,9 +293,21 @@ impl<'a> InstrumentExtension<'a> for GlobalReader<'_> {
         );
         let mut parsed =
             Parser::new(allocator, allocator.alloc_str(&helper), SourceType::cjs()).parse();
-        PlaceholderWriter(Some(site.global_object(allocator))).visit_program(&mut parsed.program);
-        program.body.insert(site.index, parsed.program.body.pop().expect("one statement"));
+        let global = site.global_object(&AstBuilder::from_program(allocator, program));
+        PlaceholderWriter(Some(global)).visit_program(&mut parsed.program);
+        let statement = parsed.program.body.pop().expect("one statement");
+        NodeIdWriter(program.next_node_id).visit_statement(&statement);
+        program.body.insert(site.index, statement);
         true
+    }
+}
+
+/// Gives each node of another parse an id of the program that gets the node.
+struct NodeIdWriter<'a>(NodeIdCounter<'a>);
+
+impl<'a> Visit<'a> for NodeIdWriter<'_> {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        kind.set_node_id(self.0.next_id());
     }
 }
 

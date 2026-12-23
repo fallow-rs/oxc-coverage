@@ -539,6 +539,22 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
         self.ignored_prop_stack.pop();
     }
 
+    fn enter_object_method_property(
+        &mut self,
+        method: &mut ObjectMethodProperty<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        self.register_object_method(method, ctx);
+    }
+
+    fn exit_object_method_property(
+        &mut self,
+        _method: &mut ObjectMethodProperty<'a>,
+        _ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        self.ignored_prop_stack.pop();
+    }
+
     fn enter_statement(
         &mut self,
         stmt: &mut Statement<'a>,

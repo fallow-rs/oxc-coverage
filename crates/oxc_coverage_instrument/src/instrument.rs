@@ -839,9 +839,8 @@ fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
 ///
 /// The function adds the coverage counters and inserts the coverage setup at
 /// the start of the program body, after the hashbang and the directives. The
-/// setup nodes have empty spans, so a printer emits no source-map segment for
-/// them and the mappings of the original nodes need no adjustment. The
-/// returned scoping describes the instrumented program.
+/// setup nodes have empty spans, so the mappings of the original nodes need no
+/// adjustment. The returned scoping describes the instrumented program.
 ///
 /// # Errors
 ///
@@ -1220,16 +1219,17 @@ impl<'a> Visit<'a> for ClassMemberCollector {
         match kind {
             AstKind::PropertyDefinition(prop) => self.push_member(
                 prop.r#static,
-                prop.computed.then(|| prop.key.span()),
+                prop.key.is_computed().then(|| prop.key.span()),
                 prop.value.as_ref().map(GetSpan::span),
             ),
             AstKind::AccessorProperty(prop) => self.push_member(
                 prop.r#static,
-                prop.computed.then(|| prop.key.span()),
+                prop.key.is_computed().then(|| prop.key.span()),
                 prop.value.as_ref().map(GetSpan::span),
             ),
             AstKind::MethodDefinition(method) => {
-                self.push_member(method.r#static, method.computed.then(|| method.key.span()), None);
+                let key = method.key.is_computed().then(|| method.key.span());
+                self.push_member(method.r#static, key, None);
             }
             AstKind::StaticBlock(block) => self.push_member(true, None, Some(block.span)),
             _ => {}
@@ -1272,7 +1272,44 @@ fn emit_code(
         .with_source_text(source)
         .with_scoping(Some(scoping))
         .build(program);
-    EmitResult { code: codegen_ret.code, source_map: codegen_ret.map.map(|sm| sm.to_json_string()) }
+    let source_map = codegen_ret.map.map(|mut map| {
+        // Codegen gives a line that has no segment the original position of the
+        // segment before it. The coverage setup and the counters are on such
+        // lines, but they have no original position. Remove these segments.
+        // A segment without a source has no effect at the start of a line.
+        let mut parts = map.into_parts();
+        let tokens = &parts.tokens;
+        parts.tokens = tokens
+            .iter()
+            .enumerate()
+            .filter(|&(index, token)| {
+                let line = token.get_dst_line();
+                let previous = index.checked_sub(1).map(|previous| &tokens[previous]);
+                if previous.is_some_and(|previous| previous.get_dst_line() == line) {
+                    return true;
+                }
+                if token.get_source_id().is_none() {
+                    return false;
+                }
+                let repeats_previous = previous.is_some_and(|previous| {
+                    previous.get_source_id() == token.get_source_id()
+                        && previous.get_src_line() == token.get_src_line()
+                        && previous.get_src_col() == token.get_src_col()
+                });
+                let is_last_of_line =
+                    tokens.get(index + 1).is_none_or(|next| next.get_dst_line() != line);
+                let covers_line = token.get_dst_col() == 0
+                    && token.get_name_id().is_none()
+                    && repeats_previous
+                    && is_last_of_line;
+                !covers_line
+            })
+            .map(|(_, token)| *token)
+            .collect();
+        map = parts.into();
+        map.to_json_string()
+    });
+    EmitResult { code: codegen_ret.code, source_map }
 }
 
 /// Error type for instrumentation failures.

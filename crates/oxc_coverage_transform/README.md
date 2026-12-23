@@ -5,7 +5,8 @@ the parser and the printer.
 
 > **Stability:** this crate is `0.x` and its API has no stability promise. A
 > release can change or remove any public item. The API takes and returns Oxc
-> types, so the host must use the same Oxc minor version as this crate.
+> types, so the host must use the same Oxc minor version as this crate: see
+> [Oxc version](#oxc-version).
 
 ## Overview
 
@@ -38,6 +39,15 @@ The crate depends on these Oxc crates only:
 It does not use a parser, a printer, a source-map library, a serialization
 library, or the Istanbul data model.
 
+## Oxc version
+
+Each version of this crate works with one Oxc minor version:
+
+| `oxc_coverage_transform` | Oxc |
+|:-------------------------|:----|
+| 0.24 | 0.164 |
+| 0.23 | 0.158 |
+
 ## Host contract
 
 A host does these steps:
@@ -55,7 +65,11 @@ A host does these steps:
 
 After step 6, the scoping describes the program. The host can run the next
 transform, or print the program, without a new semantic pass. The setup nodes
-have empty spans, so the printer emits no source-map segment for them.
+have empty spans, so the mappings of the source need no adjustment.
+
+The Oxc printer writes no segment for an empty span. However, it gives a line
+without a segment the original position of the segment before it. A line of the
+setup or a counter can thus have a mapping when the host prints the program.
 
 ```rust
 use oxc_allocator::Allocator;

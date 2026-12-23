@@ -191,7 +191,11 @@ The returned program is complete. The setup statements follow the hashbang and
 the directive prologue, and every inserted identifier has a symbol or a
 reference in the returned scoping. A later Oxc transform or the code generator
 can use the program and the scoping as they are. The inserted nodes have empty
-spans, so the code generator adds no source-map segment for them.
+spans, so the mappings of the original nodes need no adjustment.
+
+The Oxc printer writes no segment for an empty span. However, it gives a line
+without a segment the original position of the segment before it. A line of the
+setup or a counter can thus have a mapping when the host prints the program.
 
 ```toml
 [dependencies]

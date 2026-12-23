@@ -51,9 +51,11 @@ the Oxc AST, semantic and traverse crates only.
 Each generated identifier is a reference to a declared symbol, and each
 generated function and block has a scope. The scoping stays valid for the
 instrumented program, so a later transform or the printer needs no second
-semantic pass. The setup nodes have empty spans. The printer emits no
-source-map segment for an empty span, so the mappings of the original nodes
-need no adjustment.
+semantic pass. The setup nodes have empty spans, so the mappings of the
+original nodes need no adjustment. The Oxc printer gives a generated line
+without a segment the original position of the segment before it.
+`oxc_coverage_instrument` removes these segments, so the generated code has no
+original position in its source map.
 
 ### Kernel and adapter
 

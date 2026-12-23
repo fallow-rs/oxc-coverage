@@ -73,7 +73,7 @@ impl WallTimeIndex {
 
     /// Sampled functions of the report file at `path`.
     pub(super) fn file(&self, path: &str) -> &[FunctionTiming] {
-        self.files.get(path).map(Vec::as_slice).unwrap_or_default()
+        self.files.get(path).map_or_default(Vec::as_slice)
     }
 
     /// Lines that the section of the report file at `path` links to.
