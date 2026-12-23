@@ -254,7 +254,7 @@ pub struct WallTimeOptions {
 #[derive(Debug, Clone)]
 pub struct FunctionWallTime {
     /// Monotonic count of sampled calls that completed. A call that measures until
-    /// a promise settles counts at settlement.
+    /// a promise settles counts after the promise settles.
     pub samples: f64,
     /// Monotonic sum of sampled total wall time in milliseconds.
     pub total_ms: f64,

@@ -25,11 +25,11 @@
 //! concurrent async calls. Returns of a Promise or thenable outside a user
 //! `try` are awaited when sampled so total wall time covers settlement without
 //! altering resolution values, rejection reasons, or unhandled-rejection
-//! tracking. In a user `try` block without `finally`, or in a non-async
-//! function, a settlement listener on a plain `Promise` records total wall time
-//! without entering the user's `catch`. Each other value ends the measurement at
-//! the return. A `return` in the `try` or `catch` block of a statement with a
-//! `finally` block has no listener, so its measurement ends with that `finally`.
+//! tracking. A non-async function gets a settlement listener on a plain
+//! `Promise`. An `async` function gets one in a user `try` block without
+//! `finally`. The listener does not enter the user's `catch`. Each other value
+//! ends the measurement at the return. A `return` in the `try` or `catch` block
+//! of a statement with a `finally` block has no listener.
 //!
 //! The settlement listener is a `then` call, and the function returns the
 //! promise of that call. A caller of a non-async function thus gets a different
@@ -703,10 +703,11 @@ fn async_end_expression<'a>(
     Expression::new_logical_expression(SPAN, test, LogicalOperator::Or, end, ctx)
 }
 
-/// Rewrite `return expr` statements in a synchronous function body (outside any
-/// user `try ... finally`) that might return a plain `Promise`, so sampled
-/// calls measure until settlement. The settle helper returns the promise of its
-/// `then` call, so a rejection that no caller handles stays unhandled.
+/// Rewrites each `return expr` in a synchronous function body that can return a
+/// plain `Promise`, so sampled calls measure until settlement. It skips a
+/// `return` in the `try` or `catch` block of a statement with a `finally` block.
+/// The settle helper returns the promise of its `then` call, so a rejection that
+/// no caller handles stays unhandled.
 struct SyncBodyRewriter<'c, 'a> {
     fn_id: usize,
     finally_depth: usize,

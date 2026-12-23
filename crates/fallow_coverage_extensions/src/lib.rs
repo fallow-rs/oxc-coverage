@@ -34,7 +34,7 @@
 //!
 //! - **Total time (`totalMs`)**: measures elapsed wall time from entry to
 //!   return or throw. For `async` functions and non-async functions that
-//!   return a plain `Promise`, measurement continues until settlement. The
+//!   return a plain `Promise`, measurement can continue until settlement. The
 //!   section below gives the limits for non-async functions.
 //! - **Self time (`selfMs`)**: measures active synchronous time. It excludes
 //!   nested sampled calls (including cross-file calls) and awaited idle time.
@@ -56,16 +56,18 @@
 //! A sampled call measures until settlement only for a real promise that has
 //! the prototype of the global `Promise` and no own property. The `return` must
 //! not be in the `try` or `catch` block of a statement that has a `finally`
-//! block. Each other value ends the measurement at the return. Examples are a
-//! custom thenable, a subclass instance, a proxy, and
-//! `Object.create(Promise.prototype)`.
+//! block. A `return` in the `finally` block itself has no such limit. Each other
+//! value ends the measurement at the return. Examples are a custom thenable, a
+//! subclass instance, a proxy, and `Object.create(Promise.prototype)`.
 //!
-//! - The helpers record the sample at settlement, for a fulfilled and for a
-//!   rejected promise. A promise that never settles gives no sample. A
-//!   synchronous throw records its sample at the throw.
+//! - The helpers record the sample when the settlement callback runs, for a
+//!   fulfilled and for a rejected promise. If a measured promise never settles,
+//!   the call gives no sample. A synchronous throw records its sample at the
+//!   throw.
 //! - `selfMs` contains only the synchronous time of the call.
-//! - The call returns a new promise with the same value or rejection reason.
-//!   The new promise is a different object and settles after the original.
+//! - The call returns a new promise that resolves with the same value or
+//!   forwards the rejection reason. It is a different object and settles after
+//!   the original.
 //! - The original promise counts as handled, and the new promise needs its own
 //!   rejection handler. If the program ignores the return value, a rejection
 //!   that it handles on the original promise becomes an unhandled rejection.

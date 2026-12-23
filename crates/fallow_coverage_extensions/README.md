@@ -98,11 +98,12 @@ function. The list below gives the functions that the extension skips.
 - An `async` function measures `totalMs` until settlement (fulfilled or
   rejected) and excludes awaited idle time from `selfMs`. It preserves return
   values, rejection reasons, and unhandled-rejection events. A `return` in a
-  `try` statement has two limits. With a `finally` block, `totalMs` ends when
-  that block ends. In a `try` block without `finally`, only a plain `Promise`
-  extends `totalMs` until settlement.
-- A non-async function that returns a plain `Promise` measures `totalMs` until
-  settlement, and a sampled call returns a new promise. See
+  `try` statement has two limits. If the statement has a `finally` block, a
+  `return` in its `try` or `catch` block does not extend `totalMs` past that
+  block. In a `try` block without `finally`, only a plain `Promise` extends
+  `totalMs` until settlement.
+- A non-async function that returns a plain `Promise` can measure `totalMs` until
+  settlement. A sampled call then returns a new promise. See
   [Non-async functions that return a `Promise`](#non-async-functions-that-return-a-promise).
 - The extension skips generators (`function*`, `async function*`) and
   ignored functions. It also skips bodies whose top-level function declarations
@@ -129,46 +130,58 @@ A sampled call measures until settlement when all these conditions are true:
   different realm have a different prototype.
 - The value has no own property, with a string key or a symbol key.
 - The `return` statement is not in the `try` block or the `catch` block of a
-  `try` statement that has a `finally` block.
+  `try` statement that has a `finally` block. A `return` in the `finally` block
+  itself can measure until settlement.
+
+If one of the checks or the `then` call of the helper throws, the call measures
+only until the return.
 
 The result of the call selects the end of `totalMs`:
 
 | Result of the call | `totalMs` ends | Sample recorded |
 |:-------------------|:---------------|:----------------|
-| A promise that obeys the conditions, fulfilled or rejected | At settlement | At settlement |
+| A promise that obeys the conditions, fulfilled or rejected | When the settlement callback runs | When the settlement callback runs |
 | A promise that obeys the conditions and never settles | Not applicable | Never |
 | Each other value, such as a custom thenable | When the function returns, after each `finally` block | At the return |
 | A synchronous throw | When the function throws | At the throw |
 
-- `totalMs` starts when the call starts, not when the code creates the promise.
-  It includes the delay before the runtime calls the settlement callback.
+- `totalMs` starts at the start of the function body, after the default
+  parameters. The creation time of a cached promise has no effect.
+- `totalMs` includes the delay between settlement and the settlement callback.
+- The `return` statement selects the measurement before an iterator or a `using`
+  resource closes. If that cleanup throws, the sample still depends on the
+  promise, not on the throw.
 - `selfMs` is the synchronous time of the call, without nested sampled calls. The
   wait for settlement is not in the `selfMs` of the function or of its caller.
 - The store does not show if a call fulfilled, rejected or threw.
 - A read of the store does not include the calls that still wait for settlement.
 
 A call that measures until settlement returns the promise that
-`Promise.prototype.then` creates. It has the same value or rejection reason as
-the original promise, but these differences are visible to the program:
+`Promise.prototype.then` creates. It forwards the rejection reason, or it
+resolves with the value of the original promise. These differences are visible to
+the program:
 
 - The two promises are different objects. A function that returns a cached
   promise gives a new object for each sampled call, so an identity comparison
   fails.
 - The new promise settles after the original promise. The order of callbacks can
   change.
+- The new promise reads the `then` property of the value again. If the value got a
+  `then` method after the original promise fulfilled, the new promise follows it.
 - The original promise counts as handled. The new promise needs its own rejection
   handler. If the program handles only the original promise and ignores the
   return value, the runtime reports an unhandled rejection that does not occur
-  without sampling. By default, Node.js then stops the process.
+  without sampling. By default, Node.js 15 and later then stop the process.
 
 Unsampled calls and all other sampled calls return the original value. The
-helpers do not call its `then` method or read its properties through a `get` trap.
-They do read its prototype and can read its own keys, so the `getPrototypeOf` and
-`ownKeys` traps of a proxy can run.
+helpers do not call its `then` method or run its `get` trap. A sampled call does
+read the prototype and can read the own keys. The `getPrototypeOf` and `ownKeys`
+traps of a proxy can thus run.
 
-In Node.js, an `async_hooks` hook with an `init` callback adds own symbols to each
-new promise. A call that returns such a promise measures only until the return.
-In Node.js 22 and earlier, `AsyncLocalStorage` has the same effect.
+In Node.js, an enabled `async_hooks` hook with an `init` callback adds own symbols
+to each new promise. A call that returns such a promise measures only until the
+return. In Node.js 23 and earlier, active `AsyncLocalStorage` has the same effect
+by default.
 
 ## License
 

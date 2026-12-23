@@ -108,7 +108,7 @@ export interface OxcWallTimeOptions {
 export interface FunctionWallTime {
   /**
    * Monotonic count of sampled calls that completed. A call that measures until a
-   * promise settles counts at settlement.
+   * promise settles counts after the promise settles.
    */
   samples: number;
   /** Monotonic sum of sampled total wall time in milliseconds. */
