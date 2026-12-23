@@ -36,6 +36,13 @@ const normalizeLcov = (lcov) =>
     .map(numberBranches)
     .join('end_of_record');
 
+/** The function records of `src/prices.ts`. V8 mode gives a better name to some functions of other files. */
+const priceFunctions = (lcov) =>
+  lcov
+    .split('end_of_record')
+    .find((record) => record.includes('SF:src/prices.ts'))
+    .match(/^FN.*$/gm);
+
 test('Istanbul mode reports what @vitest/coverage-istanbul reports', async () => {
   const expected = await run('istanbul');
   const actual = await run('oxc-istanbul');
@@ -50,6 +57,7 @@ test('V8 mode reports the metrics that @vitest/coverage-v8 reports', async () =>
   const actual = await run('oxc-v8');
   assert.deepEqual(actual.errors, []);
   assert.deepEqual(metrics(actual.summary), metrics(expected.summary));
+  assert.deepEqual(priceFunctions(actual.lcov), priceFunctions(expected.lcov));
 });
 
 for (const [reference, provider] of [

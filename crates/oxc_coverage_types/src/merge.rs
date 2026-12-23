@@ -708,7 +708,7 @@ fn push_line_column(key: &mut String, position: &Position, flavor: UnknownColumn
 
 /// Give each function in `fn_map` its own name, in id order.
 ///
-/// The second function with a name gets the suffix `_2`, the next one `_3`. A
+/// The second function with a name gets the first free suffix from `_2` on. A
 /// second `(anonymous_N)` gets the next free number. [`merge_coverage_map`]
 /// does this for each file that it merges. Call this function for a file whose
 /// counters were added up without that merge.

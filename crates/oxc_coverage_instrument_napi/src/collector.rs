@@ -485,6 +485,8 @@ impl Collector {
         for mut file in files {
             ignored.remove_from(&mut file);
             clear_implicit_else_locations(&mut file);
+            // `ast-v8-to-istanbul` gives the functions of a script unique names.
+            rename_conflicting_functions(&mut file.fn_map);
             insert_or_merge_coverage(&mut self.converted, file);
         }
     }
@@ -498,7 +500,7 @@ impl Collector {
         self.scripts.clear();
         self.script_index.clear();
         let mut files = std::mem::take(&mut self.converted);
-        // `ast-v8-to-istanbul` gives the functions of a file unique names.
+        // Two scripts of one file can have functions with the same name.
         for file in files.values_mut() {
             rename_conflicting_functions(&mut file.fn_map);
         }
@@ -506,17 +508,24 @@ impl Collector {
         for (id, GroupCounters { counters, merged }) in std::mem::take(&mut self.counters) {
             let shape = &self.shapes[id];
             let mut coverage = shape.with_counters(counters);
+            let embedded = coverage.input_source_map.is_some();
+            if !embedded {
+                if shape.mapped && is_empty(&coverage) {
+                    continue;
+                }
+                // Before the rename: an ignored function takes no name.
+                shape.ignored.remove_from(&mut coverage);
+            }
             if merged {
                 rename_conflicting_functions(&mut coverage.fn_map);
             }
-            if coverage.input_source_map.is_some() {
+            if embedded {
                 for mut file in remap(coverage, None, ISTANBUL_RANGE_ENDS) {
                     shape.ignored.remove_from(&mut file);
                     shape_of.remove(&file.path);
                     insert_or_merge_coverage(&mut files, file);
                 }
-            } else if !(shape.mapped && is_empty(&coverage)) {
-                shape.ignored.remove_from(&mut coverage);
+            } else {
                 if files.contains_key(&coverage.path) {
                     shape_of.remove(&coverage.path);
                 } else {
@@ -903,9 +912,17 @@ mod tests {
     #[test]
     fn converted_v8_coverage_keeps_function_names_apart() {
         let mut collector = Collector::default();
-        collector
-            .add_untested_v8(SAME_NAMES, PATH, None, &V8ToIstanbulOptions::default())
-            .expect("the source is valid");
-        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"]);
+        let add = |collector: &mut Collector, source: &str| {
+            collector
+                .add_untested_v8(source, PATH, None, &V8ToIstanbulOptions::default())
+                .expect("the source is valid");
+        };
+        add(&mut collector, SAME_NAMES);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"], "one script");
+
+        // The names of a script are unique before the scripts are merged.
+        add(&mut collector, "function f() {}\nfunction f() {}");
+        add(&mut collector, "\n\nfunction f() {}\nfunction f() {}");
+        assert_eq!(function_names(&mut collector), ["f", "f_2", "f_3", "f_2_2"], "two scripts");
     }
 }
