@@ -500,12 +500,11 @@ first when the map carries an `inputSourceMap`.
 
 ## Architecture
 
-The package is a napi-rs binding over `oxc_coverage_instrument`,
-`oxc_coverage_report`, and `oxc_coverage_reports`; all instrumentation,
-remapping, conversion, and reporting logic lives in Rust, and the
-JavaScript layer only marshals options and JSON. Coverage maps cross the boundary
-as JSON strings rather than as object graphs, which keeps one serialization
-format between the native and WebAssembly bindings.
+The package is a napi-rs binding over `oxc_coverage_instrument` and
+`oxc_coverage_reports`; all instrumentation, remapping, conversion, and reporting
+logic lives in Rust, and the JavaScript layer only marshals options and JSON.
+Coverage maps cross the boundary as JSON strings rather than as object graphs,
+which keeps one serialization format between the native and WebAssembly bindings.
 
 ### Runtime matrix
 

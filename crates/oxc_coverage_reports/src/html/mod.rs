@@ -62,7 +62,6 @@ mod wall_time;
 use std::io;
 use std::path::{Component, Path};
 
-use oxc_coverage_report::{CoverageMap, NodeKind, ReportNode, summarize};
 use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_map};
 use rayon::prelude::*;
 
@@ -74,6 +73,8 @@ use paths::PhysicalPaths;
 
 pub use options::{HtmlOptions, HtmlOptionsError};
 use wall_time::WallTimeIndex;
+
+use crate::{CoverageMap, NodeKind, ReportNode, summarize};
 pub use wall_time::WallTimeStore;
 
 /// Render a complete HTML coverage report into `output_dir` and return the

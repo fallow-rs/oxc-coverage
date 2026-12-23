@@ -29,10 +29,10 @@ use std::{
 };
 
 use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, WallTimeOptions, instrument};
-use oxc_coverage_report::{CoverageMap, ReportNode, summarize};
 use oxc_coverage_reports::{
-    Format,
+    CoverageMap, Format, ReportNode,
     html::{HtmlOptions, WallTimeStore},
+    summarize,
 };
 use oxc_coverage_types::parse_coverage_map_validated;
 

@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use oxc_coverage_report::ReportNode;
 use oxc_coverage_types::FileCoverage;
 
 use super::RenderContext;
@@ -14,6 +13,7 @@ use super::highlight;
 use super::line_coverage::{BranchSummary, compute_branched_lines, compute_fn_lines};
 use super::page::{PageInput, SummaryHeaderInput, render_page, render_summary_header};
 use super::wall_time::render_file_section;
+use crate::ReportNode;
 use crate::escape::html_text;
 use crate::projection::line_hits;
 

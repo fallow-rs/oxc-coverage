@@ -3,9 +3,9 @@
 //! Mirrors istanbul-lib-coverage's `CoverageSummary` shape so consumers can
 //! round-trip through json-summary without field translation.
 
-use std::collections::BTreeSet;
-
 use oxc_coverage_types::FileCoverage;
+
+use crate::projection::{branch_counts, count, line_hits};
 
 /// Coverage counts for one of the four Istanbul metrics.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,6 +53,14 @@ impl Metric {
 }
 
 /// The four-metric per-file or per-folder coverage summary.
+///
+/// Two inventories set the totals. The statement, function and branch totals
+/// come from the location maps (`statementMap`, `fnMap`, `branchMap`), so a
+/// damaged counter map cannot change them. istanbul-lib-coverage reads these
+/// totals from the counter maps. The line total follows the `s` counter map, as
+/// istanbul-lib-coverage does: a `statementMap` entry without a counter adds no
+/// line. The per-line projections of the lcov, cobertura and html reporters
+/// follow the same two rules.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CoverageSummary {
     /// Distinct source lines that carry at least one statement.
@@ -97,22 +105,6 @@ fn pct(covered: u32, total: u32) -> f64 {
     (raw / 10.0).floor() / 100.0
 }
 
-/// Narrow a container length to the `u32` width Istanbul counters use.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a coverage map with u32::MAX entries cannot be held by the parser that produced it"
-)]
-fn count(len: usize) -> u32 {
-    len as u32
-}
-
-// istanbul-lib-coverage derives the statement, function and branch totals from
-// the counter maps (`computeSimpleTotals` / `computeBranchTotals`,
-// istanbul-lib-coverage 3.2.2 `lib/file-coverage.js`), so a counter map that is
-// missing entries, or longer than its metadata declares, moves the denominator.
-// The totals below come from the location maps instead, which are the
-// instrumenter's authoritative inventory, so a malformed counter map cannot
-// change them.
 fn statements_metric(file: &FileCoverage) -> Metric {
     let total = count(file.statement_map.len());
     let covered = count(
@@ -129,39 +121,13 @@ fn functions_metric(file: &FileCoverage) -> Metric {
 }
 
 fn branches_metric(file: &FileCoverage) -> Metric {
-    let mut total = 0;
-    let mut covered = 0;
-    for (id, entry) in &file.branch_map {
-        total += count(entry.locations.len());
-        for arm_index in 0..entry.locations.len() {
-            let hits = file.b.get(id).and_then(|arms| arms.get(arm_index)).copied().unwrap_or(0);
-            covered += u32::from(hits > 0);
-        }
-    }
+    let (total, covered) = branch_counts(file);
     Metric::new(total, covered)
 }
 
 fn lines_metric(file: &FileCoverage) -> Metric {
-    let mut all_lines: BTreeSet<u32> = BTreeSet::new();
-    let mut hit_lines: BTreeSet<u32> = BTreeSet::new();
-    // Istanbul treats the counter map as authoritative for line coverage.
-    // Metadata without a matching counter contributes no source line.
-    for (id, hits) in &file.s {
-        let Some(loc) = file.statement_map.get(id) else {
-            continue;
-        };
-        let line = loc.start.line;
-        // Istanbul lines are 1-based, so 0 is the unknown-position sentinel
-        // rather than a source line.
-        if line == 0 {
-            continue;
-        }
-        all_lines.insert(line);
-        if *hits > 0 {
-            hit_lines.insert(line);
-        }
-    }
-    Metric::new(count(all_lines.len()), count(hit_lines.len()))
+    let lines = line_hits(file);
+    Metric::new(count(lines.len()), count(lines.values().filter(|&&hits| hits > 0).count()))
 }
 
 #[cfg(test)]

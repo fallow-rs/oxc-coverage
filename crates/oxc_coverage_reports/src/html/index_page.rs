@@ -3,13 +3,12 @@
 
 use std::fmt::Write as _;
 
-use oxc_coverage_report::{Metric, ReportNode};
-
 use super::RenderContext;
 use super::page::{PageInput, SummaryHeaderInput, pct_class, render_page, render_summary_header};
 use super::paths::PhysicalPaths;
 use super::wall_time::render_folder_section;
 use crate::escape::{html_attr, html_text};
+use crate::{Metric, ReportNode};
 
 pub(super) fn render_folder_index(
     node: &ReportNode,

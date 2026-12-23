@@ -96,8 +96,7 @@ reporter; the reporting crate implements the formats named below.
 | [`oxc_coverage_types`](crates/oxc_coverage_types/README.md) | `istanbul-lib-coverage` (data model) |
 | [`oxc_coverage_source_maps`](crates/oxc_coverage_source_maps/README.md) | `istanbul-lib-source-maps` |
 | [`oxc_coverage_v8`](crates/oxc_coverage_v8/README.md) | `v8-to-istanbul` |
-| [`oxc_coverage_report`](crates/oxc_coverage_report/README.md) | `istanbul-lib-report` |
-| [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) | `istanbul-reports` (partial) |
+| [`oxc_coverage_reports`](crates/oxc_coverage_reports/README.md) | `istanbul-lib-report`, `istanbul-reports` (partial) |
 
 [`oxc_coverage_transform`](crates/oxc_coverage_transform/README.md) is the
 transform kernel below the first row. It replaces no Istanbul package. A host
@@ -139,8 +138,8 @@ rendered report.
         |  remapped FileCoverage
         v
    +-----------------------------+
-   | oxc_coverage_report         |  tree, summary, visitor
-   | oxc_coverage_reports        |  text, text-summary, json-summary,
+   | oxc_coverage_reports        |  tree, summary, visitor; text,
+   |                             |  text-summary, json-summary,
    |                             |  lcov, cobertura, html
    +-----------------------------+
 ```
@@ -208,8 +207,8 @@ Four rules keep the boundary.
    callers thus have no `cfg` attribute, and a core build has no wall-time
    field, branch, or helper text.
 3. **An extension does not reach a reporter.** `oxc_coverage_instrument` does
-   not depend on `oxc_coverage_report` or `oxc_coverage_reports`, so a Fallow
-   consumer of the instrumenter does not build a reporter. The `html` reporter,
+   not depend on `oxc_coverage_reports`, so a Fallow consumer of the
+   instrumenter does not build a reporter. The `html` reporter,
    its syntax highlighter, and its use of `oxc_coverage_source_maps` are behind
    the `html` feature of `oxc_coverage_reports`.
 4. **The data model has no gate.** `FileCoverage::x_fallow_function_map` and
@@ -231,7 +230,7 @@ does three checks:
   exact list of seven Oxc crates.
 - It reads the normal and build dependencies from `cargo tree` for each
   feature set. A core build must not reach `sha2`, and no instrumenter build
-  may reach a reporter crate or an `html` dependency. No reporter build may
+  may reach the reporter crate or an `html` dependency. No reporter build may
   reach the instrumenter. A reporter build without `html` must not reach
   `oxc_coverage_source_maps`. The transform kernel must not reach a parser, a
   printer, a source-map library, or another crate of the workspace.

@@ -88,8 +88,8 @@ Run `oxc-coverage-instrument --help` for the full flag list.
 ## Architecture
 
 The binary owns argument parsing, file IO, and the process exit code, and nothing
-else. Instrumentation is delegated to `oxc_coverage_instrument`, summarization to
-`oxc_coverage_report`, and rendering to `oxc_coverage_reports` through its
+else. Instrumentation is delegated to `oxc_coverage_instrument`, and
+summarization and rendering to `oxc_coverage_reports`. Rendering uses its
 `Format` enum, so a format added to the reporters crate reaches the CLI as a new
 `--format` value rather than as new rendering code here.
 

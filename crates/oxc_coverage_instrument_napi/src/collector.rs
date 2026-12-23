@@ -18,9 +18,10 @@ use oxc_coverage_instrument::{
     V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, instrument,
     v8_to_istanbul_with_options,
 };
-use oxc_coverage_report::CoverageMap;
 use oxc_coverage_source_maps::insert_or_merge_coverage;
-use oxc_coverage_types::{Location, MergeableCoverageMap, UnknownColumns, merge_coverage_map};
+use oxc_coverage_types::{
+    CoverageMap, Location, MergeableCoverageMap, UnknownColumns, merge_coverage_map,
+};
 use oxc_coverage_v8::merge_script_functions;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};

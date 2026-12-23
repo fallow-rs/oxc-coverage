@@ -4,9 +4,8 @@
 
 use std::fmt::Write as _;
 
-use oxc_coverage_report::{CoverageSummary, ReportNode};
-
 use crate::escape::{html_attr, html_text};
+use crate::{CoverageSummary, ReportNode};
 
 /// Filename used for every folder-level index page.
 const INDEX_FILE: &str = "index.html";

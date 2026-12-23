@@ -7,9 +7,10 @@
 mod common;
 
 use common::TWO_FILE_MAP;
-use oxc_coverage_report::summarize;
 use oxc_coverage_reports::html::HtmlOptions;
-use oxc_coverage_reports::{Format, json_summary, lcov, text, text_summary};
+use oxc_coverage_reports::{
+    CoverageMap, Format, json_summary, lcov, summarize, text, text_summary,
+};
 use oxc_coverage_types::{parse_coverage_map, parse_coverage_map_validated};
 use std::path::Path;
 
@@ -18,7 +19,7 @@ const EMPTY_MAP: &str =
 
 const NULL_INNER_PATH_MAP: &str = r#"{"canonical.js":{"path":null,"statementMap":{"0":{"start":{"line":1,"column":0},"end":{"line":1,"column":33}}},"fnMap":{},"branchMap":{},"s":{"0":1},"f":{},"b":{}}}"#;
 
-fn reject_directory_write(format: Format, map: &oxc_coverage_report::CoverageMap, dir: &Path) {
+fn reject_directory_write(format: Format, map: &CoverageMap, dir: &Path) {
     let error = format
         .write_to_dir(map, Path::new(""), dir, &HtmlOptions::default())
         .expect_err("single-file formats must reject write_to_dir");

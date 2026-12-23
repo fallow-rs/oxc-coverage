@@ -27,8 +27,8 @@ const HTML_CRATES = ['syntect', 'two-face', 'rayon', 'cap-std', 'cap-fs-ext'];
  * only the `html` feature may reach them.
  */
 const SOURCE_MAP_CRATES = ['oxc_coverage_source_maps', 'url'];
-/** The reporter crates. The instrumenter must not reach them. */
-const REPORTER_CRATES = ['oxc_coverage_report', 'oxc_coverage_reports'];
+/** The reporter crate. The instrumenter must not reach it. */
+const REPORTER_CRATES = ['oxc_coverage_reports'];
 /** The instrumenter and its parser. The reporters must not reach them. */
 const INSTRUMENTER_CRATES = [
   'oxc_coverage_instrument',
@@ -119,15 +119,9 @@ export const DEPENDENCY_RULES = [
     forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
-    name: 'report tree',
-    cargoArgs: ['-p', 'oxc_coverage_report'],
-    required: ['oxc_coverage_types'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
-  },
-  {
     name: 'reporters without html',
     cargoArgs: ['-p', 'oxc_coverage_reports', '--no-default-features'],
-    required: ['oxc_coverage_report'],
+    required: ['oxc_coverage_types'],
     forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...SOURCE_MAP_CRATES, ...INSTRUMENTER_CRATES],
   },
   {

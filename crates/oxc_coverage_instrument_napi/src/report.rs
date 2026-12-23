@@ -1,5 +1,4 @@
-//! Report and summary bindings over `oxc_coverage_report` and
-//! `oxc_coverage_reports`.
+//! Report and summary bindings over `oxc_coverage_reports`.
 //!
 //! Every function takes a `coverage-final.json`-shaped string, the same input
 //! as `remapCoverageMap`. None of them remap: a map whose entries carry an
@@ -10,10 +9,9 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use napi_derive::napi;
-use oxc_coverage_report::{
-    CoverageMap, CoverageSummary as CoreCoverageSummary, Metric as CoreMetric, summarize,
+use oxc_coverage_reports::{
+    CoverageMap, CoverageSummary as CoreCoverageSummary, Format, Metric as CoreMetric, summarize,
 };
-use oxc_coverage_reports::Format;
 
 use crate::{generic_failure, invalid_coverage_json_error};
 

@@ -13,16 +13,10 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_types::FileCoverage;
+use oxc_coverage_types::{CoverageMap, FileCoverage};
 
 use crate::summary::CoverageSummary;
 use crate::tree::{NodeKind, ReportNode};
-
-/// Alias for the deserialized `coverage-final.json` shape.
-///
-/// `BTreeMap<String, FileCoverage>` keyed by file path is what
-/// [`oxc_coverage_types::parse_coverage_map`] returns.
-pub type CoverageMap = BTreeMap<String, FileCoverage>;
 
 /// Name of the leaf for a key without a path segment, such as `""` or `"/"`.
 const UNNAMED: &str = "(unnamed)";

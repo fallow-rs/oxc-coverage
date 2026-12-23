@@ -10,12 +10,13 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use cow_utils::CowUtils as _;
-use oxc_coverage_report::{NodeKind, ReportNode};
 
 use portable::{
     MAX_COMPONENT_LEN, PortableLeaf, collision_leaf, is_portable_ascii_byte,
     is_windows_device_name, portable_leaf,
 };
+
+use crate::{NodeKind, ReportNode};
 
 const INDEX_FILE: &str = "index.html";
 

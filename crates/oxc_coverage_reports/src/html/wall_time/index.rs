@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_report::{CoverageMap, NodeKind, ReportNode};
 use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_to_map};
 use oxc_coverage_types::{FileCoverage, FnEntry, Location};
 
 use super::store::{BUCKETS, FileWallTime, FunctionWallTime, WallTimeStore};
+use crate::{CoverageMap, NodeKind, ReportNode};
 
 /// Sampled functions keyed by the `path` of the report file that shows them.
 pub struct WallTimeIndex {

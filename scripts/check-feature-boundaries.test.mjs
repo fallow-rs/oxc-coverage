@@ -63,7 +63,7 @@ assert.throws(() => parseManifestDependencies(manifest([]), 'oxc_coverage_absent
 // A build that satisfies its rule gives no message.
 assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'serde_json'])), []);
 
-// The core instrumenter must not reach `sha2` or a reporter crate.
+// The core instrumenter must not reach `sha2` or the reporter crate.
 assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'sha2'])), [
   "core instrumenter: found 'sha2', which must be absent",
 ]);
@@ -82,7 +82,7 @@ assert.deepEqual(violations(rule('instrumenter with the Fallow extensions'), has
 ]);
 
 // The reporters without html must not reach the highlighter.
-assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverage_report', 'syntect'])), [
+assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverage_types', 'syntect'])), [
   "reporters without html: found 'syntect', which must be absent",
 ]);
 
@@ -90,7 +90,7 @@ assert.deepEqual(violations(rule('reporters without html'), hasAny(['oxc_coverag
 assert.deepEqual(
   violations(
     rule('reporters without html'),
-    hasAny(['oxc_coverage_report', 'oxc_coverage_source_maps', 'url']),
+    hasAny(['oxc_coverage_types', 'oxc_coverage_source_maps', 'url']),
   ),
   [
     "reporters without html: found 'oxc_coverage_source_maps', which must be absent",
