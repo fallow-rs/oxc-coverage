@@ -367,7 +367,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
 
-        if let Some(stmt_id) = self.add_statement(span) {
+        if let Some(stmt_id) = self.add_statement(span, &ctx.state.pragmas) {
             prepend_counter(value, CounterKind::stmt(self.cov_fn, stmt_id), ctx);
         }
     }

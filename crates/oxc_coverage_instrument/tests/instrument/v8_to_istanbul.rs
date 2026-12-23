@@ -1091,6 +1091,14 @@ fn v8_conversion_keeps_private_method_statements_and_branches() {
 }
 
 #[test]
+fn v8_conversion_leaves_out_a_private_method_in_an_ignored_range() {
+    let source = "class A {\n  /* v8 ignore start */\n  #ignored() {}\n  /* v8 ignore stop */\n  #counted() {}\n}";
+    let fc = v8_to_istanbul(source, "a.js", &[], 0).unwrap();
+    let names: Vec<&str> = fc.fn_map.values().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["#counted"]);
+}
+
+#[test]
 fn v8_conversion_records_private_accessors_and_modifiers() {
     let source = "class C {\n  get #a() { return 1; }\n  set #a(v) {}\n  static async *#g() {}\n  \"#q\"() {}\n  #q() {}\n}\n";
     let end = byte_len(source);

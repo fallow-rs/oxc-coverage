@@ -152,6 +152,39 @@ fn block_ignore_pragmas_skip_statements_between_start_and_stop() {
     assert_eq!(stmt.start.line, 7);
 }
 
+/// Istanbul has no branch for these constructs, so no hint of Istanbul
+/// applies to them. The range still ignores each node that starts in it.
+#[test]
+fn block_ignore_pragmas_skip_the_branches_that_only_the_default_profile_has() {
+    for ignored in ["a?.b", "a?.[0]", "a?.()", "a ||= 1", "({ a = 1 } = b)"] {
+        let source = format!(
+            "run(\n  /* v8 ignore start */\n  {ignored},\n  /* v8 ignore stop */\n  c?.d,\n);"
+        );
+        let result = instrument_js(&source);
+        let lines: Vec<u32> =
+            result.coverage_map.branch_map.values().map(|branch| branch.loc.start.line).collect();
+        assert_eq!(lines, [5], "{ignored}: only the branch after the range counts");
+    }
+}
+
+/// The statement of these constructs is the value, and the node that has the
+/// value starts before the range.
+#[test]
+fn block_ignore_pragmas_skip_a_value_that_is_a_statement() {
+    for (before, after) in [("const a =", ";"), ("class A { a =", "; }"), ("(() =>", ");")] {
+        let source =
+            format!("{before}\n  /* v8 ignore start */\n  run()\n  /* v8 ignore stop */\n{after}");
+        let result = instrument_js(&source);
+        let lines: Vec<u32> = result
+            .coverage_map
+            .statement_map
+            .values()
+            .map(|location| location.start.line)
+            .collect();
+        assert!(!lines.contains(&3), "{before}: {lines:?}");
+    }
+}
+
 #[test]
 fn block_ignore_pragmas_support_istanbul_v8_and_c8() {
     for tool in ["istanbul", "v8", "c8"] {

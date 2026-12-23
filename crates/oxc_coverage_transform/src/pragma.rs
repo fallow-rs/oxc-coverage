@@ -166,7 +166,10 @@ impl PragmaMap {
         self.get(node_start)
     }
 
-    fn in_ignored_range(&self, offset: u32) -> bool {
+    /// Whether `offset` is between an `ignore start` and an `ignore stop` hint.
+    /// Istanbul has no such range, so a node that Istanbul does not visit reads
+    /// this and not [`PragmaMap::get`].
+    pub(super) fn in_ignored_range(&self, offset: u32) -> bool {
         self.ignored_ranges.iter().any(|&(start, end)| offset >= start && offset < end)
     }
 

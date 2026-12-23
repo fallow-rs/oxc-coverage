@@ -117,15 +117,18 @@ pub fn jsx_child_ignored(child: &JSXChild, pragmas: &PragmaMap, skip_next: bool)
 /// Under `istanbul_compat`, only a pragma at the start of the method ignores
 /// it. Babel attaches a pragma after a modifier or a decorator, or in a
 /// computed key, to the key, and istanbul does not visit the key. The default
-/// profile also reads a pragma at the key.
+/// profile also reads a pragma at the key. Istanbul does not visit a private
+/// method, so only an ignored range applies to it.
 pub fn method_ignored_by_pragma(
     method: &MethodDefinition<'_>,
     pragmas: &PragmaMap,
     skip_next: bool,
     istanbul_compat: bool,
 ) -> bool {
-    !matches!(method.key, PropertyKey::PrivateIdentifier(_))
-        && (pragmas.get(method.span.start) == Some(IgnoreType::Next)
-            || (!istanbul_compat && pragmas.get(method.key.span().start) == Some(IgnoreType::Next))
-            || skip_next)
+    if matches!(method.key, PropertyKey::PrivateIdentifier(_)) {
+        return pragmas.in_ignored_range(method.span.start);
+    }
+    pragmas.get(method.span.start) == Some(IgnoreType::Next)
+        || (!istanbul_compat && pragmas.get(method.key.span().start) == Some(IgnoreType::Next))
+        || skip_next
 }

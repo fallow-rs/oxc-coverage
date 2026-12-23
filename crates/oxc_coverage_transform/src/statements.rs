@@ -52,7 +52,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             self.skip_next = false;
             return;
         }
-        if let Some(stmt_id) = self.add_statement(span) {
+        if let Some(stmt_id) = self.add_statement(span, &ctx.state.pragmas) {
             self.pending_insertions
                 .push(PendingInsertion { target_start: span.start, statement_id: stmt_id });
         }
@@ -157,7 +157,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             ctx.state.pragmas.consume_value(rhs, wrapper);
             let value_span = self.pre_expanded_arrows.source_span(rhs);
             if !is_synthetic_span(value_span)
-                && let Some(stmt_id) = self.add_statement(value_span)
+                && let Some(stmt_id) = self.add_statement(value_span, &ctx.state.pragmas)
             {
                 let kind = CounterKind::stmt(self.cov_fn, stmt_id);
                 prepend_counter(rhs, kind, ctx);
@@ -193,7 +193,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
 
         if let Some(hoist_target_start) = hoist_target_start {
-            if let Some(stmt_id) = self.add_statement(init_span) {
+            if let Some(stmt_id) = self.add_statement(init_span, &ctx.state.pragmas) {
                 self.pending_insertions.push(PendingInsertion {
                     target_start: hoist_target_start,
                     statement_id: stmt_id,
@@ -202,7 +202,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
 
-        if let Some(stmt_id) = self.add_statement(init_span) {
+        if let Some(stmt_id) = self.add_statement(init_span, &ctx.state.pragmas) {
             prepend_counter(init, CounterKind::stmt(self.cov_fn, stmt_id), ctx);
         }
     }
