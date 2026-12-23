@@ -45,7 +45,7 @@ mod source_map_url;
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
 
-use oxc_coverage_types::{FileCoverage, Location};
+use oxc_coverage_types::{FileCoverage, Location, Position};
 use serde::{
     Deserialize, Serialize,
     de::{Error, Unexpected, Visitor},
@@ -240,6 +240,9 @@ struct CoverageContext<'a> {
     /// Class member code.
     member_spans: &'a [MemberSpan],
     wrapper_length_utf16: u32,
+    /// The code units at the start of the source that V8 did not get. See
+    /// [`removed_bom_length`].
+    removed_length_utf16: u32,
     /// The end offset of the source, in the coordinates of the V8 ranges.
     script_end: u32,
 }
@@ -464,22 +467,23 @@ impl CoverageContext<'_> {
     fn arm_utf16_span(&self, arm_loc: &Location, body_byte_span: Option<(u32, u32)>) -> (u32, u32) {
         match body_byte_span {
             Some((start, end)) => (
-                self.source_index.byte_to_utf16(start).saturating_add(self.wrapper_length_utf16),
-                self.source_index.byte_to_utf16(end).saturating_add(self.wrapper_length_utf16),
+                self.to_v8_offset(self.source_index.byte_to_utf16(start)),
+                self.to_v8_offset(self.source_index.byte_to_utf16(end)),
             ),
             None => self.location_utf16_span(arm_loc),
         }
     }
 
     fn location_utf16_span(&self, loc: &Location) -> (u32, u32) {
-        (
-            self.source_index
-                .position_to_utf16(loc.start.line, loc.start.column)
-                .saturating_add(self.wrapper_length_utf16),
-            self.source_index
-                .position_to_utf16(loc.end.line, loc.end.column)
-                .saturating_add(self.wrapper_length_utf16),
-        )
+        let offset = |position: &Position| {
+            self.to_v8_offset(self.source_index.position_to_utf16(position.line, position.column))
+        };
+        (offset(&loc.start), offset(&loc.end))
+    }
+
+    /// The offset in the V8 ranges of a UTF-16 offset in the source.
+    const fn to_v8_offset(&self, source_offset: u32) -> u32 {
+        v8_offset(source_offset, self.removed_length_utf16, self.wrapper_length_utf16)
     }
 
     /// The count of the nearest V8 range that starts at most [`ARM_TOLERANCE`]
@@ -517,6 +521,34 @@ impl CoverageContext<'_> {
         }
         best.map(|(r, _)| r.count)
     }
+}
+
+const fn v8_offset(source_offset: u32, removed_length: u32, wrapper_length: u32) -> u32 {
+    source_offset.saturating_sub(removed_length).saturating_add(wrapper_length)
+}
+
+/// The UTF-16 length of the byte order mark at the start of `source`, when V8
+/// did not get it.
+///
+/// The ES module loader of Node.js removes the mark before V8 compiles the
+/// file, so each V8 offset is one less than the offset in `source`. The CommonJS
+/// loader keeps the mark. The record of the script shows the difference: it
+/// starts at `wrapper_length` and ends one code unit before `source_end`, the end
+/// of `source` in V8 coordinates. A partial report can have no such record. The
+/// offsets then stay as they are.
+fn removed_bom_length(
+    source: &str,
+    functions: &[V8FunctionCoverage],
+    wrapper_length: u32,
+    source_end: u32,
+) -> u32 {
+    let has_short_script_record = || {
+        functions
+            .iter()
+            .filter_map(|function| function.ranges.first())
+            .any(|range| range.start_offset == wrapper_length && range.end_offset == source_end - 1)
+    };
+    u32::from(source.starts_with('\u{feff}') && has_short_script_record())
 }
 
 /// Fill in the statement, function and branch hit counts of a pre-built
@@ -567,6 +599,10 @@ impl CoverageContext<'_> {
 /// `wrapper_length_utf16` is the UTF-16 code-unit base for producers that report
 /// wrapper-shifted ranges. Pass 0 for source-relative inspector output.
 ///
+/// `source` can start with a byte order mark that V8 did not get, as for an ES
+/// module that Node.js loads. When the record of the script shows this, the
+/// function corrects the offsets for the mark.
+///
 /// This function has no class member spans. Code in a static field or a
 /// static block can get the count of the instance initializer. Use
 /// [`apply_v8_coverage_with_class_members`] to prevent this.
@@ -607,6 +643,15 @@ pub fn apply_v8_coverage_with_class_members(
     class_members: &ClassMemberSpans,
 ) {
     let source_index = SourceIndex::new(source);
+    let source_end = source_index.byte_to_utf16(u32::try_from(source.len()).unwrap_or(u32::MAX));
+    let removed_length_utf16 = removed_bom_length(
+        source,
+        functions,
+        wrapper_length_utf16,
+        source_end.saturating_add(wrapper_length_utf16),
+    );
+    let to_v8_offset =
+        |source_offset| v8_offset(source_offset, removed_length_utf16, wrapper_length_utf16);
     // The first range in every FunctionCoverage record is that function's outer
     // range, not a branch range. A nested function declaration can sit inside an
     // if arm, so only child ranges from block-coverage records are eligible for
@@ -638,8 +683,8 @@ pub fn apply_v8_coverage_with_class_members(
         spans
             .iter()
             .map(|(start, end)| MemberSpan {
-                start: source_index.byte_to_utf16(*start).saturating_add(wrapper_length_utf16),
-                end: source_index.byte_to_utf16(*end).saturating_add(wrapper_length_utf16),
+                start: to_v8_offset(source_index.byte_to_utf16(*start)),
+                end: to_v8_offset(source_index.byte_to_utf16(*end)),
                 code,
             })
             .collect::<Vec<_>>()
@@ -657,9 +702,8 @@ pub fn apply_v8_coverage_with_class_members(
         container_index: &container_index,
         member_spans: &member_spans,
         wrapper_length_utf16,
-        script_end: source_index
-            .byte_to_utf16(u32::try_from(source.len()).unwrap_or(u32::MAX))
-            .saturating_add(wrapper_length_utf16),
+        removed_length_utf16,
+        script_end: to_v8_offset(source_end),
     };
 
     let statements = apply_statement_counts(file_coverage, &context);
