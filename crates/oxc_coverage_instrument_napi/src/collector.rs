@@ -121,6 +121,10 @@ impl Shape {
         counters.s.len() == self.coverage.s.len()
             && counters.f.len() == self.coverage.f.len()
             && counters.b.len() == self.coverage.b.len()
+            && sorted_ids(&self.coverage.b)
+                .into_iter()
+                .zip(&counters.b)
+                .all(|(id, arms)| arms.len() == self.coverage.b[id].len())
     }
 
     fn with_counters(&self, counters: Counters) -> FileCoverage {
@@ -634,6 +638,23 @@ mod tests {
             collector.add_counters(&payload(&hash, "[1,1]")),
             Err(CollectorError::CounterMismatch(_))
         ));
+    }
+
+    /// The merge pairs the arms by position, so a missing arm loses the counts
+    /// of every other worker for that arm.
+    #[test]
+    fn counters_need_a_count_for_each_branch_arm() {
+        for arms in ["[[1]]", "[[1,2,3]]", "[[]]"] {
+            let (mut collector, hash) = collector_with("a ? b : c;");
+            let data = format!(r#"{{"{PATH}":{{"hash":"{hash}","s":[1],"f":[],"b":{arms}}}}}"#);
+            assert!(
+                matches!(
+                    collector.add_counters(data.as_bytes()),
+                    Err(CollectorError::CounterMismatch(_))
+                ),
+                "{arms}"
+            );
+        }
     }
 
     #[test]
