@@ -61,8 +61,7 @@ fn passthrough_entry_without_map_still_drops_orphan_counter() {
 fn prune_orphan_counters_removes_every_orphan_section() {
     // `statementMap` is missing "1" while `s["1"]` is present, serialized as
     // `null` and coerced to 0 on ingest. The same rule covers f/fnMap,
-    // b/branchMap and bT/branchMap orphans; the `x_fallow_functionMap` overlay
-    // is keyed by fn id and tracks fnMap, so an orphan overlay entry drops too.
+    // b/branchMap and bT/branchMap orphans.
     let json = r#"{
         "path": "/x/mod.ts",
         "statementMap": {"0": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 12}}},
@@ -71,23 +70,15 @@ fn prune_orphan_counters_removes_every_orphan_section() {
         "s": {"0": 1, "1": null},
         "f": {"2": 3},
         "b": {"4": [1, 0]},
-        "bT": {"5": [0]},
-        "x_fallow_functionMap": {"2": {"id": "fallow:fn:00000000", "name": "g", "path": "/x/mod.ts", "decl": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 1}}, "loc": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 9}}}}
+        "bT": {"5": [0]}
     }"#;
     let mut fc =
         oxc_coverage_types::FileCoverage::from_json(json).expect("parses with null-as-zero");
     assert_eq!(fc.s.get("1"), Some(&0), "null `s` value ingests as 0 before reconciliation");
 
     let removed = fc.prune_orphan_counters();
-    assert_eq!(
-        removed, 5,
-        "all five orphan entries removed: counters s.1, f.2, b.4, bT.5 plus the overlay entry 2",
-    );
+    assert_eq!(removed, 4, "all four orphan counters removed: s.1, f.2, b.4, bT.5");
     assert_eq!(fc.s.keys().collect::<Vec<_>>(), vec!["0"], "only the mapped statement survives");
     assert!(fc.f.is_empty() && fc.b.is_empty(), "orphan function/branch counters removed");
     assert!(fc.b_t.as_ref().is_none_or(BTreeMap::is_empty), "orphan bT counter removed");
-    assert!(
-        fc.x_fallow_function_map.as_ref().is_none_or(BTreeMap::is_empty),
-        "orphan overlay entry (fn id absent from fnMap) is pruned with its counter",
-    );
 }

@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "crates/fallow_coverage_extensions",
     "crates/oxc_coverage_instrument",
     "crates/oxc_coverage_instrument_cli",
     "crates/oxc_coverage_instrument_napi",
@@ -28,7 +27,6 @@ version = "0.24.0"
 [workspace.dependencies]
 # Suite crates. Path for workspace builds, version so that a `cargo publish`d
 # crate resolves its siblings from crates.io.
-fallow_coverage_extensions = { version = "0.24.0", path = "crates/fallow_coverage_extensions" }
 # Without the default `typescript` feature here, because a member that inherits
 # the entry cannot turn it off. Members that strip TypeScript enable it.
 oxc_coverage_instrument = { version = "0.24.0", path = "crates/oxc_coverage_instrument", default-features = false }
@@ -88,11 +86,6 @@ rustc-hash = "2"
 # Derived (de)serialization for the Istanbul-shaped coverage types.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# SHA-256 for the x_fallow_functionMap stable_id formula. Bit-equal to
-# fallow-cov-protocol::function_identity_id so the overlay can serve as a
-# cross-surface join key in the fallow ecosystem. Pinned to the same major
-# the protocol uses (it ships with sha2 = "0.11" as of protocol v0.7.1).
-sha2 = "0.11"
 # Companion source map crates (fallow-rs/srcmap). Exact-pinned because srcmap is
 # pre-1.0 and only the parse + composition APIs are stable; bump these explicitly.
 srcmap-generator = "=0.6.0"

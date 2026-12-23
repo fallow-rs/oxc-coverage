@@ -63,33 +63,19 @@ assert.throws(() => parseManifestDependencies(manifest([]), 'oxc_coverage_absent
 // A build that satisfies its rule gives no message.
 assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'serde_json'])), []);
 
-// No feature set of the instrumenter may reach the extensions, their hash
-// crates, or the reporter crate.
+// No feature set of the instrumenter may reach the reporter crate or its html
+// dependencies.
 for (const [name, required] of [
   ['core instrumenter', 'oxc_parser'],
   ['core instrumenter with the AST API', 'oxc_parser'],
   ['default instrumenter', 'oxc_transformer'],
   ['default instrumenter with the AST API', 'oxc_transformer'],
 ]) {
-  for (const crate of ['fallow_coverage_extensions', 'sha2', 'digest', 'oxc_coverage_reports']) {
+  for (const crate of ['oxc_coverage_reports', 'cap-std', 'syntect']) {
     assert.deepEqual(violations(rule(name), hasAny([required, crate])), [
       `${name}: found '${crate}', which must be absent`,
     ]);
   }
-}
-
-// The extensions must reach `sha2`. Without it the rules above test nothing.
-assert.deepEqual(violations(rule('Fallow extensions'), hasAny(['oxc_coverage_instrument'])), [
-  "Fallow extensions: expected 'sha2', which is absent",
-]);
-
-// The extensions must not add the transformer, a reporter or the html
-// dependencies.
-for (const crate of ['oxc_transformer', 'oxc_coverage_reports', 'syntect']) {
-  assert.deepEqual(
-    violations(rule('Fallow extensions'), hasAny(['oxc_coverage_instrument', 'sha2', crate])),
-    [`Fallow extensions: found '${crate}', which must be absent`],
-  );
 }
 
 // The reporters without html must not reach the highlighter.
@@ -141,7 +127,6 @@ assert.deepEqual(violations(rule('npm binding'), hasAny([...reportCrates, 'synte
 assert.deepEqual(violations(rule('CLI'), hasAny(reportCrates)), [
   "CLI: expected 'syntect', which is absent",
   "CLI: expected 'two-face', which is absent",
-  "CLI: expected 'fallow_coverage_extensions', which is absent",
 ]);
 
 // Each rule can fail in both directions that it declares.
@@ -160,29 +145,20 @@ assert.deepEqual(violations(rule('default instrumenter'), hasAny(['oxc_parser'])
   "default instrumenter: expected 'oxc_transformer', which is absent",
 ]);
 
-// The core build is first and forbids the text of each part. Each text has a
-// build that requires it, and the builds of the other parts forbid it, so one
-// part cannot pull in another unseen.
-const [core, typescript, extensions] = BINARY_RULES;
-assert.equal(BINARY_RULES.length, 3);
+// The core build is first and forbids the text of the TypeScript strip pass.
+// The build with that pass requires the text, so the search can find it.
+const [core, typescript] = BINARY_RULES;
+assert.equal(BINARY_RULES.length, 2);
 assert.deepEqual([core.crate, core.features], ['oxc_coverage_instrument', []]);
 assert.deepEqual([typescript.crate, typescript.features], ['oxc_coverage_instrument', ['typescript']]);
-assert.deepEqual([extensions.crate, extensions.features], ['fallow_coverage_extensions', []]);
 assert.deepEqual(core.required, []);
-assert.equal(core.forbidden.length, 3);
-for (const candidate of BINARY_RULES) {
-  assert.deepEqual([...candidate.required, ...candidate.forbidden].sort(), [...core.forbidden].sort());
-}
-assert.deepEqual([...typescript.required, ...extensions.required].sort(), [...core.forbidden].sort());
-assert.deepEqual(violations(core, (text) => text === '__fallow_wall_time__'), [
-  "core example: found '__fallow_wall_time__', which must be absent",
+assert.equal(core.forbidden.length, 1);
+assert.deepEqual(typescript.required, core.forbidden);
+assert.deepEqual(violations(core, () => true), [
+  "core example: found '@oxc-project/runtime', which must be absent",
 ]);
-assert.deepEqual(violations(extensions, () => true), [
-  "example of the Fallow extensions: found '@oxc-project/runtime', which must be absent",
-]);
-assert.deepEqual(violations(extensions, () => false), [
-  "example of the Fallow extensions: expected '__fallow_wall_time__', which is absent",
-  "example of the Fallow extensions: expected 'fallow:fn:', which is absent",
+assert.deepEqual(violations(typescript, () => false), [
+  "example with typescript only: expected '@oxc-project/runtime', which is absent",
 ]);
 
 console.log('check-feature-boundaries tests passed');

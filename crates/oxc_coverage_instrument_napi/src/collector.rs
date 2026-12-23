@@ -184,7 +184,6 @@ const fn empty_file(path: String) -> FileCoverage {
         b: BTreeMap::new(),
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     }
 }
 

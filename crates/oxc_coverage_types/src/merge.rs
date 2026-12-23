@@ -8,9 +8,7 @@ use serde::ser::SerializeStruct as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use serde_json::Value;
 
-use crate::{
-    BranchEntry, CoverageMap, FileCoverage, FnEntry, FunctionIdentity, Location, Position,
-};
+use crate::{BranchEntry, CoverageMap, FileCoverage, FnEntry, Location, Position};
 
 /// The bit in the end column of a range that goes to the end of its line.
 ///
@@ -78,8 +76,6 @@ struct JsonFile<'a> {
     b_t: &'a Option<BTreeMap<String, Vec<u32>>>,
     #[serde(rename = "inputSourceMap", skip_serializing_if = "Option::is_none")]
     input_source_map: &'a Option<Value>,
-    #[serde(rename = "x_fallow_functionMap", skip_serializing_if = "Option::is_none")]
-    x_fallow_function_map: &'a Option<BTreeMap<String, FunctionIdentity>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     all: Option<bool>,
 }
@@ -96,7 +92,6 @@ impl<'a> JsonFile<'a> {
             b,
             b_t,
             input_source_map,
-            x_fallow_function_map,
         } = file;
         Self {
             path,
@@ -133,7 +128,6 @@ impl<'a> JsonFile<'a> {
             b,
             b_t,
             input_source_map,
-            x_fallow_function_map,
             all: is_all.then_some(true),
         }
     }
@@ -350,8 +344,6 @@ pub enum UnknownColumns {
 ///   and the incoming `branchMap`, matching JavaScript. When only one side has
 ///   `bT`, `target.b_t` is left as is.
 /// - `inputSourceMap` is kept from `target`.
-/// - `x_fallow_functionMap` is dropped on merged files because `fnMap` ids are
-///   renumbered.
 ///
 /// An unknown end column is `Infinity` while a coverage map lives in one
 /// JavaScript process and `null` once it goes through JSON (a shard report).
@@ -472,7 +464,6 @@ pub fn merge_file_coverage(
         );
         target.b_t = Some(b_t);
     }
-    target.x_fallow_function_map = None;
     target.s = s;
     target.statement_map = statement_map;
     target.f = f;

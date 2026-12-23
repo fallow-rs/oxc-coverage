@@ -179,7 +179,7 @@ mod v8_to_istanbul;
 mod vite_code;
 
 #[cfg(feature = "ast-api")]
-pub use extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
+pub use extension::{InstrumentExtension, SetupSite, TransformSite};
 pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
     CompatProfile, InstrumentError, InstrumentOptions, InstrumentResult, InstrumentSourceType,

@@ -76,7 +76,6 @@ fn line_indexed_coverage() -> FileCoverage {
         b,
         b_t: None,
         input_source_map: Some(identity_line_map()),
-        x_fallow_function_map: None,
     }
 }
 

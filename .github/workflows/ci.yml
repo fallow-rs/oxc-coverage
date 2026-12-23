@@ -36,8 +36,8 @@ jobs:
           components: clippy, rustfmt
           cache-key: check-${{ matrix.os }}
 
-      # The wall-time tests run `using` declarations. The Node.js version of the
-      # Windows runner does not parse them.
+      # The tests run instrumented code in Node.js. The version is the one that
+      # `scripts/check.sh` requires.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -54,14 +54,16 @@ jobs:
         if: runner.os == 'Linux'
         run: ./scripts/check.sh feature-matrix
 
+      # No crate of the workspace enables `ast-api`, so the workspace steps name
+      # the feature.
       - name: Run tests
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --features oxc_coverage_instrument/ast-api
 
       - name: Run doc-tests
-        run: cargo test --workspace --doc
+        run: cargo test --workspace --doc --features oxc_coverage_instrument/ast-api
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --features oxc_coverage_instrument/ast-api -- -D warnings
 
       # The workspace build enables `html` and `highlight`, because the CLI does.
       - name: Test reports without html
@@ -112,7 +114,7 @@ jobs:
       - name: Check MSRV
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
-        run: cargo check --workspace
+        run: cargo check --workspace --features oxc_coverage_instrument/ast-api
 
   doc:
     name: Documentation

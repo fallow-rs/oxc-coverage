@@ -83,7 +83,6 @@ fn file_coverage(path: String, entries: u32) -> FileCoverage {
         b,
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     }
 }
 

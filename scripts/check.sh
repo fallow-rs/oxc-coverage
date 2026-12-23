@@ -26,7 +26,7 @@ rust-test               primitive    Full workspace targets
 doc-test                primitive    Workspace documentation tests
 rust-doc                primitive    Documentation warnings
 ast-api                 aggregate    Experimental AST API tests, lint, and docs
-feature-matrix          aggregate    Feature sets of the instrumenter, and the core and extension boundaries
+feature-matrix          aggregate    Feature sets of the instrumenter, and the dependency boundaries
 typos                   primitive    Repository spelling
 version-sync            primitive    One version for the crates and npm packages, and release topology
 napi-test               primitive    Native Node binding tests
@@ -158,6 +158,10 @@ require_napi_artifact() {
   fi
 }
 
+# No crate of the workspace enables the experimental AST API of the
+# instrumenter, so the workspace profiles name the feature.
+AST_API="oxc_coverage_instrument/ast-api"
+
 run_fmt() {
   require_tool cargo "Install Rust using rustup."
   echo "[check:fmt] cargo fmt --all --check"
@@ -166,32 +170,32 @@ run_fmt() {
 
 run_clippy() {
   require_tool cargo "Install Rust using rustup, including the clippy component."
-  echo "[check:clippy] cargo clippy --workspace --all-targets -- -D warnings"
-  cargo clippy --workspace --all-targets -- -D warnings
+  echo "[check:clippy] cargo clippy --workspace --all-targets --features $AST_API -- -D warnings"
+  cargo clippy --workspace --all-targets --features "$AST_API" -- -D warnings
 }
 
 run_rust_check() {
   require_tool cargo "Install Rust using rustup."
-  echo "[check:rust-check] cargo check --workspace"
-  cargo check --workspace
+  echo "[check:rust-check] cargo check --workspace --features $AST_API"
+  cargo check --workspace --features "$AST_API"
 }
 
 run_rust_test() {
   require_tool cargo "Install Rust using rustup."
-  echo "[check:rust-test] cargo test --workspace --all-targets"
-  cargo test --workspace --all-targets
+  echo "[check:rust-test] cargo test --workspace --all-targets --features $AST_API"
+  cargo test --workspace --all-targets --features "$AST_API"
 }
 
 run_doc_test() {
   require_tool cargo "Install Rust using rustup."
-  echo "[check:doc-test] cargo test --workspace --doc"
-  cargo test --workspace --doc
+  echo "[check:doc-test] cargo test --workspace --doc --features $AST_API"
+  cargo test --workspace --doc --features "$AST_API"
 }
 
 run_rust_doc() {
   require_tool cargo "Install Rust using rustup."
-  echo "[check:rust-doc] RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --document-private-items"
-  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items
+  echo "[check:rust-doc] RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --document-private-items --features $AST_API"
+  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items --features "$AST_API"
 }
 
 run_ast_api() {
@@ -220,12 +224,11 @@ check_instrumenter_features() {
   RUSTDOCFLAGS="-D warnings" cargo doc "${instrumenter[@]}" --no-deps --document-private-items
 }
 
-# The workspace profiles build the instrumenter with the features that the CLI
-# and the extensions enable, so they never compile the core feature set. This
-# profile builds the instrumenter alone: core, the default build, and each of
-# them with `ast-api`. It also builds the extensions without the TypeScript
-# pass. It then proves that no feature set of the instrumenter reaches a crate
-# or code of the extensions.
+# The workspace profiles build the instrumenter with `typescript` and `ast-api`,
+# so they never compile the core feature set. This profile builds the
+# instrumenter alone: core, the default build, and each of them with `ast-api`.
+# It then proves the dependency boundaries of the crates, and that the core
+# build has no code of the TypeScript strip pass.
 run_feature_matrix() {
   require_tool cargo "Install Rust using rustup, including the clippy component."
   require_tool node "Install Node.js 26."
@@ -242,9 +245,6 @@ run_feature_matrix() {
   # `--all-features` also enables `codspeed`. That feature builds the benchmark
   # target, which runs only under `cargo codspeed`.
   check_instrumenter_features --features ast-api
-
-  echo "[check:feature-matrix] cargo clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings"
-  cargo clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings
 
   echo "[check:feature-matrix] node scripts/check-feature-boundaries.mjs"
   node scripts/check-feature-boundaries.mjs
@@ -517,8 +517,8 @@ run_pre_push() {
   run_typos 1
   if [ "${RUN_TESTS:-0}" = "1" ]; then
     require_tool cargo "Install Rust using rustup."
-    echo "[check:pre-push] cargo test --workspace"
-    cargo test --workspace
+    echo "[check:pre-push] cargo test --workspace --features $AST_API"
+    cargo test --workspace --features "$AST_API"
   fi
 }
 

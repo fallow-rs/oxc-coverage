@@ -7,20 +7,20 @@ use std::process::Command;
 use oxc_allocator::{Allocator, Vec as ArenaVec};
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    ArrowFunctionExpression, Expression, FunctionBody, NodeIdCounter, Program, Statement,
+    ArrowFunctionExpression, BlockStatement, Expression, FunctionBody, NodeIdCounter, Program,
+    Statement,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{Visit, VisitMut, walk_mut};
 use oxc_coverage_instrument::{
-    CoverageMapFacts, FileCoverage, InputMapCoverage, InputSourceMap, InstrumentExtension,
-    InstrumentOptions, InstrumentProgramResult, RangeEnds, SetupSite, TransformSite, instrument,
-    instrument_program_with, instrument_with,
+    InstrumentExtension, InstrumentOptions, InstrumentProgramResult, SetupSite, TransformSite,
+    instrument, instrument_program_with, instrument_with,
 };
 use oxc_coverage_transform::CoverageState;
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{SPAN, SourceType};
-use oxc_traverse::TraverseCtx;
+use oxc_traverse::{Ancestor, TraverseCtx};
 
 use crate::ast_api::{print, semantic_facts};
 use crate::common::eval_in_node_worker;
@@ -67,15 +67,6 @@ impl<'a> InstrumentExtension<'a> for Recorder<'_> {
             body.statements.push(last);
         }
         self.record(format!("exit arrow, returns: {returns}"));
-    }
-
-    fn coverage_map(&mut self, coverage_map: &mut FileCoverage, facts: CoverageMapFacts) {
-        self.record(format!(
-            "map {} of {}, conflicting fold: {}",
-            coverage_map.path,
-            coverage_map.fn_map.len(),
-            facts.conflicting_function_fold
-        ));
     }
 
     fn after_setup(
@@ -148,7 +139,6 @@ fn both_entry_points_call_each_method_in_the_documented_order() {
         "exit body of 3".to_string(),
         "enter None".to_string(),
         "exit body of 1".to_string(),
-        "map order.js of 2, conflicting fold: false".to_string(),
         format!("setup order.js {name} of 2, statements after it: 2"),
     ];
     assert_eq!(calls_from_source(source, filename, &InstrumentOptions::default()), expected);
@@ -169,26 +159,6 @@ fn an_ignored_file_calls_no_method() {
     let (_, result) = instrument_as_host(&allocator, source, "ignored.js", Recorder(&calls));
     assert!(!result.instrumented);
     assert_eq!(calls.into_inner(), Vec::<String>::new());
-}
-
-/// The input map has one mapping for the line, so both arrows fold onto one
-/// declaration. The map that the extension gets still has the input path.
-#[test]
-fn the_facts_report_a_fold_of_two_different_functions() {
-    let input_map = r#"{"version":3,"sources":["src/app.ts"],"names":[],"mappings":"AAAA"}"#;
-    let options = InstrumentOptions::default().with_input_source_map(Some(
-        InputSourceMap::new(input_map)
-            .with_coverage(InputMapCoverage::Compose { range_ends: RangeEnds::default() }),
-    ));
-    let map_call = |source: &str| {
-        let calls = calls_from_source(source, "mod.js", &options);
-        calls.into_iter().find(|call| call.starts_with("map")).expect("the host calls the method")
-    };
-    assert_eq!(
-        map_call("const f = () => 1, g = () => 2;"),
-        "map mod.js of 1, conflicting fold: true"
-    );
-    assert_eq!(map_call("const f = () => 1;"), "map mod.js of 1, conflicting fold: false");
 }
 
 /// Counts the calls of each function in its own binding, without semantic
@@ -269,6 +239,99 @@ fn an_extension_can_add_bindings_without_semantic_data() {
         "{printed}\nconsole.log(run(), {default_name}_1_calls.count, {default_name}_1().f[0]);"
     ));
     assert_eq!(run.stdout.trim(), "mine 3 3", "{}\n{printed}", run.stderr);
+}
+
+/// Moves each function body into the block of a `try` statement, and calls the
+/// helper of `CallCounter` in the `finally` block.
+#[derive(Default)]
+struct BodyWrapper<'a>(CallCounter<'a>);
+
+impl<'a> BodyWrapper<'a> {
+    fn wrap(&self, body: &mut FunctionBody<'a>, ctx: &TraverseCtx<'a, CoverageState>) {
+        let mut inner = ArenaVec::new_in(ctx);
+        inner.extend(body.statements.drain(..));
+        let callee = Expression::new_identifier(SPAN, self.0.name, ctx);
+        let call =
+            Expression::new_call_expression(SPAN, callee, None, ArenaVec::new_in(ctx), false, ctx);
+        let mut end = ArenaVec::new_in(ctx);
+        end.push(Statement::new_expression_statement(SPAN, call, ctx));
+        body.statements.push(Statement::new_try_statement(
+            SPAN,
+            BlockStatement::boxed(SPAN, inner, ctx),
+            None,
+            Some(BlockStatement::boxed(SPAN, end, ctx)),
+            ctx,
+        ));
+    }
+}
+
+impl<'a> InstrumentExtension<'a> for BodyWrapper<'a> {
+    fn reserved_binding_suffixes(&self) -> &'static [&'static str] {
+        self.0.reserved_binding_suffixes()
+    }
+
+    fn begin(&mut self, allocator: &'a Allocator, site: &TransformSite<'_>) {
+        self.0.begin(allocator, site);
+    }
+
+    fn exit_function_body(
+        &mut self,
+        body: &mut FunctionBody<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        if !matches!(ctx.parent(), Ancestor::ArrowFunctionExpressionBody(_)) {
+            self.wrap(body, ctx);
+        }
+    }
+
+    fn exit_arrow_function_expression(
+        &mut self,
+        arrow: &mut ArrowFunctionExpression<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
+    ) {
+        self.wrap(arrow.body.as_function_body_mut().expect("the host made a block"), ctx);
+    }
+
+    fn after_setup(
+        &mut self,
+        allocator: &'a Allocator,
+        program: &mut Program<'a>,
+        site: &SetupSite<'_>,
+    ) -> bool {
+        self.0.after_setup(allocator, program, site)
+    }
+}
+
+/// The `finally` block runs for a return, for an end without a return, and for
+/// an error. Each function keeps its result and its counter.
+#[test]
+fn an_extension_can_wrap_each_function_body() {
+    let filename = "wrap.js";
+    let name = coverage_function(filename);
+    let source = "function declared() { return 'a'; }\nconst concise = () => 'b';\nconst block = () => { void 0; };\nfunction fails() { throw new Error('c'); }\nlet message;\ntry { fails(); } catch (error) { message = error.message; }\nconst results = [declared(), concise(), block(), message];";
+    let probe = format!(
+        "console.log(JSON.stringify([results, {name}_calls.count, Object.values({name}().f)]));"
+    );
+    let expected = r#"[["a","b",null,"c"],4,[1,1,1,1]]"#;
+
+    let allocator = Allocator::default();
+    let (program, result) =
+        instrument_as_host(&allocator, source, filename, BodyWrapper::default());
+    let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
+    assert_eq!(semantic_facts(&program, &result.scoping), semantic_facts(&program, &rebuilt));
+    let ast_code = print(&program, result.scoping, source);
+
+    let options = InstrumentOptions::default();
+    let source_code =
+        instrument_with(&allocator, source, filename, &options, BodyWrapper::default())
+            .expect("instrument source")
+            .code;
+
+    for code in [ast_code, source_code] {
+        let run = eval_in_node_worker(&format!("{code}\n{probe}"));
+        assert!(run.ok, "{}\n{code}", run.stderr);
+        assert_eq!(run.stdout.trim(), expected, "{code}");
+    }
 }
 
 /// Reads the global object in the documented context, and keeps it in a

@@ -11,7 +11,6 @@ use oxc_ast::builder::AstBuilder;
 use oxc_coverage_transform::{
     CoverageState, global_object_expression, program_declares_global_this,
 };
-use oxc_coverage_types::FileCoverage;
 use oxc_semantic::Scoping;
 use oxc_traverse::TraverseCtx;
 
@@ -28,8 +27,7 @@ use oxc_traverse::TraverseCtx;
 /// 3. [`Self::enter_function_body`], [`Self::exit_function_body`] and
 ///    [`Self::exit_arrow_function_expression`], for each function body while the
 ///    host adds the counters.
-/// 4. [`Self::coverage_map`], one time.
-/// 5. [`Self::after_setup`], one time.
+/// 4. [`Self::after_setup`], one time.
 ///
 /// For a file with an ignore-file pragma, the host calls no method.
 ///
@@ -131,18 +129,6 @@ pub trait InstrumentExtension<'a> {
         let _ = (arrow, ctx);
     }
 
-    /// Called with the complete coverage map, before the host composes it with
-    /// an input source map, serializes it, and computes its hash.
-    ///
-    /// The positions are those of the instrumented source. The extension can
-    /// set the optional extension data of the map. It must not change the path,
-    /// an id, a location or a counter, because the counters in the program use
-    /// them.
-    #[inline]
-    fn coverage_map(&mut self, coverage_map: &mut FileCoverage, facts: CoverageMapFacts) {
-        let _ = (coverage_map, facts);
-    }
-
     /// Called after the host inserted the coverage setup in the program.
     ///
     /// The extension can insert statements at [`SetupSite::index`]. They run
@@ -184,23 +170,6 @@ pub struct TransformSite<'s> {
     /// The name of the coverage function. The program uses neither this name
     /// nor the name with one of the reserved suffixes.
     pub coverage_function: &'s str,
-}
-
-/// The facts about a coverage map that the map does not show.
-#[derive(Debug, Clone, Copy)]
-#[non_exhaustive]
-#[cfg_attr(
-    not(feature = "ast-api"),
-    expect(dead_code, reason = "only an extension reads the fields")
-)]
-pub struct CoverageMapFacts {
-    /// `true` when a composed input source map folded two functions onto one
-    /// declaration, and the functions have a different name, declaration or
-    /// body in the instrumented source.
-    ///
-    /// The `fnMap` entry then describes the first function only, and data that
-    /// belongs to one function is ambiguous for that entry.
-    pub conflicting_function_fold: bool,
 }
 
 /// The facts that the host knows after it inserted the coverage setup.

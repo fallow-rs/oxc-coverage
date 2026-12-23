@@ -36,7 +36,7 @@ const run = (...args) => {
 const version = readFileSync(join(repo, 'Cargo.toml'), 'utf8').match(/^version = "(.+)"$/m)[1];
 const stale = '0.0.1';
 const types = 'oxc_coverage_types';
-const extensions = 'fallow_coverage_extensions';
+const cli = 'oxc_coverage_instrument_cli';
 const typesPin = `${types} = { version = "${version}", path = "crates/${types}" }`;
 const typesManifest = `crates/${types}/Cargo.toml`;
 const v8Manifest = 'crates/oxc_coverage_v8/Cargo.toml';
@@ -70,8 +70,8 @@ const drifts = [
   ['Cargo.lock', text(`name = "${types}"\nversion = "${version}"`, `name = "${types}"\nversion = "${stale}"`), /Cargo\.lock has oxc_coverage_types 0\.0\.1/],
   [
     'Cargo.lock',
-    text(`name = "${extensions}"\nversion = "${version}"`, `name = "${extensions}"\nversion = "${stale}"`),
-    /Cargo\.lock has fallow_coverage_extensions 0\.0\.1/,
+    text(`name = "${cli}"\nversion = "${version}"`, `name = "${cli}"\nversion = "${stale}"`),
+    /Cargo\.lock has oxc_coverage_instrument_cli 0\.0\.1/,
   ],
   [
     'Cargo.lock',

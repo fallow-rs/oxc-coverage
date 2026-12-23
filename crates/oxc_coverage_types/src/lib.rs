@@ -81,14 +81,6 @@ pub struct FileCoverage {
     /// Only present when the instrumenter received an `inputSourceMap`.
     #[serde(rename = "inputSourceMap", skip_serializing_if = "Option::is_none")]
     pub input_source_map: Option<serde_json::Value>,
-    /// Optional non-Istanbul extension: stable function identity overlay for
-    /// downstream code-quality tools (Fallow et al.). Keyed by the same IDs
-    /// as `fn_map`; ignored by standard Istanbul consumers because the field
-    /// name is prefixed with `x_`. The instrumenter leaves it empty. The
-    /// `fallow_coverage_extensions` crate of this repository fills it with
-    /// `ExtensionOptions::function_identity_overlay = true`.
-    #[serde(rename = "x_fallow_functionMap", default, skip_serializing_if = "Option::is_none")]
-    pub x_fallow_function_map: Option<BTreeMap<String, FunctionIdentity>>,
 }
 
 impl FileCoverage {
@@ -110,11 +102,9 @@ impl FileCoverage {
     /// Drop counter slots that have no matching location-map entry, enforcing
     /// the Istanbul invariant that every counter key is also a key of its
     /// location map: `keys(s) ⊆ keys(statementMap)`, `keys(f) ⊆ keys(fnMap)`,
-    /// and `keys(b)` / `keys(bT) ⊆ keys(branchMap)`. The `x_fallow_functionMap`
-    /// overlay is kept 1:1 with `fnMap` under the same rule. Returns the total
-    /// number of orphan entries removed across every map (counter slots plus
-    /// any orphaned overlay entries), so a non-zero result reliably means the
-    /// input violated the invariant.
+    /// and `keys(b)` / `keys(bT) ⊆ keys(branchMap)`. Returns the total number of
+    /// orphan counter slots removed across every map, so a non-zero result
+    /// reliably means the input violated the invariant.
     ///
     /// An orphan counter (an `s`/`f`/`b` key whose location-map entry is
     /// missing) is fatal to `istanbul-lib-coverage`'s `CoverageMap.merge`,
@@ -135,8 +125,7 @@ impl FileCoverage {
     /// reconciliation: its location cannot be reconstructed, and Istanbul
     /// consumers cannot merge it.
     pub fn prune_orphan_counters(&mut self) -> usize {
-        let Self { statement_map, fn_map, branch_map, s, f, b, b_t, x_fallow_function_map, .. } =
-            self;
+        let Self { statement_map, fn_map, branch_map, s, f, b, b_t, .. } = self;
         let mut removed = 0;
         removed += retain_known_keys(s, |k| statement_map.contains_key(k));
         removed += retain_known_keys(f, |k| fn_map.contains_key(k));
@@ -144,44 +133,8 @@ impl FileCoverage {
         if let Some(b_t) = b_t.as_mut() {
             removed += retain_known_keys(b_t, |k| branch_map.contains_key(k));
         }
-        // A dangling overlay entry would leave downstream tools joining on
-        // `fnMap` keys with an identity that has no function.
-        if let Some(overlay) = x_fallow_function_map.as_mut() {
-            removed += retain_known_keys(overlay, |k| fn_map.contains_key(k));
-        }
         removed
     }
-}
-
-/// Stable function identity record.
-///
-/// Non-Istanbul extension consumed by downstream code-quality tools to join AST
-/// inventories, runtime coverage, and source-mapped positions across runs
-/// without reconstructing identity from `(path, name, line, column)` after the
-/// fact.
-///
-/// `id` is `fallow:fn:<8 hex>`, bit-equal to
-/// `fallow_cov_protocol::function_identity_id`, so the overlay serves as a
-/// cross-surface join key against any other producer in the fallow ecosystem.
-/// The derivation lives with the instrumenter that computes it.
-///
-/// Positions in `decl` / `loc` follow the same source as `FnEntry` in
-/// `fn_map` (original TS when the TypeScript strip pass runs; instrumented JS
-/// otherwise). The remap does not change the content of an overlay entry, so
-/// consumers that remap through `inputSourceMap` must recompute identity
-/// against the post-remap positions themselves.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FunctionIdentity {
-    /// Stable identity string: `fallow:fn:<8 hex>`.
-    pub id: String,
-    /// Function name. Mirrors `FnEntry::name`.
-    pub name: String,
-    /// File path as passed to `instrument()`. Mirrors `FileCoverage::path`.
-    pub path: String,
-    /// Declaration span. Mirrors `FnEntry::decl`.
-    pub decl: Location,
-    /// Body span (including braces). Mirrors `FnEntry::loc`.
-    pub loc: Location,
 }
 
 /// A source location span with start and end positions.

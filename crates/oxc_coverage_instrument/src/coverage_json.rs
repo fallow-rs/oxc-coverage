@@ -14,18 +14,8 @@ use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position}
 /// Each pattern names every field, so a new field does not compile until this
 /// function writes it.
 pub fn coverage_json(coverage: &FileCoverage) -> String {
-    let FileCoverage {
-        path,
-        statement_map,
-        fn_map,
-        branch_map,
-        s,
-        f,
-        b,
-        b_t,
-        input_source_map,
-        x_fallow_function_map,
-    } = coverage;
+    let FileCoverage { path, statement_map, fn_map, branch_map, s, f, b, b_t, input_source_map } =
+        coverage;
     // An estimate of the output size, so the text grows at most a few times.
     let capacity = 128_usize
         .saturating_add(path.len())
@@ -77,17 +67,12 @@ pub fn coverage_json(coverage: &FileCoverage) -> String {
         out.extend_from_slice(b",\"bT\":");
         map(&mut out, b_t, |out, arms| counts(out, arms));
     }
-    // The two optional values have no fixed shape or are rare, so the generic
-    // serializer writes them.
+    // The input source map has no fixed shape, so the generic serializer writes
+    // it.
     if let Some(input_source_map) = input_source_map {
         out.extend_from_slice(b",\"inputSourceMap\":");
         serde_json::to_writer(&mut out, input_source_map)
             .expect("a JSON value serializes infallibly");
-    }
-    if let Some(function_map) = x_fallow_function_map {
-        out.extend_from_slice(b",\"x_fallow_functionMap\":");
-        serde_json::to_writer(&mut out, function_map)
-            .expect("the function map serializes infallibly");
     }
     out.push(b'}');
     String::from_utf8(out).expect("JSON text of strings and numbers is UTF-8")
@@ -191,9 +176,7 @@ fn string(out: &mut Vec<u8>, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
-    use oxc_coverage_types::{FileCoverage, FunctionIdentity};
+    use oxc_coverage_types::FileCoverage;
 
     use super::{coverage_json, number};
     use crate::{InputSourceMap, InstrumentOptions, instrument};
@@ -217,24 +200,6 @@ mod tests {
             let result = instrument(source, "dir/file.js", &options).unwrap();
             assert_equals_serde(&result.coverage_map);
         }
-    }
-
-    #[test]
-    fn output_equals_serde_json_for_the_function_map() {
-        let mut coverage =
-            instrument("function f() {}", "dir/file.js", &InstrumentOptions::default())
-                .unwrap()
-                .coverage_map;
-        let function = &coverage.fn_map["0"];
-        let identity = FunctionIdentity {
-            id: "an \"id\"".to_string(),
-            name: function.name.clone(),
-            path: coverage.path.clone(),
-            decl: function.decl.clone(),
-            loc: function.loc.clone(),
-        };
-        coverage.x_fallow_function_map = Some(BTreeMap::from([("0".to_string(), identity)]));
-        assert_equals_serde(&coverage);
     }
 
     #[test]

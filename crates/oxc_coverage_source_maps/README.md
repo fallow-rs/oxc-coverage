@@ -40,8 +40,7 @@ When no coverage survives, it returns an empty map. `remap_coverage_map` then ha
 no entry for that file.
 
 `remap_coverage_map` keeps an entry without a usable source map under its key. It
-sets `FileCoverage.path` to that key, and removes orphan counters and function
-identities without a function.
+sets `FileCoverage.path` to that key, and removes orphan counters.
 
 The path of an original file comes from `sources`, joined to `sourceRoot`. A path
 that starts with `./` or `../` resolves against the directory of the generated
@@ -155,6 +154,12 @@ A merge of two remapped files compares the ends to find the range around an
 entry, so it needs the difference. Set `with_unresolved_ends(true)` on the
 `PositionRemapper`. Merge the files with `merge_file_coverage` of
 `oxc_coverage_types`, then call `FileCoverage::resolve_ends`.
+
+## Migration from `0.24`
+
+| `0.24` | Now |
+|:-------|:----|
+| Remap and merge of `FileCoverage::x_fallow_function_map` | Removed, without a replacement. |
 
 ## Migration from `0.9`
 

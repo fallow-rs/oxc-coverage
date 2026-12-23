@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // Proves the boundary between core coverage and the parts around it, the
-// TypeScript strip pass and the Fallow extensions, and the dependency set of
-// the transform kernel. Also proves that the CLI has the syntax highlighter and
+// TypeScript strip pass and the reporters, and the dependency set of the
+// transform kernel. Also proves that the CLI has the syntax highlighter and
 // that the npm binding does not.
 //
 // Three checks run. The manifest check compares the dependencies of the
 // transform kernel with an exact list. The dependency check reads `cargo tree`
 // for each feature set and fails when a build reaches a crate that belongs to
 // the other side. It follows normal and build dependencies, because a build
-// script also compiles its dependencies. The binary check builds the examples
-// of the instrumenter and of the extensions, and searches each executable for
-// the text of each part. Each build with a part is a control: it must contain
-// the text of the part, so a search that finds nothing in another build is a
-// real result.
+// script also compiles its dependencies. The binary check builds the example of
+// the instrumenter without and with the TypeScript strip pass, and searches
+// each executable for the text of that pass. The build with the pass is a
+// control: it must contain the text, so a search that finds nothing in the
+// core build is a real result.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
@@ -21,8 +21,6 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** The Fallow extensions, and the crates that only they may reach. */
-const FALLOW_CRATES = ['fallow_coverage_extensions', 'sha2', 'digest'];
 /** The crate that only the `typescript` feature, a default feature, may reach. */
 const TYPESCRIPT_CRATES = ['oxc_transformer'];
 /** Crates that only the `highlight` feature of the reporters may reach. */
@@ -77,73 +75,67 @@ export const DEPENDENCY_RULES = [
     name: 'transform kernel',
     cargoArgs: ['-p', 'oxc_coverage_transform'],
     required: ['oxc_traverse'],
-    forbidden: [...KERNEL_HOST_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...KERNEL_HOST_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'core instrumenter',
     cargoArgs: ['-p', 'oxc_coverage_instrument', '--no-default-features'],
     required: ['oxc_parser'],
-    forbidden: [...TYPESCRIPT_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...TYPESCRIPT_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'core instrumenter with the AST API',
     cargoArgs: ['-p', 'oxc_coverage_instrument', '--no-default-features', '--features', 'ast-api'],
     required: ['oxc_parser'],
-    forbidden: [...TYPESCRIPT_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...TYPESCRIPT_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'default instrumenter',
     cargoArgs: ['-p', 'oxc_coverage_instrument'],
     required: ['oxc_transformer'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'default instrumenter with the AST API',
     cargoArgs: ['-p', 'oxc_coverage_instrument', '--features', 'ast-api'],
     required: ['oxc_transformer'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
-  },
-  {
-    name: 'Fallow extensions',
-    cargoArgs: ['-p', 'fallow_coverage_extensions', '--no-default-features'],
-    required: ['oxc_coverage_instrument', 'sha2'],
-    forbidden: [...TYPESCRIPT_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+    forbidden: [...HTML_CRATES, ...REPORTER_CRATES],
   },
   {
     name: 'data model',
     cargoArgs: ['-p', 'oxc_coverage_types'],
     required: ['serde'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+    forbidden: [...HTML_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
     name: 'source-map remap',
     cargoArgs: ['-p', 'oxc_coverage_source_maps'],
     required: ['srcmap-remapping'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+    forbidden: [...HTML_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
     name: 'V8 conversion',
     cargoArgs: ['-p', 'oxc_coverage_v8'],
     required: ['oxc_coverage_types'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...INSTRUMENTER_CRATES],
+    forbidden: [...HTML_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
     name: 'reporters without html',
     cargoArgs: ['-p', 'oxc_coverage_reports'],
     required: ['oxc_coverage_types'],
-    forbidden: [...FALLOW_CRATES, ...HTML_CRATES, ...SOURCE_MAP_CRATES, ...INSTRUMENTER_CRATES],
+    forbidden: [...HTML_CRATES, ...SOURCE_MAP_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
     name: 'reporters with html',
     cargoArgs: ['-p', 'oxc_coverage_reports', '--features', 'html'],
     required: ['cap-std', 'oxc_coverage_source_maps'],
-    forbidden: [...FALLOW_CRATES, ...HIGHLIGHT_CRATES, ...INSTRUMENTER_CRATES],
+    forbidden: [...HIGHLIGHT_CRATES, ...INSTRUMENTER_CRATES],
   },
   {
     name: 'reporters with html and highlight',
     cargoArgs: ['-p', 'oxc_coverage_reports', '--features', 'highlight'],
     required: ['cap-std', ...HIGHLIGHT_CRATES],
-    forbidden: [...FALLOW_CRATES, ...INSTRUMENTER_CRATES],
+    forbidden: [...INSTRUMENTER_CRATES],
   },
   {
     name: 'npm binding',
@@ -152,23 +144,22 @@ export const DEPENDENCY_RULES = [
     forbidden: HIGHLIGHT_CRATES,
   },
   {
-    // The CLI uses the extensions crate for `--wall-time`.
     name: 'CLI',
     cargoArgs: ['-p', 'oxc_coverage_instrument_cli'],
-    required: ['cap-std', ...HIGHLIGHT_CRATES, 'fallow_coverage_extensions'],
+    required: ['cap-std', ...HIGHLIGHT_CRATES],
     forbidden: BINDING_CRATES,
   },
 ];
 
-/** Text that only the code of one part writes into an executable. */
-const WALL_TIME_TEXT = '__fallow_wall_time__';
-const FUNCTION_IDENTITY_TEXT = 'fallow:fn:';
-/** The module that a lowered decorator imports its helpers from. */
+/**
+ * The module that a lowered decorator imports its helpers from. Only the code
+ * of the TypeScript strip pass writes this text into an executable.
+ */
 const TYPESCRIPT_TEXT = '@oxc-project/runtime';
 
-// Each build is one example of one crate, with only the listed features and
-// without the default ones. The core build is first. Each other build must be
-// larger than it.
+// Each build is the example of the instrumenter, with only the listed features
+// and without the default ones. The core build is first. Each other build must
+// be larger than it.
 export const BINARY_RULES = [
   {
     name: 'core example',
@@ -176,7 +167,7 @@ export const BINARY_RULES = [
     example: 'instrument',
     features: [],
     required: [],
-    forbidden: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT, TYPESCRIPT_TEXT],
+    forbidden: [TYPESCRIPT_TEXT],
   },
   {
     name: 'example with typescript only',
@@ -184,15 +175,7 @@ export const BINARY_RULES = [
     example: 'instrument',
     features: ['typescript'],
     required: [TYPESCRIPT_TEXT],
-    forbidden: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT],
-  },
-  {
-    name: 'example of the Fallow extensions',
-    crate: 'fallow_coverage_extensions',
-    example: 'extensions',
-    features: [],
-    required: [WALL_TIME_TEXT, FUNCTION_IDENTITY_TEXT],
-    forbidden: [TYPESCRIPT_TEXT],
+    forbidden: [],
   },
 ];
 

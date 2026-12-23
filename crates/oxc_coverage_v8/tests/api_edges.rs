@@ -32,7 +32,6 @@ fn single_if_arm_coverage() -> FileCoverage {
         b: BTreeMap::new(),
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     };
     coverage.branch_map.insert(
         "0".to_string(),
@@ -64,7 +63,6 @@ fn single_statement_coverage(location: Location) -> FileCoverage {
         b: BTreeMap::new(),
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     };
     coverage.statement_map.insert("0".to_string(), location);
     coverage.s.insert("0".to_string(), 0);
@@ -379,7 +377,6 @@ fn oversized_column_cannot_cross_into_a_later_line() {
         b: BTreeMap::new(),
         b_t: None,
         input_source_map: None,
-        x_fallow_function_map: None,
     };
     let functions = [V8FunctionCoverage {
         function_name: String::new(),
