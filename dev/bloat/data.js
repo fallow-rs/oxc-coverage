@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798027784217,
+  "lastUpdate": 1798028664707,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "40f43cf3dd9759e61e8543e0efaed01f3f1768c9",
-          "message": "fix: preserve receiver in optional member calls\n\nFixes #192",
-          "timestamp": "2026-07-21T07:59:12+02:00",
-          "tree_id": "70d6fd2ac025445e3e9860213b089be2246820fc",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/40f43cf3dd9759e61e8543e0efaed01f3f1768c9"
-        },
-        "date": 1784613678926,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 91196632,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3119,6 +3090,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49163080,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ba6715b3c6e2fcd79f1c8f9ca3fdfe3545f80724",
+          "message": "fix: preserve runtime semantics for core, report_logic, and wall-time inputs (#444)\n\n* test: reproduce runtime breakages in core and wall-time\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(transform): preserve runtime semantics for with calls, logical assignments, and report_logic\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(wall-time): harden helpers against shadowed globals, proxy traps, and if-arm functions\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix: address review findings for parenthesized targets, proxy traps, and clock capture\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test(instrument): update ast_api assertion for Object.keys in truthy helper\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-23T13:20:33+01:00",
+          "tree_id": "4b44df8942d8523c364382dab54f4ec7e9f1f3fd",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/ba6715b3c6e2fcd79f1c8f9ca3fdfe3545f80724"
+        },
+        "date": 1798028663916,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112691984,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43785576,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49432904,
             "unit": "bytes"
           }
         ]
