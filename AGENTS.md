@@ -34,13 +34,15 @@ Before you change `crates/oxc_coverage_instrument` or
 Core coverage is the Istanbul and V8 pipeline. The Fallow extensions are the
 `x_fallow_functionMap` overlay (`function-identity` feature) and wall-time
 sampling (`wall-time` feature) of `oxc_coverage_instrument`. The default build
-of that crate is core coverage. Neither side pays for the other in dependencies,
-binary size, or work in the traverse.
+of that crate is core coverage and the TypeScript strip pass (`typescript`
+feature). The core build has no default feature. Neither side pays for the
+other in dependencies, binary size, or work in the traverse.
 [ARCHITECTURE.md](ARCHITECTURE.md#core-coverage-and-extensions) has the rules.
 When you change either side:
 
-- Put extension code in a module that one `cfg` attribute gates. Do not add an
-  extension field or branch to the traverse or to a core module.
+- Put extension code in a module that one `cfg` attribute gates. The strip pass
+  in `src/typescript.rs` follows the same rule. Do not add an extension field or
+  branch to the traverse or to a core module.
 - Do not add a dependency of `oxc_coverage_instrument` on a reporter crate.
 - Do not add a dependency or extension code to `oxc_coverage_transform`. An
   extension implements its `TransformHooks` trait from the outside.
@@ -77,7 +79,7 @@ used most often:
 ./scripts/check.sh fmt             # cargo fmt --all --check
 ./scripts/check.sh rust-doc        # cargo doc with RUSTDOCFLAGS=-D warnings
 ./scripts/check.sh ast-api         # feature tests, doctests, clippy, and rustdoc; separate from defaults
-./scripts/check.sh feature-matrix  # core build, each extension, both with ast-api, and the boundary proof
+./scripts/check.sh feature-matrix  # core and default builds, each extension, both with ast-api, and the boundary proof
 ./scripts/check.sh typos           # requires typos-cli
 ./scripts/check.sh version-sync    # internal version pins and release topology
 ./scripts/check.sh real-world-gates # both pinned production-source parity checks

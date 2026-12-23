@@ -487,12 +487,16 @@ chmod +x "$TMP/matrix-bin/node"
 FAKE_AST_CARGO_LOG="$TMP/matrix-cargo.log" PATH="$TMP/matrix-bin:/usr/bin:/bin" \
   "$CHECK" feature-matrix >"$TMP/feature-matrix.log" 2>&1
 assert_equal "$(<"$TMP/matrix-cargo.log")" "$ROOT||node scripts/check-feature-boundaries.test.mjs
+$ROOT||test -p oxc_coverage_instrument --no-default-features --all-targets
+$ROOT||test -p oxc_coverage_instrument --no-default-features --doc
+$ROOT||clippy -p oxc_coverage_instrument --no-default-features --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --no-default-features --no-deps --document-private-items
 $ROOT||test -p oxc_coverage_instrument --all-targets
 $ROOT||test -p oxc_coverage_instrument --doc
 $ROOT||clippy -p oxc_coverage_instrument --all-targets -- -D warnings
 $ROOT|-D warnings|doc -p oxc_coverage_instrument --no-deps --document-private-items
-$ROOT||clippy -p oxc_coverage_instrument --features function-identity --all-targets -- -D warnings
-$ROOT||clippy -p oxc_coverage_instrument --features wall-time --all-targets -- -D warnings
+$ROOT||clippy -p oxc_coverage_instrument --no-default-features --features function-identity --all-targets -- -D warnings
+$ROOT||clippy -p oxc_coverage_instrument --no-default-features --features wall-time --all-targets -- -D warnings
 $ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --all-targets
 $ROOT||test -p oxc_coverage_instrument --features fallow,ast-api --doc
 $ROOT||clippy -p oxc_coverage_instrument --features fallow,ast-api --all-targets -- -D warnings

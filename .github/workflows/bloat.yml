@@ -77,13 +77,15 @@ jobs:
       # The CLI enables the wall-time extension and the html reporter, so its
       # size does not show what core coverage costs. The example links the
       # instrumenter alone: one build without a feature, one with the Fallow
-      # extensions. Both builds write the same path, so copy each result.
+      # extensions. Neither has the default `typescript` feature, so the
+      # difference is the extensions. Both builds write the same path, so copy
+      # each result.
       - name: Build the instrumenter example without and with the extensions
         run: |
           set -euo pipefail
-          cargo build --release -p oxc_coverage_instrument --example instrument
+          cargo build --release -p oxc_coverage_instrument --example instrument --no-default-features
           cp target/release/examples/instrument instrument-core
-          cargo build --release -p oxc_coverage_instrument --example instrument --features fallow
+          cargo build --release -p oxc_coverage_instrument --example instrument --no-default-features --features fallow
           cp target/release/examples/instrument instrument-fallow
 
       - name: Track binary sizes

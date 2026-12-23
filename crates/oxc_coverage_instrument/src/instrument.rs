@@ -1,7 +1,7 @@
 //! Top-level instrumentation API.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use oxc_allocator::Allocator;
 use oxc_ast::{AstKind, ast::Program};
@@ -18,7 +18,6 @@ use oxc_coverage_v8::ClassMemberSpans;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::{GetSpan, SourceType, Span};
-use oxc_transformer::{DecoratorOptions, JsxOptions, TransformOptions, Transformer};
 
 use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
 use crate::coverage_builder::build_file_coverage;
@@ -27,7 +26,8 @@ use crate::coverage_json::coverage_json;
 use crate::function_identity::build_function_identity_map;
 use crate::input_source_map::{InputMapCoverage, InputSourceMap};
 use crate::source_text::LineIndex;
-use crate::typescript::{DecoratorMode, TypeScriptOptions};
+#[cfg(feature = "typescript")]
+use crate::typescript::{TypeScriptOptions, strip_typescript};
 use crate::v8_to_istanbul::V8ToIstanbulOptions;
 use crate::vite_code::ViteCode;
 use crate::wall_time::{HelperSite, WallTimePass, hooks as wall_time_hooks};
@@ -132,6 +132,9 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `None`, for callers that supply JavaScript already
     /// transformed by Babel / tsc / esbuild.
+    ///
+    /// Available with the `typescript` crate feature, a default feature.
+    #[cfg(feature = "typescript")]
     pub typescript: Option<TypeScriptOptions>,
     /// When true, attach an optional `x_fallow_functionMap` overlay to the
     /// resulting `FileCoverage`. The overlay carries a stable
@@ -190,6 +193,7 @@ impl Default for InstrumentOptions {
             report_logic: false,
             track_optional_chain: true,
             ignore_class_methods: Vec::new(),
+            #[cfg(feature = "typescript")]
             typescript: None,
             #[cfg(feature = "function-identity")]
             function_identity_overlay: false,
@@ -273,6 +277,7 @@ impl InstrumentOptions {
     }
 
     /// Set [`InstrumentOptions::typescript`].
+    #[cfg(feature = "typescript")]
     #[must_use]
     pub const fn with_typescript(mut self, typescript: Option<TypeScriptOptions>) -> Self {
         self.typescript = typescript;
@@ -506,8 +511,8 @@ fn may_need_template_escape(coverage: &FileCoverage) -> bool {
 ///   `InstrumentOptions::wall_time` has a non-finite rate, a rate outside
 ///   `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
 /// - [`InstrumentError::ParseError`] if `source` cannot be parsed
-/// - [`InstrumentError::TransformError`] if
-///   [`InstrumentOptions::typescript`] is set and the strip pass reports an
+/// - [`InstrumentError::TransformError`] (`typescript` feature) if
+///   `InstrumentOptions::typescript` is set and the strip pass reports an
 ///   error
 ///
 /// # Example
@@ -538,12 +543,12 @@ pub fn instrument(
         source,
         options.compat == Some(CompatProfile::Istanbul),
     );
-    // The strip pass inside `prepare_scoping` rewrites the body of a concise
-    // arrow whose expression is a TypeScript wrapper (`(x: number) => x as T`)
-    // down to the inner expression, which is all the span that survives. Giving
-    // those bodies their block wrapper here, while the spans are still the ones
-    // the source wrote, keeps the arrow's `fnMap` `loc` and its statement entry
-    // whole. Nothing else between parse and traverse moves a span, so the
+    // The strip pass rewrites the body of a concise arrow whose expression is a
+    // TypeScript wrapper (`(x: number) => x as T`) down to the inner
+    // expression, which is all the span that survives. Giving those bodies
+    // their block wrapper here, while the spans are still the ones the source
+    // wrote, keeps the arrow's `fnMap` `loc` and its statement entry whole.
+    // Nothing else between parse and traverse moves a span, so the
     // non-stripping paths leave the wrapping to the traverse itself.
     //
     // Wrapping is only half of the shape change: the `return` that keeps the
@@ -552,12 +557,21 @@ pub fn instrument(
     // `instrument_program_with_pragmas` before that traverse, so wrapping there
     // would emit `(x) => { x; }` and silently return `undefined`. The gate below
     // mirrors that early return: pre-expand only when the traverse will follow.
-    let pre_expanded_arrows = if options.typescript.is_some() && !pragmas.ignore_file {
+    let strips_typescript = strips_typescript(options);
+    let pre_expanded_arrows = if strips_typescript && !pragmas.ignore_file {
         pre_expand_concise_arrow_bodies(&allocator, &mut parsed.program)
     } else {
         PreExpandedArrows::default()
     };
-    let scoping = prepare_scoping(&allocator, filename, &mut parsed.program, options)?;
+    #[cfg(feature = "typescript")]
+    let scoping = match options.typescript {
+        Some(typescript) => {
+            strip_typescript(&allocator, filename, &mut parsed.program, typescript)?
+        }
+        None => build_scoping(&parsed.program),
+    };
+    #[cfg(not(feature = "typescript"))]
+    let scoping = build_scoping(&parsed.program);
     let program_result = instrument_program_with_pragmas(InstrumentProgramInput {
         allocator: &allocator,
         program: &mut parsed.program,
@@ -580,7 +594,7 @@ pub fn instrument(
         unhandled_pragmas,
     } = program_result;
 
-    if !instrumented && options.typescript.is_none() {
+    if !instrumented && !strips_typescript {
         return Ok(InstrumentResult {
             code: source.to_string(),
             coverage_map,
@@ -769,7 +783,7 @@ fn instrument_program_with_pragmas(
     )?;
     // The helpers register no scope, symbol or reference.
     if has_helpers && host_owns_scoping {
-        scoping = SemanticBuilder::new().build(program).semantic.into_scoping();
+        scoping = build_scoping(program);
     }
 
     Ok(InstrumentProgramResult {
@@ -892,77 +906,21 @@ fn validate_coverage_variable(options: &InstrumentOptions) -> Result<(), Instrum
     Err(InstrumentError::InvalidCoverageVariable(options.coverage_variable.clone()))
 }
 
-fn prepare_scoping<'arena>(
-    allocator: &'arena Allocator,
-    filename: &str,
-    program: &mut Program<'arena>,
-    options: &InstrumentOptions,
-) -> Result<Scoping, InstrumentError> {
-    // `with_enum_eval` pre-computes TypeScript enum member values into `Scoping`.
-    // Since oxc 0.140 the transformer asserts on it when lowering an `enum`, so
-    // this is required on the scoping handed to `strip_typescript_pass` below.
-    // The V8-collect path builds its own scoping for the traverse pass only, and
-    // never reaches the transformer, so it does not pay for enum evaluation.
-    let scoping =
-        SemanticBuilder::new().with_enum_eval(true).build(program).semantic.into_scoping();
-    let Some(typescript) = options.typescript else {
-        return Ok(scoping);
-    };
-    strip_typescript_pass(allocator, filename, program, scoping, typescript)
+/// The scopes, symbols and references of `program`.
+fn build_scoping(program: &Program<'_>) -> Scoping {
+    SemanticBuilder::new().build(program).semantic.into_scoping()
 }
 
-/// Run `oxc_transformer`'s TypeScript-strip pass on the parsed program in
-/// place. Returns the updated `Scoping` produced by the transformer (the
-/// semantic state changes as type-only nodes are removed). Surviving nodes
-/// retain their original `Span` values, so positions still refer to the
-/// original TypeScript source offsets.
-///
-/// # Errors
-///
-/// Returns [`InstrumentError::TransformError`] if the transformer reports a
-/// diagnostic at error severity.
-fn strip_typescript_pass<'arena>(
-    allocator: &'arena Allocator,
-    filename: &str,
-    program: &mut Program<'arena>,
-    scoping: Scoping,
-    options: TypeScriptOptions,
-) -> Result<Scoping, InstrumentError> {
-    // `JsxOptions::default()` calls `JsxOptions::enable()`, which would
-    // rewrite `<div>` to `React.createElement` / `_jsx` on `.tsx` input.
-    // Strip-pass only removes type syntax; JSX must round-trip unchanged
-    // so codegen can emit it verbatim. Pin the JSX pass off explicitly.
-    // `typescript` is also listed explicitly so a future change to
-    // `TransformOptions::default()` cannot silently alter the strip pass.
-    //
-    // `decorator` defaults to `legacy: false, emit_decorator_metadata: false`,
-    // which makes the decorator pass a no-op (syntax flows through verbatim).
-    // Callers can opt into legacy lowering and metadata emission via
-    // `TypeScriptOptions::decorators`. The transformer reads
-    // `strict_null_checks` only while it emits metadata.
-    let transform_options = TransformOptions {
-        typescript: oxc_transformer::TypeScriptOptions::default(),
-        jsx: JsxOptions::disable(),
-        decorator: DecoratorOptions {
-            legacy: options.decorators.legacy(),
-            emit_decorator_metadata: options.decorators.emit_metadata(),
-            strict_null_checks: !matches!(
-                options.decorators,
-                DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false }
-            ),
-        },
-        ..TransformOptions::default()
-    };
-    let transformer = Transformer::new(allocator, Path::new(filename), &transform_options);
-    let ret = transformer.build_with_scoping(scoping, program);
-    // `diagnostics` carries warnings as well as errors, so gate on error
-    // severity: a warning-only transform is not a failure.
-    if ret.diagnostics.has_errors() {
-        return Err(InstrumentError::TransformError(
-            ret.diagnostics.errors().map(|e| format!("{e}")).collect::<Vec<_>>(),
-        ));
-    }
-    Ok(ret.scoping)
+/// Whether the TypeScript strip pass runs for `options`.
+#[cfg(feature = "typescript")]
+const fn strips_typescript(options: &InstrumentOptions) -> bool {
+    options.typescript.is_some()
+}
+
+/// A build without the `typescript` feature has no strip pass.
+#[cfg(not(feature = "typescript"))]
+const fn strips_typescript(_options: &InstrumentOptions) -> bool {
+    false
 }
 
 fn parse_program<'a>(
@@ -977,7 +935,8 @@ fn parse_program<'a>(
         InstrumentSourceType::into_oxc,
     );
     let parsed = Parser::new(allocator, source, source_type).parse();
-    // As in `strip_typescript_pass`: gate on error severity, not on any diagnostic.
+    // `diagnostics` carries warnings as well as errors, so gate on error
+    // severity.
     if parsed.diagnostics.has_errors() {
         Err(InstrumentError::ParseError(
             parsed.diagnostics.errors().map(|e| format!("{e}")).collect::<Vec<_>>().join("; "),
@@ -1138,7 +1097,7 @@ pub fn collect_for_v8_to_istanbul(
         ViteCode::default()
     };
     pragmas.ignore_ranges(std::mem::take(&mut vite_code.ignored));
-    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    let scoping = build_scoping(&parsed.program);
     let class_members = ClassMemberCollector::collect(&parsed.program);
 
     // This path prints no code, so the generated names need no collision
@@ -1318,7 +1277,8 @@ pub enum InstrumentError {
     #[cfg(feature = "wall-time")]
     InvalidWallTimeSampleRate(f64),
     /// The TypeScript strip pass produced diagnostics. Only emitted when
-    /// `InstrumentOptions::typescript` is set. The vector
+    /// `InstrumentOptions::typescript` is set, which needs the `typescript`
+    /// feature. The variant is in every build. The vector
     /// contains one entry per transformer diagnostic so callers can
     /// surface them individually instead of string-scraping a joined
     /// message.

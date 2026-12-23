@@ -1,6 +1,17 @@
-//! Options of the TypeScript strip pass.
+//! The TypeScript strip pass, behind the `typescript` feature.
+//!
+//! This module is the only user of `oxc_transformer`.
 
-/// Options of the TypeScript strip pass.
+use std::path::Path;
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::Program;
+use oxc_semantic::{Scoping, SemanticBuilder};
+use oxc_transformer::{DecoratorOptions, JsxOptions, TransformOptions, Transformer};
+
+use crate::instrument::InstrumentError;
+
+/// Options of the TypeScript strip pass. Needs the `typescript` feature.
 ///
 /// ```
 /// use oxc_coverage_instrument::{DecoratorMode, InstrumentOptions, TypeScriptOptions};
@@ -106,4 +117,60 @@ impl DecoratorMode {
     pub const fn emit_metadata(self) -> bool {
         matches!(self, Self::ExperimentalWithMetadata { .. })
     }
+}
+
+/// Run `oxc_transformer`'s TypeScript-strip pass on the parsed program in
+/// place. The returned scoping describes the stripped program. Surviving nodes
+/// retain their original `Span` values, so positions still refer to the
+/// original TypeScript source offsets.
+///
+/// # Errors
+///
+/// Returns [`InstrumentError::TransformError`] if the transformer reports a
+/// diagnostic at error severity.
+pub fn strip_typescript<'arena>(
+    allocator: &'arena Allocator,
+    filename: &str,
+    program: &mut Program<'arena>,
+    options: TypeScriptOptions,
+) -> Result<Scoping, InstrumentError> {
+    // `with_enum_eval` pre-computes TypeScript enum member values into
+    // `Scoping`. The transformer asserts on it when it lowers an `enum`.
+    let scoping =
+        SemanticBuilder::new().with_enum_eval(true).build(program).semantic.into_scoping();
+    // `JsxOptions::default()` calls `JsxOptions::enable()`, which would
+    // rewrite `<div>` to `React.createElement` / `_jsx` on `.tsx` input.
+    // The strip pass only removes type syntax; JSX must round-trip unchanged
+    // so codegen can emit it verbatim. Pin the JSX pass off explicitly.
+    // `typescript` is also listed explicitly so a future change to
+    // `TransformOptions::default()` cannot silently alter the strip pass.
+    //
+    // `decorator` defaults to `legacy: false, emit_decorator_metadata: false`,
+    // which makes the decorator pass a no-op (syntax flows through verbatim).
+    // Callers can opt into legacy lowering and metadata emission via
+    // `TypeScriptOptions::decorators`. The transformer reads
+    // `strict_null_checks` only while it emits metadata.
+    let transform_options = TransformOptions {
+        typescript: oxc_transformer::TypeScriptOptions::default(),
+        jsx: JsxOptions::disable(),
+        decorator: DecoratorOptions {
+            legacy: options.decorators.legacy(),
+            emit_decorator_metadata: options.decorators.emit_metadata(),
+            strict_null_checks: !matches!(
+                options.decorators,
+                DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false }
+            ),
+        },
+        ..TransformOptions::default()
+    };
+    let transformer = Transformer::new(allocator, Path::new(filename), &transform_options);
+    let ret = transformer.build_with_scoping(scoping, program);
+    // `diagnostics` carries warnings as well as errors, so gate on error
+    // severity: a warning-only transform is not a failure.
+    if ret.diagnostics.has_errors() {
+        return Err(InstrumentError::TransformError(
+            ret.diagnostics.errors().map(|e| format!("{e}")).collect::<Vec<_>>(),
+        ));
+    }
+    Ok(ret.scoping)
 }

@@ -70,7 +70,7 @@ fn ts_direct_ignore_file_pragmas_still_strip_typescript() {
         // ahead of it is emitted as `(a, b) => { a + b; }`. That reparses,
         // carries no annotation, and has no preamble, so every assertion above
         // holds while `add(1, 2)` quietly yields `undefined`.
-        // `concise_arrow::ignore_file_concise_arrows_still_return_their_values_under_strip_typescript`
+        // `concise_arrow::strip_pass::ignore_file_concise_arrows_still_return_their_values_under_strip_typescript`
         // runs the emitted code; this pins the shape at the point the failing
         // input is already on the page.
         assert!(

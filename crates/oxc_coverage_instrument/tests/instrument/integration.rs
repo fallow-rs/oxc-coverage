@@ -6,7 +6,9 @@ use std::{fs, process::Command};
 
 use rustc_hash::FxHashSet;
 
-use oxc_coverage_instrument::{InputSourceMap, InstrumentOptions, TypeScriptOptions, instrument};
+#[cfg(feature = "typescript")]
+use oxc_coverage_instrument::TypeScriptOptions;
+use oxc_coverage_instrument::{InputSourceMap, InstrumentOptions, instrument};
 
 use crate::common::{
     NodeEvalResult, assert_coverage_map_well_formed, assert_reparses, eval_in_node_worker,
@@ -1217,6 +1219,7 @@ fn non_colliding_coverage_binding_keeps_deterministic_base_name() {
     assert!(result.code.starts_with(&format!("function {base}()")));
 }
 
+#[cfg(feature = "typescript")]
 #[test]
 fn stripped_type_only_binding_does_not_force_coverage_suffix() {
     let filename = "type-only-collision.ts";

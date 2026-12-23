@@ -14,7 +14,9 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, TypeScriptOptions, instrument};
+#[cfg(feature = "typescript")]
+use oxc_coverage_instrument::TypeScriptOptions;
+use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, instrument};
 
 /// Deserialized Istanbul reference data (from generate-reference.mjs output).
 ///
@@ -73,11 +75,14 @@ fn load_fixture(filename: &str) -> String {
 
 fn instrument_fixture(filename: &str) -> InstrumentResult {
     let source = load_fixture(filename);
-    let is_typescript = std::path::Path::new(filename)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("ts"));
-    let options =
-        InstrumentOptions::default().with_typescript(is_typescript.then(TypeScriptOptions::new));
+    let options = InstrumentOptions::default();
+    #[cfg(feature = "typescript")]
+    let options = {
+        let is_typescript = std::path::Path::new(filename)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("ts"));
+        options.with_typescript(is_typescript.then(TypeScriptOptions::new))
+    };
     instrument(&source, filename, &options)
         .unwrap_or_else(|e| panic!("Instrumentation failed for {filename}: {e}"))
 }
@@ -273,7 +278,9 @@ conformance_test!(c28_hashbang, "28-hashbang");
 conformance_test!(c29_directive_prologue, "29-directive-prologue");
 conformance_test!(c30_coverage_binding_collisions, "30-coverage-binding-collisions");
 conformance_test!(c31_class_fields, "31-class-fields");
+#[cfg(feature = "typescript")]
 conformance_test!(c32_typescript_stripped, "32-typescript-stripped", ".ts");
+#[cfg(feature = "typescript")]
 conformance_test!(c33_typescript_concise_arrows, "33-typescript-concise-arrows", ".ts");
 conformance_test!(c34_parenthesized_expressions, "34-parenthesized-expressions");
 conformance_test!(c35_method_modifiers, "35-method-modifiers");

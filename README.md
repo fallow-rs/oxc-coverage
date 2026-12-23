@@ -479,9 +479,9 @@ assert_eq!(result.coverage_map.fn_map["0"].name, "add");
 println!("{}", result.code);
 ```
 
-The default build of `oxc_coverage_instrument` is core coverage. The Fallow
-extensions (the function identity overlay and wall-time sampling) are Cargo
-features. See
+The default build of `oxc_coverage_instrument` is core coverage and the
+TypeScript strip pass. The Fallow extensions (the function identity overlay and
+wall-time sampling) are Cargo features. See
 [Cargo features](crates/oxc_coverage_instrument/README.md#cargo-features).
 
 The `oxc-coverage-instrument` command instruments files and writes reports. It

@@ -4,7 +4,9 @@
 //! method, object literal method, arrow) and that the TS-direct strip path
 //! preserves the original TypeScript positions in the identity inputs.
 
-use oxc_coverage_instrument::{InstrumentOptions, TypeScriptOptions, instrument};
+#[cfg(feature = "typescript")]
+use oxc_coverage_instrument::TypeScriptOptions;
+use oxc_coverage_instrument::{InstrumentOptions, instrument};
 
 fn opts_with_overlay() -> InstrumentOptions {
     InstrumentOptions::default().with_function_identity_overlay(true)
@@ -117,6 +119,7 @@ fn overlay_anonymous_function_gets_id() {
     assert!(entry.id.starts_with("fallow:fn:"), "anonymous function must still get a stable id");
 }
 
+#[cfg(feature = "typescript")]
 #[test]
 fn overlay_ts_direct_preserves_original_positions() {
     let src = "function add(a: number, b: number): number {\n  return a + b;\n}\n";

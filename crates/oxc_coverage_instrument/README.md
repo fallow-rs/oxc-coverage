@@ -77,11 +77,13 @@ for (path, coverage) in &map {
 
 ### Cargo features
 
-The default build is core coverage: Istanbul-compatible instrumentation with no
-Fallow extension and no `sha2` dependency. Each extension is a feature.
+The default build is core coverage, which is Istanbul-compatible
+instrumentation, and the TypeScript strip pass. It has no Fallow extension and
+no `sha2` dependency. Each optional part is a feature.
 
 | Feature | Adds |
 |:--------|:-----|
+| `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
 | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
 | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
 | `fallow` | Both extensions. |
@@ -91,10 +93,13 @@ Fallow extension and no `sha2` dependency. Each extension is a feature.
 cargo add oxc_coverage_instrument --features fallow
 ```
 
+A caller that supplies only JavaScript can use `default-features = false`. That
+build does not compile `oxc_transformer`.
+
 A feature adds fields to `InstrumentOptions`. Features are additive: the struct
 is `#[non_exhaustive]`, so a new field breaks no caller.
 
-The npm package enables both extensions.
+The npm package enables the strip pass and both extensions.
 
 ### Options
 
@@ -137,6 +142,7 @@ let typescript = InstrumentOptions::default().with_typescript(Some(
 | `strip_typescript: false` | `typescript: None` |
 | `strip_typescript: true` | `typescript: Some(TypeScriptOptions::new())` |
 | `decorator_mode` | `TypeScriptOptions::decorators` |
+| a dependency with `default-features = false` that strips TypeScript | also enable the `typescript` feature |
 | `strict_null_checks` (default `true`) | `DecoratorMode::ExperimentalWithMetadata { strict_null_checks }`, without a default |
 
 The `coverage_map_json` field of `InstrumentResult` and

@@ -41,11 +41,13 @@
 //!
 //! ## Cargo features
 //!
-//! The default build is core coverage. It has no Fallow extension and no
-//! `sha2` dependency.
+//! The default build is core coverage and the TypeScript strip pass. It has no
+//! Fallow extension and no `sha2` dependency. Set `default-features = false`
+//! for core coverage alone, without the `oxc_transformer` dependency.
 //!
 //! | Feature | Adds |
 //! |:--------|:-----|
+//! | `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
 //! | `function-identity` | `InstrumentOptions::function_identity_overlay`, which writes the `x_fallow_functionMap` overlay. Adds the `sha2` dependency. |
 //! | `wall-time` | `InstrumentOptions::wall_time`, `WallTimeOptions`, and `WALL_TIME_VARIABLE`. |
 //! | `fallow` | Both extensions. |
@@ -85,7 +87,7 @@
 //!
 //! ### TypeScript and decorators
 //!
-//! [`InstrumentOptions::typescript`] runs `oxc_transformer`'s
+//! `InstrumentOptions::typescript` (default crate feature `typescript`) runs `oxc_transformer`'s
 //! TypeScript-strip pass on the parsed AST before coverage instrumentation.
 //! Set it when passing raw TypeScript that has not been pre-transformed by
 //! Babel / tsc / esbuild. The output is instrumented JavaScript whose
@@ -100,11 +102,11 @@
 //! alike) flows through unchanged. NestJS / Angular / TypeORM users who need
 //! `@Injectable()` / `@Controller()` classes lowered into `_decorate(...)`
 //! calls, with or without `design:type` / `design:paramtypes` metadata, set
-//! [`TypeScriptOptions::decorators`] to [`DecoratorMode::Experimental`] or
-//! [`DecoratorMode::ExperimentalWithMetadata`].
+//! `TypeScriptOptions::decorators` to `DecoratorMode::Experimental` or
+//! `DecoratorMode::ExperimentalWithMetadata`.
 //!
 //! The `strict_null_checks` field of
-//! [`DecoratorMode::ExperimentalWithMetadata`] decides how a nullable union is
+//! `DecoratorMode::ExperimentalWithMetadata` decides how a nullable union is
 //! written into the emitted `design:type` metadata. With
 //! `true`, `foo: string | null` emits `Object`, matching what `tsc` does under
 //! `strictNullChecks`. With `false`, `null` and `undefined` are elided from
@@ -193,6 +195,7 @@ mod function_identity;
 mod input_source_map;
 mod instrument;
 mod source_text;
+#[cfg(feature = "typescript")]
 mod typescript;
 mod v8_to_istanbul;
 mod vite_code;
@@ -221,6 +224,7 @@ pub use oxc_coverage_types::{
     BranchEntry, CoverageMapValidationError, FileCoverage, FnEntry, Location, Position,
     UnhandledPragma, parse_coverage_map, parse_coverage_map_validated,
 };
+#[cfg(feature = "typescript")]
 pub use typescript::{DecoratorMode, TypeScriptOptions};
 pub use v8_to_istanbul::{
     V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, v8_to_istanbul,
