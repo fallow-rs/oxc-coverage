@@ -138,6 +138,13 @@ let options = RemapOptions::new().with_drop_unmapped(true);
 let files = remapper.remap_coverage_to_map(&coverage, options);
 ```
 
+With `RangeEnds::Exact`, an end without a usable mapping on its generated line
+resolves to the last mapping of an earlier line, also when that line is before
+the range. `RangeEnds::ExactInRange` is the rule of `ast-v8-to-istanbul` 1: it
+uses only the generated lines of the range, and a range without a mapped end has
+no original position. It also drops a branch whose own range has no original
+position.
+
 ## Migration from `0.9`
 
 In this table, `*` is `coverage`, `coverage_to_map` or `coverage_map`. The new

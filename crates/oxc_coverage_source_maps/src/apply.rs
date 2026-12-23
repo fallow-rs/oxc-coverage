@@ -13,7 +13,7 @@ use crate::{
     context::{MappedLocation, RemapCaches, RemapContext},
     get_mapping::{direct_remap_location, get_mapped_location_cached, get_mapping_location_cached},
     merge::{empty_file_coverage, merge_file_coverage, numeric_id_order},
-    options::RemapOptions,
+    options::{RangeEnds, RemapOptions},
     sources::{resolve_source_path, sole_resolved_source_path},
 };
 
@@ -315,6 +315,9 @@ fn fan_out_branches(
 ) {
     for (key, branch) in numeric_id_order(&coverage.branch_map) {
         let mapped_loc = mapped_or_direct_location(&branch.loc, ctx, fallback_source);
+        if mapped_loc.is_none() && ctx.caches.range_ends == RangeEnds::ExactInRange {
+            continue;
+        }
         let mut kept_indices = Vec::new();
         let mut locations = Vec::new();
         let mut branch_source = None;
