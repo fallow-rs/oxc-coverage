@@ -20,7 +20,7 @@ use oxc_coverage_instrument::{
 };
 use oxc_coverage_source_maps::insert_or_merge_coverage;
 use oxc_coverage_types::{
-    CoverageMap, Location, MergeableCoverageMap, UnknownColumns, merge_coverage_map,
+    CoverageMap, Location, MergeableCoverageMap, Position, UnknownColumns, merge_coverage_map,
 };
 use oxc_coverage_v8::merge_script_functions;
 use rustc_hash::FxHashMap;
@@ -452,6 +452,7 @@ impl Collector {
         source_map: Option<&str>,
     ) {
         remove_ignored_ifs(&mut coverage);
+        clear_implicit_else_locations(&mut coverage);
         let path = coverage.path.clone();
         let ignored = source_map.map_or_else(
             || IgnoredLines::in_file(&path, source, LineHints::V8),
@@ -556,11 +557,29 @@ impl Collector {
 /// an empty range.
 fn remove_ignored_ifs(coverage: &mut FileCoverage) {
     coverage.branch_map.retain(|_, branch| {
-        let is_empty =
-            |arm: &Location| (arm.start.line, arm.start.column) == (arm.end.line, arm.end.column);
-        !(branch.branch_type == "if" && matches!(&branch.locations[..], [arm] if is_empty(arm)))
+        !(branch.branch_type == "if"
+            && matches!(&branch.locations[..], [arm] if is_empty_range(arm)))
     });
     coverage.prune_orphan_counters();
+}
+
+/// Give the implicit `else` of an `if` no location, as `ast-v8-to-istanbul`
+/// does. The location would be an empty range after the `if` body. A remap
+/// drops a path whose location does not map, and a merge does not join two
+/// versions of an `if` whose empty ranges map to different positions.
+fn clear_implicit_else_locations(coverage: &mut FileCoverage) {
+    for branch in coverage.branch_map.values_mut().filter(|branch| branch.branch_type == "if") {
+        if let [_, implicit_else] = &mut branch.locations[..]
+            && is_empty_range(implicit_else)
+        {
+            let unknown = || Position { line: 0, column: 0 };
+            *implicit_else = Location { start: unknown(), end: unknown() };
+        }
+    }
+}
+
+fn is_empty_range(location: &Location) -> bool {
+    (location.start.line, location.start.column) == (location.end.line, location.end.column)
 }
 
 /// Map `coverage` to its original files with `source_map`, or with its embedded
@@ -763,5 +782,29 @@ mod tests {
         let lines: Vec<_> =
             file.statement_map.values().map(|loc| (loc.start.line, loc.end.line)).collect();
         assert_eq!(lines, [(1, 1)]);
+    }
+    /// A file can run in a test, as code that Vite compiled, and in a child
+    /// process, as it is. An empty range maps to another position in each, so
+    /// a location of the implicit `else` gives two branches for one `if`.
+    #[test]
+    fn an_if_without_an_else_is_one_branch_with_and_without_a_source_map() {
+        let source = "if (a) b();";
+        let map = serde_json::json!({
+            "version": 3,
+            "names": [],
+            "sources": [PATH],
+            "sourcesContent": [source],
+            "mappings": "AAAA,OAAO",
+        })
+        .to_string();
+        let mut collector = Collector::default();
+        for source_map in [Some(map.as_str()), None] {
+            collector
+                .add_untested_v8(source, PATH, source_map, &V8ToIstanbulOptions::default())
+                .expect("the source is valid");
+        }
+        collector.finish_group().expect("the group is valid");
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        assert_eq!(file.b, BTreeMap::from([("0".to_string(), vec![0, 0])]));
     }
 }
