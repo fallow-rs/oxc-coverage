@@ -23,7 +23,7 @@ prints the check profiles.
 | `scripts/generate-types-merge-fixtures.mjs` | Regenerates the `oxc_coverage_types` merge fixtures from `@vitest/istanbul-lib-coverage`; `--check` fails on drift. |
 | `scripts/compare-istanbul.mjs` | Reference-output dumper for investigating shape differences. |
 | `scripts/check-self-test.sh` | Regression tests of the `check.sh` dispatcher. |
-| `scripts/version.py` | `set <version>` writes the workspace version in each manifest, lock file and install snippet. `check` fails when a place has another version, or when the publish list of the release workflow is not complete. |
+| `scripts/version.py` | `set <version>` writes the workspace version for the crates, the npm package and its platform packages. `check` fails when one of them has another version, or when the publish list of the release workflow is not complete. `unpublished` selects the crates that a release publishes. |
 | `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that core coverage, the TypeScript strip pass, and the Fallow extensions do not reach each other, and that the transform kernel uses its Oxc crates only. |
 | `scripts/pack-local-package.mjs` | Packs the npm package with the locally built native binary, so a project can install the code of a branch. |
 | `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |

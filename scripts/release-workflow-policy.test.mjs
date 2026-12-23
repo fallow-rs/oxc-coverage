@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +89,7 @@ assert.throws(
   () => assertPrepublishOrder(`${packageNpmCiCommand}\n${versionSyncCommand}`),
   /release workflow must run version-sync before package-local npm ci/,
 );
+const softStep = /^\s*(?:- )?(?:continue-on-error|if):/m;
 const tagRuleStep = [
   '      - name: Require the tag of the workspace version',
   '        env:',
@@ -100,6 +101,7 @@ assert.ok(
   prepublish.includes(tagRuleStep),
   'release workflow prepublish must fail when the tag is not the workspace version',
 );
+assert.doesNotMatch(prepublish, softStep, 'each prepublish step must be mandatory');
 assert.match(build, /^\s{4}needs: prepublish$/m);
 assert.match(publishCrate, /^\s{4}needs: build$/m);
 assert.match(publish, /^\s{4}needs: prepare-npm$/m);
@@ -236,68 +238,82 @@ const extractRunBlocks = (yamlText) => {
   return runs;
 };
 
-// The publish step is a loop, so run it against a cargo stub that fails for one crate.
-const publishSteps = extractRunBlocks(publishCrate).filter(({ command }) =>
-  /\bcargo\s+publish\b/.test(command),
-);
+// Run the two publish steps. A stub of the version script reports one published
+// crate, and a stub of cargo can fail for one crate.
+const publishRuns = extractRunBlocks(publishCrate).map(({ command }) => command);
+const selectSteps = publishRuns.filter((command) => /version\.py unpublished\b/.test(command));
+const publishSteps = publishRuns.filter((command) => /\bcargo\s+publish\b/.test(command));
+assert.equal(selectSteps.length, 1, 'release workflow must select the crates to publish one time');
 assert.equal(publishSteps.length, 1, 'release workflow must have one crates.io publish step');
-const publishOrder = [
-  'oxc_coverage_transform',
-  'oxc_coverage_types',
-  'oxc_coverage_source_maps',
-  'oxc_coverage_v8',
-  'oxc_coverage_reports',
-  'oxc_coverage_instrument',
-];
-const publishList = publishCrate.match(/^ {10}CRATES: >-\n((?: {12}\w+\n)+)/m);
-assert.deepEqual(publishList?.[1].trim().split(/\s+/), publishOrder);
+assert.ok(
+  publishRuns.indexOf(selectSteps[0]) < publishRuns.indexOf(publishSteps[0]),
+  'release workflow must select the crates before the first publish',
+);
+assert.match(publishCrate, /^ {8}id: unpublished$/m);
+assert.match(publishCrate, /^ {10}UNPUBLISHED: \$\{\{ steps\.unpublished\.outputs\.crates \}\}$/m);
+assert.doesNotMatch(publishCrate, softStep, 'each crates.io publish step must be mandatory');
 
-const runPublishStep = (failingCrate, message) => {
-  const bin = mkdtempSync(join(tmpdir(), 'oxc-publish-step-'));
+// The folded value has every line up to the next key.
+const publishList = publishCrate.match(/^ {10}CRATES: >-\n((?: {11,}.*\n|\n)+)/m)?.[1].trim();
+const publishOrder = publishList.split(/\s+/);
+for (const crate of publishOrder) {
+  const manifest = join(root, 'crates', crate, 'Cargo.toml');
+  assert.ok(existsSync(manifest), `CRATES has the unknown crate ${crate}`);
+  assert.match(readFileSync(manifest, 'utf8'), /^publish = true$/m, `${crate} is not publishable`);
+}
+
+const runPublishSteps = ({ published = '', failing = '', selectFails = false }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'oxc-publish-step-'));
+  const stub = (path, body) => writeFileSync(join(directory, path), `#!/bin/sh\n${body}`, { mode: 0o755 });
   try {
-    writeFileSync(
-      join(bin, 'cargo'),
-      `#!/bin/sh
-echo "$*" >> "$CARGO_CALLS"
-[ "$3" = "$FAILING_CRATE" ] || exit 0
-echo "$FAILURE" >&2
-exit 101
+    mkdirSync(join(directory, 'scripts'));
+    stub(
+      'scripts/version.py',
+      selectFails
+        ? 'exit 1\n'
+        : `[ "$1" = unpublished ] && [ $# = 2 ] || exit 2
+for crate in $2; do [ "$crate" = "${published}" ] || printf '%s ' "$crate"; done
 `,
-      { mode: 0o755 },
     );
-    const calls = join(bin, 'calls');
-    const result = spawnSync('bash', ['-c', publishSteps[0].command], {
-      encoding: 'utf8',
-      env: {
-        PATH: `${bin}:${process.env.PATH}`,
-        CARGO_CALLS: calls,
-        CRATES: publishOrder.join(' '),
-        FAILING_CRATE: failingCrate,
-        FAILURE: message,
-      },
-    });
-    const published = readFileSync(calls, 'utf8')
-      .trim()
-      .split('\n')
-      .map((call) => call.match(/^publish -p (\w+) --allow-dirty --no-verify$/)?.[1]);
-    return { status: result.status, output: result.stdout, published };
+    stub(
+      'cargo',
+      `echo "$*" >> calls
+[ "$3" != "${failing}" ] || { echo "error: crate $3 already exists on crates.io index" >&2; exit 101; }
+`,
+    );
+    const step = (command, env) =>
+      spawnSync('bash', ['-c', command], {
+        cwd: directory,
+        encoding: 'utf8',
+        env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_OUTPUT: 'output', ...env },
+      }).status;
+    writeFileSync(join(directory, 'calls'), '');
+    let status = step(selectSteps[0], { CRATES: publishList.replace(/\n\s*/g, ' ') });
+    if (status === 0) {
+      const output = readFileSync(join(directory, 'output'), 'utf8').match(/^crates=(.*)$/m)[1];
+      status = step(publishSteps[0], { UNPUBLISHED: output });
+    }
+    const calls = readFileSync(join(directory, 'calls'), 'utf8').split('\n').filter(Boolean);
+    return { status, calls };
   } finally {
-    rmSync(bin, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
   }
 };
-for (const message of [
-  'error: crate oxc_coverage_types@0.23.0 already exists on crates.io index',
-  'the remote server responded with an error: crate version `0.23.0` is already uploaded',
-]) {
-  const { status, output, published } = runPublishStep('oxc_coverage_types', message);
-  assert.equal(status, 0, 'an existing crate version must not fail the release');
-  assert.match(output, /::notice::oxc_coverage_types already published/);
-  assert.deepEqual(published, publishOrder);
-}
-const failedPublish = runPublishStep('oxc_coverage_v8', 'error: 403 Forbidden');
-assert.notEqual(failedPublish.status, 0, 'any other publish error must fail the release');
-assert.match(failedPublish.output, /403 Forbidden[\s\S]*::error::oxc_coverage_v8 publish failed/);
-assert.deepEqual(failedPublish.published, publishOrder.slice(0, 4));
+const publishCalls = (crates) =>
+  crates.map((crate) => `publish -p ${crate} --allow-dirty --no-verify`);
+const [, secondCrate] = publishOrder;
+assert.deepEqual(runPublishSteps({}), { status: 0, calls: publishCalls(publishOrder) });
+assert.deepEqual(
+  runPublishSteps({ published: secondCrate }),
+  { status: 0, calls: publishCalls(publishOrder.filter((crate) => crate !== secondCrate)) },
+  'a published crate must get no cargo publish call',
+);
+const failedPublish = runPublishSteps({ failing: secondCrate });
+assert.notEqual(failedPublish.status, 0, 'each publish error must fail the release');
+assert.deepEqual(failedPublish.calls, publishCalls(publishOrder.slice(0, 2)));
+const failedSelection = runPublishSteps({ selectFails: true });
+assert.notEqual(failedSelection.status, 0, 'a failed selection must fail the release');
+assert.deepEqual(failedSelection.calls, []);
 
 const cratesDir = join(root, 'crates');
 const workspaceCrates = readdirSync(cratesDir, { withFileTypes: true })

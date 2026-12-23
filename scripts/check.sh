@@ -28,7 +28,7 @@ rust-doc                primitive    Documentation warnings
 ast-api                 aggregate    Experimental AST API tests, lint, and docs
 feature-matrix          aggregate    Core, default and extension feature sets, and their boundaries
 typos                   primitive    Repository spelling
-version-sync            primitive    One version in every manifest, and release topology
+version-sync            primitive    One version for the crates and npm packages, and release topology
 napi-test               primitive    Native Node binding tests
 wasi-shim-test          primitive    Generated WASI shim patch behavior
 browser-loader-test     primitive    Browser loader package selection

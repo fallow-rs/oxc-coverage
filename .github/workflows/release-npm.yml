@@ -237,21 +237,18 @@ jobs:
         with:
           cache-key: release-publish-crate
 
-      - name: Authenticate to crates.io
-        id: crates_io_auth
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-
-      # Trusted publishing cannot create a crate, so a crate that is new on
-      # crates.io fails this step. CONTRIBUTING.md has the first publish. A new
-      # crate goes as early as its dependencies permit, to fail the job before
-      # another crate is published.
-      # A crate is skipped only when crates.io already has this exact version,
-      # which makes a second run safe. Any other failure fails the job, so that
-      # crates.io cannot fall behind npm without a failed release.
-      - name: Publish crates in dependency order
+      # This runs before the first publish and before the job has a token. A
+      # crate that crates.io already has at this version must have the source of
+      # the tag. Such a crate gets no publish, which makes a second run safe.
+      - name: Select the crates to publish
+        id: unpublished
         shell: bash
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
+          # In dependency order. Trusted publishing cannot create a crate, so a
+          # crate that is new on crates.io fails the publish step.
+          # CONTRIBUTING.md has the first publish. A new crate goes as early as
+          # its dependencies permit, to fail the job before another crate is
+          # published.
           CRATES: >-
             oxc_coverage_transform
             oxc_coverage_types
@@ -261,17 +258,25 @@ jobs:
             oxc_coverage_instrument
         run: |
           set -euo pipefail
-          for crate in $CRATES; do
-            if out=$(cargo publish -p "$crate" --allow-dirty --no-verify 2>&1); then
-              echo "$out"
-            elif grep -qiE "already (exists|uploaded)" <<< "$out"; then
-              echo "$out"
-              echo "::notice::$crate already published at this version, skipping"
-            else
-              echo "$out"
-              echo "::error::$crate publish failed (not an already-published skip)"
-              exit 1
-            fi
+          crates=$(./scripts/version.py unpublished "$CRATES")
+          echo "To publish: $crates"
+          echo "crates=$crates" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to crates.io
+        id: crates_io_auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # Each error fails the job, so that crates.io cannot fall behind npm
+      # without a failed release.
+      - name: Publish crates in dependency order
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
+          UNPUBLISHED: ${{ steps.unpublished.outputs.crates }}
+        run: |
+          set -euo pipefail
+          for crate in $UNPUBLISHED; do
+            cargo publish -p "$crate" --allow-dirty --no-verify
           done
 
   prepare-npm:

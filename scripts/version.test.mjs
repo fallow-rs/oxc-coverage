@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { cpSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,7 @@ const files = globSync(
     '.github/workflows/release-npm.yml',
     'scripts/version.py',
     'crates/*/{Cargo.toml,README.md}',
+    'crates/oxc_coverage_types/src/**/*.rs',
     `${napi}/{package,package-lock}.json`,
     `${napi}/npm/*/package.json`,
   ],
@@ -76,6 +78,7 @@ const drifts = [
   ],
   [workflow, text(`            ${types}\n`, ''), /oxc_coverage_types is publishable but is not in CRATES/],
   [workflow, text(`            ${types}\n`, `            ${types}\n            oxc_coverage_instrument_cli\n`), /oxc_coverage_instrument_cli is in CRATES/],
+  [workflow, text(`            ${types}\n`, `            ${types}\n            extra-crate\n`), /extra-crate is in CRATES/],
   [
     workflow,
     text(`            ${types}\n            oxc_coverage_source_maps\n`, `            oxc_coverage_source_maps\n            ${types}\n`),
@@ -84,6 +87,11 @@ const drifts = [
   [`${napi}/package.json`, json((manifest) => { manifest.version = stale; }), /  package\.json version is 0\.0\.1/],
   [`${napi}/package.json`, json((manifest) => { manifest.optionalDependencies[binding] = stale; }), /  package\.json optional dependency .*darwin-arm64 is 0\.0\.1/],
   [`${napi}/npm/darwin-arm64/package.json`, json((manifest) => { manifest.version = stale; }), /npm\/darwin-arm64\/package\.json version is 0\.0\.1/],
+  [
+    `${napi}/npm/darwin-arm64/package.json`,
+    json((manifest) => { manifest.optionalDependencies = { [binding]: stale }; }),
+    /npm\/darwin-arm64\/package\.json optional dependency .* is 0\.0\.1/,
+  ],
   [
     `${napi}/npm/wasm32-wasi/package.json`,
     json((manifest) => { manifest.dependencies['@emnapi/core'] = stale; }),
@@ -97,11 +105,99 @@ const drifts = [
   [lock, json((document) => { document.packages[`node_modules/${binding}`].resolved = stale; }), /package .*darwin-arm64 URL is 0\.0\.1/],
 ];
 
+// Build the archive that `cargo publish` makes of the types crate. Cargo writes the
+// inherited values in its Cargo.toml, so take their lines from the root manifest.
+const buildArchive = () => {
+  const name = `${types}-${version}`;
+  const directory = join(root, name);
+  cpSync(join(root, `crates/${types}`), directory, { recursive: true });
+  const rootLines = read('Cargo.toml').split('\n');
+  const manifest = read(typesManifest);
+  writeFileSync(join(directory, 'Cargo.toml.orig'), manifest);
+  writeFileSync(
+    join(directory, 'Cargo.toml'),
+    manifest.replace(/^([\w-]+)(?:\.workspace = true| = \{ workspace = true \})$/gm, (_, key) =>
+      rootLines.find((line) => line.startsWith(`${key} = `)),
+    ),
+  );
+  writeFileSync(join(directory, 'Cargo.lock'), 'generated');
+  writeFileSync(join(directory, '.cargo_vcs_info.json'), '{}');
+  const tar = spawnSync('tar', ['-czf', '-', '-C', root, name]);
+  assert.equal(tar.status, 0, `${tar.stderr}`);
+  rmSync(directory, { recursive: true });
+  return tar.stdout;
+};
+
+// A local registry gives one response for the types crate and 404 for each other path.
+const testUnpublished = async () => {
+  let response;
+  const server = createServer((request, reply) => {
+    const found = request.url === `/crates/${types}/${types}-${version}.crate`;
+    reply.writeHead(found ? response.status : 404).end(found ? response.body : '');
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const registry = `http://127.0.0.1:${server.address().port}`;
+  const unpublished = (url = registry) =>
+    new Promise((done) => {
+      execFile(
+        join(root, 'scripts/version.py'),
+        ['unpublished', `oxc_coverage_transform ${types}`, '--registry', url],
+        { encoding: 'utf8', env: { PATH: process.env.PATH } },
+        (error, stdout, stderr) => done({ status: error?.code ?? 0, stdout: stdout.trim(), stderr }),
+      );
+    });
+
+  try {
+    for (const status of [403, 404]) {
+      response = { status };
+      const result = await unpublished();
+      assert.equal(result.stdout, `oxc_coverage_transform ${types}`, result.stderr);
+      assert.equal(result.status, 0);
+    }
+
+    response = { status: 200, body: buildArchive() };
+    const equal = await unpublished();
+    assert.equal(equal.status, 0, equal.stderr);
+    assert.equal(equal.stdout, 'oxc_coverage_transform', 'a published crate was not skipped');
+
+    const source = `crates/${types}/src/lib.rs`;
+    const added = `crates/${types}/src/added.rs`;
+    const append = (path) => () => writeFileSync(join(root, path), `${read(path)}\n# changed\n`);
+    const replaceInRoot = (from, to) => () =>
+      writeFileSync(join(root, 'Cargo.toml'), text(from, to)(read('Cargo.toml')));
+    for (const [change, difference] of [
+      [append(source), 'src/lib.rs'],
+      [append(typesManifest), 'Cargo.toml'],
+      [() => rmSync(join(root, source)), 'src/lib.rs'],
+      [() => writeFileSync(join(root, added), ''), 'src/added.rs'],
+      [replaceInRoot('\nserde_json = "1"', '\nserde_json = "1.0.1"'), '[workspace.dependencies] serde_json'],
+      [replaceInRoot('\nlicense = "MIT"', '\nlicense = "ISC"'), '[workspace.package] license'],
+    ]) {
+      change();
+      const result = await unpublished();
+      assert.notEqual(result.status, 0, `a published crate with another ${difference} was accepted`);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /Publish from the release commit, or use a new version/);
+      assert.ok(result.stderr.trim().endsWith(`${types}: ${difference}`), result.stderr);
+      rmSync(join(root, added), { force: true });
+      reset();
+    }
+
+    response = { status: 500 };
+    assert.notEqual((await unpublished()).status, 0, 'a registry error was accepted');
+    response = { status: 200, body: 'no archive' };
+    assert.notEqual((await unpublished()).status, 0, 'a damaged archive was accepted');
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+  assert.notEqual((await unpublished()).status, 0, 'a refused connection was accepted');
+};
+
 try {
   reset();
   assert.equal(run('check').status, 0, run('check').output);
   assert.equal(run('check', '--tag', `v${version}`).status, 0);
-  for (const tag of [`v${stale}`, version, `refs/heads/v${version}`]) {
+  for (const tag of [`v${stale}`, version, `refs/heads/v${version}`, `v${version}-rc.1`]) {
     const { status, output } = run('check', '--tag', tag);
     assert.notEqual(status, 0, `the tag ${tag} was accepted`);
     assert.match(output, /the release tag is/);
@@ -130,7 +226,7 @@ try {
   writeFileSync(join(root, lock), addIntegrity(read(lock)));
   assert.equal(run('set', version).status, 0);
   assert.equal(integrityOf(), 'sha512-hash');
-  const { status, output } = run('set', '98.76.54-rc.1');
+  const { status, output } = run('set', '98.76.54');
   assert.equal(status, 0, output);
   assert.equal(integrityOf(), undefined);
   assert.match(read('README.md'), /^oxc_coverage_instrument = "98\.76"$/m);
@@ -139,7 +235,25 @@ try {
   for (const file of files.filter((path) => path !== lock)) {
     assert.equal(read(file), readFileSync(join(repo, file), 'utf8'), `${file} did not round-trip`);
   }
-  assert.notEqual(run('set', `v${version}`).status, 0, 'a tag was accepted as a version');
+
+  for (const [invalid, expected] of [
+    ['98.76.54-rc.1', /is a prerelease: the release workflow has no npm distribution tag/],
+    ['0.023.0', /is not MAJOR\.MINOR\.PATCH/],
+    ['1.2', /is not MAJOR\.MINOR\.PATCH/],
+    [`v${version}`, /is not MAJOR\.MINOR\.PATCH/],
+  ]) {
+    const before = files.map(read);
+    const result = run('set', invalid);
+    assert.notEqual(result.status, 0, `set accepted ${invalid}`);
+    assert.match(result.output, expected);
+    assert.deepEqual(files.map(read), before, `set wrote ${invalid}`);
+    writeFileSync(join(root, 'Cargo.toml'), read('Cargo.toml').replaceAll(`"${version}"`, `"${invalid}"`));
+    assert.match(run('check').output, expected);
+    reset();
+  }
+  assert.match(run('check', '--tag', `v${version}-rc.1`).output, /is a prerelease/);
+
+  await testUnpublished();
   console.log('version script tests: PASS');
 } finally {
   rmSync(root, { recursive: true, force: true });
