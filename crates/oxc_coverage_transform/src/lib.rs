@@ -573,10 +573,16 @@ impl<'a, H: TransformHooks<'a>> Traverse<'a, CoverageState> for CoverageTransfor
 
     fn exit_if_statement(
         &mut self,
-        _stmt: &mut IfStatement<'a>,
-        _ctx: &mut TraverseCtx<'a, CoverageState>,
+        stmt: &mut IfStatement<'a>,
+        ctx: &mut TraverseCtx<'a, CoverageState>,
     ) {
         self.pop_ignored_if_arms();
+        // The branch counter of an arm puts the arm in a block. When the host
+        // drops that counter, the arm can still be a counted statement.
+        self.inject_pending_counters_into_statement_child(&mut stmt.consequent, None, ctx);
+        if let Some(alternate) = &mut stmt.alternate {
+            self.inject_pending_counters_into_statement_child(alternate, None, ctx);
+        }
     }
 
     fn enter_conditional_expression(

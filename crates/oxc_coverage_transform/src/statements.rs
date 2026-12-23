@@ -215,9 +215,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
     }
 
-    /// Wrap a loop or `with` body that is not a block in a block that holds
-    /// its pending counters. `parent` is the scope of the loop or `with`
-    /// statement when it has one. `None` is the current scope of the
+    /// Wrap a loop body, a `with` body or an `if` arm that is not a block in a
+    /// block that holds its pending counters. `parent` is the scope of the loop
+    /// or `with` statement when it has one. `None` is the current scope of the
     /// traversal.
     pub(super) fn inject_pending_counters_into_statement_child(
         &mut self,
