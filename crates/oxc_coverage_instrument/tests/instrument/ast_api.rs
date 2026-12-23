@@ -515,3 +515,27 @@ mod later_transform {
         }
     }
 }
+
+/// A statement that is not a block moves into a block with its counter. The
+/// host reads the scope of each generated reference and the `DirectEval` flag.
+#[test]
+fn a_wrapped_statement_has_the_scoping_of_a_new_semantic_pass() {
+    let options = InstrumentOptions::default().with_report_logic(true);
+    for source in [
+        "while (a) b && c();",
+        "do b ||= c?.(); while (a);",
+        "for (const a of b) c(a ?? d);",
+        "with (a) b && c();",
+        "while (a) for (;;) b && c();",
+        "while (a) eval('x');",
+        "while (a) (() => eval('x'))();",
+        "if (a) eval('x'); else b && c();",
+        "if (a) { eval('x'); } else b();",
+    ] {
+        let allocator = Allocator::default();
+        let (program, result) = instrument_as_host(&allocator, source, "wrapped.js", &options);
+        let maintained = semantic_facts(&program, &result.scoping);
+        let rebuilt = SemanticBuilder::new().build(&program).semantic.into_scoping();
+        assert_eq!(maintained, semantic_facts(&program, &rebuilt), "{source}");
+    }
+}

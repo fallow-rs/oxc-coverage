@@ -4,8 +4,11 @@ use std::mem;
 
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::*;
+use oxc_ast_visit::{Visit, walk};
+use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::UpdateOperator;
+use oxc_syntax::reference::Reference;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_traverse::TraverseCtx;
 
@@ -141,25 +144,81 @@ pub fn build_counter_stmt_in<'a>(
 
 /// Move `stmt` into a new block that starts with `counters`. The block gets
 /// its own scope below `parent`, and each scope in `stmt` becomes a child of
-/// that scope. `parent` is the scope that holds `stmt`. `None` is the current
-/// scope of the traversal. `counters` builds the counter statements for the
-/// scope of the block.
+/// that scope. `parent` is the scope that holds `stmt`. `counters` builds the
+/// counter statements for the scope of the block. Returns that scope.
+///
+/// When the traversal has left `stmt`, also call [`move_references`].
 pub fn wrap_in_block_with_counters<'a>(
     stmt: &mut Statement<'a>,
-    parent: Option<ScopeId>,
+    parent: ScopeId,
     ctx: &mut TraverseCtx<'a, CoverageState>,
     counters: impl FnOnce(
         ScopeId,
         &mut ArenaVec<'a, Statement<'a>>,
         &mut TraverseCtx<'a, CoverageState>,
     ),
-) {
-    let parent = parent.unwrap_or_else(|| ctx.current_scope_id());
+) -> ScopeId {
     let scope = ctx.insert_scope_below_statement_from_scope_id(stmt, parent, ScopeFlags::empty());
+    // A scope has the flag when it or a scope in it calls `eval`. Without the
+    // flag on `parent`, `stmt` has no such call.
+    if ctx.scoping().scope_flags(parent).contains_direct_eval() && has_direct_eval(stmt) {
+        ctx.scoping_mut().scope_flags_mut(scope).insert(ScopeFlags::DirectEval);
+    }
     let mut stmts = ArenaVec::new_in(ctx);
     counters(scope, &mut stmts, ctx);
     stmts.push(mem::replace(stmt, Statement::new_empty_statement(SPAN, ctx)));
     *stmt = Statement::new_block_statement_with_scope_id(SPAN, stmts, scope, ctx);
+    scope
+}
+
+/// Whether `stmt` has a direct call of `eval`, also in a nested function. This
+/// is the condition for `ScopeFlags::DirectEval` in the semantic pass of Oxc.
+fn has_direct_eval(stmt: &Statement<'_>) -> bool {
+    struct DirectEvalFinder(bool);
+
+    impl<'a> Visit<'a> for DirectEvalFinder {
+        fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+            if !call.optional && call.callee.is_specific_id("eval") {
+                self.0 = true;
+            } else {
+                walk::walk_call_expression(self, call);
+            }
+        }
+    }
+
+    let mut finder = DirectEvalFinder(false);
+    finder.visit_statement(stmt);
+    finder.0
+}
+
+/// Move each reference in `stmt` that is in scope `from` to scope `to`.
+///
+/// The traversal gives a generated reference the scope that is current at that
+/// time. A block that wraps `stmt` after the traversal has left it is too late
+/// for the references that are already in `stmt`.
+pub fn move_references(stmt: &Statement<'_>, from: ScopeId, to: ScopeId, scoping: &mut Scoping) {
+    struct ReferenceMover<'s> {
+        scoping: &'s mut Scoping,
+        from: ScopeId,
+        to: ScopeId,
+    }
+
+    impl<'a> Visit<'a> for ReferenceMover<'_> {
+        fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
+            let Some(id) = ident.reference_id.get() else { return };
+            let reference = self.scoping.get_reference_mut(id);
+            if reference.scope_id() != self.from {
+                return;
+            }
+            let (node, flags) = (reference.node_id(), reference.flags());
+            *reference = match reference.symbol_id() {
+                Some(symbol) => Reference::new_with_symbol_id(node, symbol, self.to, flags),
+                None => Reference::new(node, self.to, flags),
+            };
+        }
+    }
+
+    ReferenceMover { scoping, from, to }.visit_statement(stmt);
 }
 
 /// Replace `target` with the sequence expression `(counter, target)`, where
@@ -239,7 +298,8 @@ pub fn inject_branch_counter_into_statement<'a>(
         return;
     }
 
-    wrap_in_block_with_counters(stmt, None, ctx, |scope, stmts, ctx| {
+    let parent = ctx.current_scope_id();
+    wrap_in_block_with_counters(stmt, parent, ctx, |scope, stmts, ctx| {
         stmts.push(build_counter_stmt_in(kind, scope, ctx));
     });
 }
