@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798028664707,
+  "lastUpdate": 1798028989517,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "40e21b97b5b6ebed0fcc8fee24243704fe1630d9",
-          "message": "docs(examples): describe the vitest transform path accurately\n\nThe README and the verify script claimed the adapter auto-detects raw\nTypeScript here, but the config sets stripTypescript: false and a traced run\nshows Vite hands the adapter already-transpiled JavaScript plus an input\nsource map; the .ts keys in coverage-final.json come from remapping through\nthat map, not from the strip path. The text now describes the path the\nexample actually exercises.",
-          "timestamp": "2026-07-21T09:43:21+02:00",
-          "tree_id": "bd713f95fc6c8f7bb5e708a4715238ddcf1c1e43",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/40e21b97b5b6ebed0fcc8fee24243704fe1630d9"
-        },
-        "date": 1784619930393,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 91196632,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3114,6 +3085,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/ba6715b3c6e2fcd79f1c8f9ca3fdfe3545f80724"
         },
         "date": 1798028663916,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112691984,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43785576,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49432904,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "029d2b4634a3ee99f8530f5316f4ad2445bc44cf",
+          "message": "fix(napi): complete the browser exports and correct the source maps (#442)\n\n- `browser.js` exports each name that `index.js` exports. An import of\n  `createReport`, `summarizeCoverage`, `mergeCoverageMaps` and others did\n  not link in a browser or Workers bundle, although `index.d.ts` declares\n  them.\n- `lastSourceMap()` returns `null` after a file with\n  `istanbul ignore file`. It returned the map of the file before it.\n- The Vitest V8 provider gives a JSON module an entry without statements,\n  as `@vitest/coverage-v8` does. It reported the positions of the\n  generated code as positions in the JSON file.\n- The Vitest providers remove the query of a module id before they resolve\n  the sources of its map. A source could get a path that is not a file, and\n  the report then left it out.\n- The Karma types and the README state that `embedInputSourceMap` has no\n  effect there.\n- The single-threaded WASI patch finds the `SharedArrayBuffer` guard again,\n  and it runs from a path with a space and on Windows.",
+          "timestamp": "2026-12-23T12:26:16Z",
+          "tree_id": "4f7529e80f98db6ffef9ee05c56a349c3a4584c8",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/029d2b4634a3ee99f8530f5316f4ad2445bc44cf"
+        },
+        "date": 1798028989017,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
