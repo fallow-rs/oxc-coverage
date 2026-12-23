@@ -97,11 +97,17 @@ pub enum RangeEnds {
     NextToken,
     /// The rule of `@vitest/istanbul-lib-source-maps` 2. When the generated
     /// and the original text have the same length around the end, the exact
-    /// column is used. An end without a mapping resolves to the last mapping
-    /// before it, so the entry stays.
+    /// column is used. When the generated line of the end has no usable mapping,
+    /// the end resolves to the last mapping of an earlier line, so the entry
+    /// stays.
     Exact,
-    /// The rule of `ast-v8-to-istanbul` 1. It is [`RangeEnds::Exact`], but an
-    /// end without a mapping resolves only to a mapping on a generated line of
-    /// the range. Without one, the range has no original position.
+    /// The rule of `ast-v8-to-istanbul` 1. It is [`RangeEnds::Exact`] with these
+    /// differences:
+    ///
+    /// - An end without a mapping resolves only to a mapping on a generated line
+    ///   of the range. Without one, the range has no original position.
+    /// - A branch whose own range has no original position is dropped. It does
+    ///   not get the range of its first arm.
+    /// - A range that maps to one original position stays an empty range.
     ExactInRange,
 }

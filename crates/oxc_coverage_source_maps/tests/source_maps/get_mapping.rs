@@ -320,3 +320,54 @@ fn an_exact_end_after_a_range_mapping_that_overflows_has_no_mapping() {
         .unwrap_or_default();
     assert!(files.values().all(|file| file.statement_map.is_empty()));
 }
+
+/// `ast-v8-to-istanbul` 1.1.1 gives this result for the same maps and ranges.
+#[test]
+fn exact_in_range_ends_match_ast_v8_to_istanbul() {
+    let remap = |sources: &[&str], mappings: &str, coverage: serde_json::Value| {
+        let map = serde_json::json!({
+            "version": 3,
+            "sources": sources,
+            "sourcesContent": vec!["xxxxxxxxxx\nxxxxxxxxxx"; sources.len()],
+            "names": [],
+            "mappings": mappings,
+        });
+        PositionRemapper::from_json(&map.to_string())
+            .unwrap()
+            .with_range_ends(RangeEnds::ExactInRange)
+            .remap_coverage_to_map(
+                &serde_json::from_value(coverage).unwrap(),
+                RemapOptions::new().with_drop_unmapped(true),
+            )
+            .unwrap_or_default()
+    };
+    let range = |line: u32, start: u32, end: u32| serde_json::json!({ "start": { "line": line, "column": start }, "end": { "line": line, "column": end } });
+
+    // The branch starts in one source and ends in the other. One arm has a range.
+    let files = remap(
+        &["a.js", "b.js"],
+        "ACAA;ADCA,QCDC,C",
+        serde_json::json!({
+            "path": "gen.js", "statementMap": {}, "s": {}, "fnMap": {}, "f": {},
+            "branchMap": { "0": {
+                "loc": range(2, 0, 11), "line": 2, "type": "cond-expr",
+                "locations": [range(2, 4, 5), range(2, 8, 11)],
+            } },
+            "b": { "0": [0, 0] },
+        }),
+    );
+    assert!(files.values().all(|file| file.branch_map.is_empty()), "{files:?}");
+
+    // The start and the end map to one original position.
+    let files = remap(
+        &["a.js"],
+        "AAAC,CAAD,KAAC",
+        serde_json::json!({
+            "path": "gen.js", "statementMap": { "0": range(1, 0, 6) }, "s": { "0": 1 },
+            "fnMap": {}, "f": {}, "branchMap": {}, "b": {},
+        }),
+    );
+    let statement = files.values().next().unwrap().statement_map.values().next().unwrap();
+    assert_eq!((statement.start.line, statement.start.column), (1, 1));
+    assert_eq!((statement.end.line, statement.end.column), (1, 1));
+}

@@ -229,8 +229,13 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
     // line+column corrupts `keyFromLoc` merge dedup. Recompute the end via LUB
     // of the generated end, then step one column left. Skipped for the
     // end-of-line case: istanbul's `Infinity` can never equal `start.column`,
-    // so the guard never fires there.
-    if !end_is_eol && start.line == end_line && start.column == end_col {
+    // so the guard never fires there. `ast-v8-to-istanbul` has no such guard and
+    // keeps the empty span.
+    if ctx.caches.range_ends != RangeEnds::ExactInRange
+        && !end_is_eol
+        && start.line == end_line
+        && start.column == end_col
+    {
         let lub = ctx.sm.original_position_for_with_bias(
             loc.end.line - 1,
             loc.end.column,
