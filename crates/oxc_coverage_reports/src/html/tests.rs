@@ -572,6 +572,14 @@ mod markup {
     }
 
     #[test]
+    fn a_map_without_files_has_no_known_percentage() {
+        let tmp = write_to_temp("{}");
+        let index = std::fs::read_to_string(tmp.path().join("index.html")).unwrap();
+        assert_eq!(index.matches(">Unknown%<").count(), 4, "got: {index}");
+        assert!(!index.contains("kpi-cell--"), "got: {index}");
+    }
+
+    #[test]
     fn threshold_summary_counts_the_files_of_a_folder() {
         let file = |path: &str, hits: u32| {
             format!(

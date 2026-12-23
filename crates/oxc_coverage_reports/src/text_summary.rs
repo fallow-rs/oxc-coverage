@@ -13,6 +13,8 @@
 //!
 //! Designed for piping to a PR comment, chat notification, or CI step summary.
 //! ANSI colour codes are omitted; consumers wrap output as needed.
+//!
+//! For a map without files, each percentage is `Unknown%`, as in istanbul-reports.
 
 use std::io;
 
@@ -30,16 +32,18 @@ const FOOTER: &str =
 pub fn write<W: io::Write>(root: &ReportNode, out: &mut W) -> io::Result<()> {
     let s = &root.summary;
     writeln!(out, "{HEADER}")?;
-    write_metric(out, "Statements", &s.statements)?;
-    write_metric(out, "Branches", &s.branches)?;
-    write_metric(out, "Functions", &s.functions)?;
-    write_metric(out, "Lines", &s.lines)?;
+    let known = !root.has_no_files();
+    write_metric(out, "Statements", &s.statements, known)?;
+    write_metric(out, "Branches", &s.branches, known)?;
+    write_metric(out, "Functions", &s.functions, known)?;
+    write_metric(out, "Lines", &s.lines, known)?;
     writeln!(out, "{FOOTER}")?;
     Ok(())
 }
 
-fn write_metric<W: io::Write>(out: &mut W, label: &str, m: &Metric) -> io::Result<()> {
-    writeln!(out, "{:<12} : {} ( {}/{} )", label, format_pct(m.pct), m.covered, m.total)
+fn write_metric<W: io::Write>(out: &mut W, label: &str, m: &Metric, known: bool) -> io::Result<()> {
+    let pct = if known { format_pct(m.pct) } else { "Unknown%".to_owned() };
+    writeln!(out, "{label:<12} : {pct} ( {}/{} )", m.covered, m.total)
 }
 
 /// istanbul-reports' text-summary drops a trailing `.00` on whole
@@ -71,10 +75,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_map_renders_all_one_hundred_percent() {
+    fn a_map_without_files_has_no_known_percentage() {
         let out = render("{}");
-        assert!(out.contains("Statements   : 100% ( 0/0 )"), "got: {out}");
-        assert!(out.contains("Lines        : 100% ( 0/0 )"), "got: {out}");
+        assert_eq!(out.matches(": Unknown% ( 0/0 )").count(), 4, "got: {out}");
     }
 
     #[test]

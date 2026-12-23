@@ -87,7 +87,7 @@ Exit codes are part of the CLI contract:
 | 0 | Success |
 | 1 | Usage, parsing, I/O, or rendering failure |
 | 2 | Aggregate line coverage is below `--fail-under` |
-| 3 | The coverage map is valid but contains no files |
+| 3 | The coverage map is valid but contains no files, or `--fail-under` applies to an HTML report without files |
 
 `lcov` and `cobertura` use `--root` to relativize source paths, defaulting to the
 working directory. Repo-relative paths are required by self-hosted Codecov, the

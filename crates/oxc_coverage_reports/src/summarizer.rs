@@ -33,8 +33,9 @@ const UNNAMED: &str = "(unnamed)";
 ///
 /// The returned root has `name = ""` and `relative_path = ""`, and each
 /// [`FileCoverage`] is cloned into its leaf node. An empty input yields a
-/// childless root whose metrics are all zero-total, so `pct = 100.0` per the
-/// istanbul convention.
+/// childless root whose metrics are all zero-total, so `pct = 100.0`. Only
+/// the Cobertura reporter writes that value. The other reporters show that the
+/// percentage is not known, because nothing was measured.
 pub fn summarize(map: &CoverageMap) -> ReportNode {
     if map.is_empty() {
         return ReportNode {

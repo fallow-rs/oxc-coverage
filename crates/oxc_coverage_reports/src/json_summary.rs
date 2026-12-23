@@ -12,7 +12,7 @@
 //!
 //! Each per-metric object has `total`, `covered`, `skipped`, `pct`. `pct` is a
 //! JSON number truncated to two decimal places, as istanbul-lib-coverage
-//! computes it.
+//! computes it. For a map without files, each `pct` is the string `"Unknown"`.
 //!
 //! Output ordering is stable: `total` first, then files in alphabetical order
 //! (via `BTreeMap`). Folder rollups are intentionally omitted; istanbul-reports
@@ -60,7 +60,11 @@ pub fn write_pretty<W: io::Write>(root: &ReportNode, out: &mut W) -> io::Result<
 }
 
 fn write_inner<W: io::Write>(root: &ReportNode, pretty: bool, out: &mut W) -> io::Result<()> {
-    let total = SummaryOut::from(&root.summary);
+    let total = if root.has_no_files() {
+        SummaryOut::unknown(&root.summary)
+    } else {
+        SummaryOut::from(&root.summary)
+    };
     let mut collector = FileCollector::default();
     walk(root, &mut collector).expect("FileCollector cannot fail");
 
@@ -121,12 +125,19 @@ struct MetricOut {
     total: u32,
     covered: u32,
     skipped: u32,
-    pct: f64,
+    pct: Pct,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Pct {
+    Known(f64),
+    Unknown(&'static str),
 }
 
 impl From<Metric> for MetricOut {
     fn from(m: Metric) -> Self {
-        Self { total: m.total, covered: m.covered, skipped: m.skipped, pct: m.pct }
+        Self { total: m.total, covered: m.covered, skipped: m.skipped, pct: Pct::Known(m.pct) }
     }
 }
 
@@ -136,6 +147,18 @@ struct SummaryOut {
     statements: MetricOut,
     functions: MetricOut,
     branches: MetricOut,
+}
+
+impl SummaryOut {
+    fn unknown(s: &CoverageSummary) -> Self {
+        let metric = |m: Metric| MetricOut { pct: Pct::Unknown("Unknown"), ..m.into() };
+        Self {
+            lines: metric(s.lines),
+            statements: metric(s.statements),
+            functions: metric(s.functions),
+            branches: metric(s.branches),
+        }
+    }
 }
 
 impl From<&CoverageSummary> for SummaryOut {
@@ -196,6 +219,18 @@ mod tests {
         let out = render(json);
         assert!(out.contains("\"pct\":33.33"), "got: {out}");
         assert!(!out.contains("33.33333"));
+    }
+
+    #[test]
+    fn only_a_map_without_files_has_an_unknown_percentage() {
+        let pct = |json: &str| {
+            let summary: serde_json::Value = serde_json::from_str(&render(json)).unwrap();
+            ["lines", "statements", "functions", "branches"]
+                .map(|metric| summary["total"][metric]["pct"].clone())
+        };
+        assert_eq!(pct("{}"), ["Unknown"; 4]);
+        let file_without_code = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}}"#;
+        assert_eq!(pct(file_without_code), [100.0; 4]);
     }
 
     #[test]

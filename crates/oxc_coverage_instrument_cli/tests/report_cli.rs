@@ -219,6 +219,24 @@ fn report_empty_coverage_map_has_distinct_exit_code_and_writes_nothing() {
 }
 
 #[test]
+fn fail_under_rejects_an_html_report_that_lost_each_file_in_the_remap() {
+    // The missed statement is on a line without a mapping, so the remap drops it.
+    let json = r#"{"/x/gen.js":{"path":"/x/gen.js","statementMap":{"0":{"start":{"line":2,"column":0},"end":{"line":2,"column":3}}},"fnMap":{},"branchMap":{},"s":{"0":0},"f":{},"b":{},"inputSourceMap":{"version":3,"sources":["a.js","b.js"],"names":[],"mappings":"AAAA;;ACAA"}}}"#;
+    let cov = write_temp("report_remapped_to_nothing.json", json);
+    let out_dir = temp_path("html_remapped_to_nothing");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let out = cli()
+        .args(["report", "--format", "html", "--fail-under", "80", "--output-dir"])
+        .arg(&out_dir)
+        .arg(&cov)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "got:\n{stderr}");
+    assert!(stderr.contains("no files"), "got:\n{stderr}");
+}
+
+#[test]
 fn report_rejects_pathless_coverage_before_fail_under() {
     let cov = write_temp(
         "report_pathless_cov.json",

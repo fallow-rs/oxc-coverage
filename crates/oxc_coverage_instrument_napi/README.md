@@ -135,7 +135,8 @@ default reporters of Vitest, only `json` does not come from that package.
 
 The native `lcovonly` writes `anonymous_0` for `(anonymous_0)`, and `-` for a
 branch in code that never ran. The native `json-summary` has no `branchesTrue`
-entry.
+entry. For a report without files, the native `cobertura` writes `1.0000` for the
+rates, not `NaN`.
 
 `native-html` writes the HTML report of this package. Its source view has no
 syntax colors.
@@ -475,6 +476,10 @@ const { total, files } = summarizeCoverage(JSON.stringify(coverageMap));
 total.lines.pct; // for example 66.66
 ```
 
+`pct` is always a number. For a map without files it is `100`, where
+`istanbul-lib-coverage` gives `"Unknown"`. Before you compare `pct` with a
+threshold, make sure that `files` has an entry.
+
 `createReport` renders the `text`, `text-summary`, `json-summary`, `lcov`, or
 `cobertura` report and returns it as a string. Pass `rootDir` to make the `lcov`
 and `cobertura` source paths relative; without it, paths stay as the coverage map
@@ -501,7 +506,8 @@ writeHtmlReport(JSON.stringify(coverageMap), 'coverage/html', { rootDir: process
 
 `writeHtmlReport` returns the total metrics that the pages show, in the shape of
 `summarizeCoverage().total`. Use them for a threshold when the map carries an
-`inputSourceMap`.
+`inputSourceMap`. For a report without files, the pages show `Unknown%` and each
+`pct` is `100`.
 
 The pages show the source code without syntax colors. The html report of the
 `oxc-coverage-instrument` command line has syntax colors.
