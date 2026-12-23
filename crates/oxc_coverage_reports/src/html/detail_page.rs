@@ -205,20 +205,19 @@ fn row_aria_label(
     out
 }
 
+/// Coverage class of one source row.
+///
+/// A branch can start on a line without a statement, for example a ternary in
+/// a JSX child. Its missed arms decide the class of that line, so the row has a
+/// color and the "Next uncovered" button stops on it.
 fn source_row_class(stmt_hits: Option<u32>, branch: Option<&BranchSummary>) -> &'static str {
-    if let Some(hits) = stmt_hits {
-        if hits == 0 {
-            return "miss";
-        }
-        if let Some(b) = branch
-            && b.total > 0
-            && b.covered < b.total
-        {
-            return "partial";
-        }
-        "hit"
-    } else {
-        "no-stmt"
+    let missed_arms = branch.filter(|b| b.covered < b.total);
+    match (stmt_hits, missed_arms) {
+        (Some(0), _) => "miss",
+        (None, Some(b)) if b.covered == 0 => "miss",
+        (_, Some(_)) => "partial",
+        (Some(_), None) => "hit",
+        (None, None) => "no-stmt",
     }
 }
 
