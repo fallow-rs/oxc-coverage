@@ -200,11 +200,16 @@ enum ArmMatch {
     /// V8 has no range for the arm, as for a default value. A range near the
     /// arm is one of its parts.
     NoRange,
-    /// As `Near` for an operand of `&&`, `||` or `??` and for an `if` arm,
-    /// except that the range does not start inside the arm: V8 starts it at or
-    /// before the arm, and a range that starts later belongs to a part of it,
-    /// such as an optional chain.
-    NotInside,
+    /// As `Near` for an operand of `&&`, `||` or `??`, except that the range
+    /// does not start inside the operand: V8 starts it at or before the
+    /// operand, and a range that starts later belongs to a part of it, such as
+    /// an optional chain.
+    Operand,
+    /// As `Operand` for an `if` arm. The body span of an `else` starts at the end
+    /// of the `if` body, so the arm [`Location`] comes second. The location of
+    /// the first arm can be the whole statement. A range near that location is
+    /// the block around the `if`, not the arm.
+    IfArm,
     /// The arm of an `optional-chain` that runs. V8 starts the range at the
     /// `?.` token and ends it at the end of the link, so the smallest range
     /// around the last code unit of the link gives the count.
@@ -383,8 +388,18 @@ impl CoverageContext<'_> {
                 let (location_start, location_end) = self.location_utf16_span(arm_loc);
                 self.window_arm_range_count(body_start, location_start, location_end, body_end)
             }
-            ArmMatch::Window | ArmMatch::NotInside => {
+            ArmMatch::Window | ArmMatch::Operand => {
                 self.best_arm_range_count(body_start, body_end, body_start)
+            }
+            ArmMatch::IfArm => {
+                self.best_arm_range_count(body_start, body_end, body_start).or_else(|| {
+                    let (start, end) = self.location_utf16_span(arm_loc);
+                    if start > body_start {
+                        self.best_arm_range_count(start, end, start)
+                    } else {
+                        None
+                    }
+                })
             }
         }
     }
@@ -735,7 +750,8 @@ fn apply_branch_counts(
         let body_span = |arm_idx: usize| body_spans.and_then(|spans| spans.get(arm_idx).copied());
         let complete = branch_entry.locations.len() == 2;
         let mode = match branch_entry.branch_type.as_str() {
-            "if" | "binary-expr" => ArmMatch::NotInside,
+            "if" => ArmMatch::IfArm,
+            "binary-expr" => ArmMatch::Operand,
             "cond-expr" => ArmMatch::Window,
             "default-arg" => ArmMatch::NoRange,
             "optional-chain" => ArmMatch::LinkEnd,
