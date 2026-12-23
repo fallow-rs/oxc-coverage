@@ -277,6 +277,14 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
     })
 }
 
+/// The original source and one-based line of the start of `loc`, when the start
+/// and the end have a mapping. The two sources do not need to agree.
+pub fn get_mapped_start(ctx: &mut RemapContext<'_>, loc: &Location) -> Option<(u32, u32)> {
+    let start = original_position_try_both(ctx.sm, loc.start.line - 1, loc.start.column)?;
+    original_end_position_for(ctx, loc.start.line - 1, loc.end.line - 1, loc.end.column)?;
+    Some((start.source, start.line + 1))
+}
+
 /// Direct per-position remap. Used for the `line: 0` "unknown" sentinel, which
 /// `getMapping` has no notion of, and in no-drop mode for entries `getMapping`
 /// cannot resolve, where the generated position is kept.

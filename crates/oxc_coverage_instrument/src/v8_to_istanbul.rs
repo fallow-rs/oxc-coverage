@@ -10,6 +10,8 @@
 //! wrapper offset semantics, and the per-arm `body_byte_span` resolution, see
 //! the `oxc_coverage_v8` crate documentation.
 
+use std::collections::BTreeMap;
+
 pub use oxc_coverage_v8::{V8CoverageRange, V8FunctionCoverage};
 
 use oxc_coverage_types::FileCoverage;
@@ -17,8 +19,10 @@ use oxc_coverage_v8::{
     apply_v8_coverage_with_class_members, extract_external_source_mapping_url,
     extract_inline_source_map,
 };
+use oxc_span::Span;
 
 use crate::instrument::{InstrumentSourceType, collect_for_v8_to_istanbul};
+use crate::source_text::LineIndex;
 
 /// Errors produced by the V8-to-Istanbul conversion.
 #[derive(Debug)]
@@ -74,6 +78,12 @@ pub struct V8ToIstanbulOptions {
     /// comment at the end of a block. The `ignore start` comment then ignores
     /// the rest of the file.
     pub read_range_hints: bool,
+    /// Give the first path of an `if` with two paths the location of the body
+    /// of the `if`. Defaults to `false`, which gives it the location of the
+    /// whole `if`, as Istanbul does.
+    ///
+    /// Use this to find out if the body has a position in the original source.
+    pub if_body_location: bool,
 }
 
 impl Default for V8ToIstanbulOptions {
@@ -86,6 +96,7 @@ impl Default for V8ToIstanbulOptions {
             ignore_class_methods: Vec::new(),
             ignore_vite_code: false,
             read_range_hints: true,
+            if_body_location: false,
         }
     }
 }
@@ -137,6 +148,13 @@ impl V8ToIstanbulOptions {
     #[must_use]
     pub const fn with_read_range_hints(mut self, read: bool) -> Self {
         self.read_range_hints = read;
+        self
+    }
+
+    /// Set [`V8ToIstanbulOptions::if_body_location`].
+    #[must_use]
+    pub const fn with_if_body_location(mut self, if_body_location: bool) -> Self {
+        self.if_body_location = if_body_location;
         self
     }
 }
@@ -268,5 +286,23 @@ pub fn v8_to_istanbul_with_options(
         &collected.arm_body_byte_spans,
         &collected.class_members,
     );
+    if options.if_body_location {
+        locate_if_bodies(&mut file_coverage, &collected.lines, &collected.arm_body_byte_spans);
+    }
     Ok(file_coverage)
+}
+
+fn locate_if_bodies(
+    coverage: &mut FileCoverage,
+    lines: &LineIndex,
+    arm_body_byte_spans: &BTreeMap<String, Vec<(u32, u32)>>,
+) {
+    for (id, branch) in &mut coverage.branch_map {
+        if branch.branch_type == "if"
+            && let [body, _] = &mut branch.locations[..]
+            && let Some([(start, end), _]) = arm_body_byte_spans.get(id).map(Vec::as_slice)
+        {
+            *body = lines.location(Span::new(*start, *end));
+        }
+    }
 }

@@ -1110,6 +1110,15 @@ fn v8_conversion_can_leave_range_hints_to_the_caller() {
 }
 
 #[test]
+fn v8_conversion_can_give_the_location_of_an_if_body() {
+    let source = "if (a) {\n  b();\n}\n/* v8 ignore else */\nif (a) c();";
+    let options = V8ToIstanbulOptions::default().with_if_body_location(true);
+    let fc = v8_to_istanbul_with_options(source, "a.js", &[], &options).unwrap();
+    assert_eq!(span_of(&fc.branch_map["0"].locations[0]), ((1, 7), (3, 1)));
+    assert_eq!(span_of(&fc.branch_map["1"].locations[0]), ((5, 0), (5, 11)));
+}
+
+#[test]
 fn v8_conversion_records_private_accessors_and_modifiers() {
     let source = "class C {\n  get #a() { return 1; }\n  set #a(v) {}\n  static async *#g() {}\n  \"#q\"() {}\n  #q() {}\n}\n";
     let end = byte_len(source);

@@ -73,12 +73,17 @@ impl IgnoredLines {
         Self(BTreeMap::from([(path.to_string(), ranges)]))
     }
 
+    /// Whether `line` of the file `path` is an ignored line.
+    pub fn contains(&self, path: &str, line: u32) -> bool {
+        self.0.get(path).is_some_and(|ranges| is_in(ranges, line))
+    }
+
     /// Remove each entry that starts on an ignored line.
     pub fn remove_from(&self, coverage: &mut FileCoverage) {
         let Some(ranges) = self.0.get(&coverage.path) else {
             return;
         };
-        let ignored = |line: u32| ranges.iter().any(|&(first, last)| first <= line && line <= last);
+        let ignored = |line: u32| is_in(ranges, line);
 
         coverage.statement_map.retain(|_, loc| !ignored(loc.start.line));
         coverage
@@ -98,6 +103,10 @@ impl IgnoredLines {
         });
         coverage.prune_orphan_counters();
     }
+}
+
+fn is_in(ranges: &[(u32, u32)], line: u32) -> bool {
+    ranges.iter().any(|&(first, last)| first <= line && line <= last)
 }
 
 fn ignored_ranges(text: &str, hints: LineHints) -> Vec<(u32, u32)> {
