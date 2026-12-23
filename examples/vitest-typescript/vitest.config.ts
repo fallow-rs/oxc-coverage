@@ -13,7 +13,6 @@ export default defineConfig({
           stripTypescript: false,
           experimentalDecorators: false,
           emitDecoratorMetadata: false,
-          functionIdentityOverlay: false,
           nameCallbackArguments: false,
         }),
       include: ['src/**/*.ts'],

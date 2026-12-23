@@ -752,34 +752,3 @@ fn report_help_flag_prints_usage_and_exits_success() {
         );
     }
 }
-
-#[test]
-fn report_html_shows_samples_from_the_wall_time_file() {
-    let coverage = r#"{"a.js":{"path":"a.js","statementMap":{},"branchMap":{},"s":{},"b":{},"f":{"0":1},"fnMap":{"0":{"name":"parse","line":1,"decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":9}},"loc":{"start":{"line":1,"column":9},"end":{"line":1,"column":12}}}}}}"#;
-    let store = r#"{"a.js":{"path":"a.js","hash":"h","sampleRate":1,"sampleEvery":1,"f":{"0":{"samples":1,"totalMs":3,"selfMs":2,"maxTotalMs":3,"histogram":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0]}}}}"#;
-    let cov = write_temp("report_wall_time_cov.json", coverage);
-    let samples = write_temp("report_wall_time_samples.json", store);
-    let out_dir = temp_path("report_wall_time_out");
-    let run = |format: &str, samples: &Path| {
-        let mut command = cli();
-        command.args(["report", "--format", format]).arg(&cov);
-        command.arg("--wall-time-file").arg(samples);
-        if format == "html" {
-            command.arg("--output-dir").arg(&out_dir);
-        }
-        command.output().unwrap()
-    };
-
-    let html = run("html", &samples);
-    assert!(html.status.success(), "stderr: {}", String::from_utf8_lossy(&html.stderr));
-    let index = std::fs::read_to_string(out_dir.join("index.html")).unwrap();
-    assert!(index.contains("1 sampled function, 2.00 ms self time"), "got:\n{index}");
-
-    let wrong_format = run("text", &samples);
-    assert!(!wrong_format.status.success());
-    assert!(String::from_utf8_lossy(&wrong_format.stderr).contains("--format html"));
-
-    let wrong_file = run("html", &cov);
-    assert!(!wrong_file.status.success());
-    assert!(String::from_utf8_lossy(&wrong_file.stderr).contains("not a valid wall-time file"));
-}

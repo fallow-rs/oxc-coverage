@@ -60,12 +60,6 @@ the coverage map:
 - An `enum`, or a `namespace` with runtime code, becomes JavaScript code that has
   its own entries.
 
-`--wall-time` and `--wall-time-sample-rate <r>` add per-function wall-time
-sampling to the output. This is a Fallow extension from
-[`fallow_coverage_extensions`](../fallow_coverage_extensions/README.md). A
-sampled call of a non-async function that returns a plain `Promise`
-[can return a new promise](../fallow_coverage_extensions/README.md#non-async-functions-that-return-a-promise).
-
 Reporting, through the `report` subcommand:
 
 ```bash
@@ -111,22 +105,23 @@ shows. For a coverage map with an `inputSourceMap`, that is the percentage of th
 original source for `html`, and of the generated code for the other formats. The
 result can therefore depend on the format.
 
-`--wall-time-file` adds per-function wall time to the `html` report. The file is
-the JSON form of `globalThis.__fallow_wall_time__`, which code instrumented with
-`--wall-time` fills. Save it in the same run as the coverage file:
-
-```bash
-oxc-coverage-instrument report --format html coverage-final.json --wall-time-file wall-time.json
-```
-
 Run `oxc-coverage-instrument --help` for the full flag list.
+
+## Migration from `0.24`
+
+The command stops with an error for a removed flag.
+
+| `0.24` | Now |
+|:-------|:----|
+| `--wall-time` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| `--wall-time-sample-rate <r>` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
+| `report --wall-time-file <file>` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
 
 ## Architecture
 
 The binary owns argument parsing, file IO, and the process exit code, and nothing
-else. It instruments through `fallow_coverage_extensions`, which adds wall-time
-sampling to `oxc_coverage_instrument`. `oxc_coverage_reports` summarizes and
-renders. Its `Format` enum renders each format that writes one stream. When the
+else. `oxc_coverage_instrument` instruments. `oxc_coverage_reports` summarizes
+and renders. Its `Format` enum renders each format that writes one stream. When the
 reporters crate gets a new stream format, the CLI gets a new `--format` value and
 no new rendering code. `html` writes a directory tree through `html::write`.
 

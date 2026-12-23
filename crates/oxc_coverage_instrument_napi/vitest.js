@@ -106,12 +106,6 @@ function createOxcInstrumenter(options) {
     );
   }
   const trackOptionalChainBranches = trackOptionalChainBranchesRaw ?? compat !== 'istanbul';
-  const functionIdentityOverlay = options.functionIdentityOverlay || false;
-  if (typeof functionIdentityOverlay !== 'boolean') {
-    throw new TypeError(
-      `oxc-coverage-instrument: createOxcInstrumenter({ functionIdentityOverlay }) must be a boolean or undefined, got ${typeof options.functionIdentityOverlay}`,
-    );
-  }
   const nameCallbackArguments = options.nameCallbackArguments || false;
   if (typeof nameCallbackArguments !== 'boolean') {
     throw new TypeError(
@@ -124,10 +118,6 @@ function createOxcInstrumenter(options) {
       `oxc-coverage-instrument: createOxcInstrumenter({ ifConsequentLocation }) must be a boolean or undefined, got ${typeof options.ifConsequentLocation}`,
     );
   }
-  const wallTime = normalizeWallTimeOption(
-    options.wallTime,
-    'oxc-coverage-instrument: createOxcInstrumenter({ wallTime })',
-  );
   // Strictly boolean: a caller passing a string like 'auto' would otherwise be
   // coerced to Boolean('auto') === true, force-stripping every file.
   const stripTypescriptOverride = options.stripTypescript;
@@ -213,10 +203,8 @@ function createOxcInstrumenter(options) {
         experimentalDecorators,
         emitDecoratorMetadata,
         strictNullChecks,
-        functionIdentityOverlay,
         nameCallbackArguments,
         ifConsequentLocation,
-        wallTime,
       });
 
       _lastCoverageMapJson = result.coverageMap;
@@ -247,34 +235,6 @@ function createOxcInstrumenter(options) {
       return _lastFileCoverage;
     },
   };
-}
-
-function normalizeWallTimeOption(value, label) {
-  if (value === undefined || value === false) return undefined;
-  if (value === true) return true;
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} must be a boolean, { sampleRate?: number }, or undefined`);
-  }
-  for (const key of Object.keys(value)) {
-    if (key !== 'sampleRate') {
-      throw new TypeError(`${label} received unknown option "${key}"`);
-    }
-  }
-  if (value.sampleRate !== undefined) {
-    if (
-      typeof value.sampleRate !== 'number' ||
-      !Number.isFinite(value.sampleRate) ||
-      value.sampleRate <= 0 ||
-      value.sampleRate > 1
-    ) {
-      throw new TypeError(`${label}.sampleRate must be a finite number in (0, 1]`);
-    }
-    const stride = Math.round(1 / value.sampleRate);
-    if (!Number.isFinite(stride) || stride < 1 || stride > 2147483647) {
-      throw new TypeError(`${label}.sampleRate stride must not exceed 2147483647`);
-    }
-  }
-  return value.sampleRate === undefined ? {} : { sampleRate: value.sampleRate };
 }
 
 module.exports = { createOxcInstrumenter };

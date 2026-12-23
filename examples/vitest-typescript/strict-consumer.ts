@@ -15,7 +15,6 @@ export const checkVitestDeclaration = (): void => {
     stripTypescript: false,
     experimentalDecorators: false,
     emitDecoratorMetadata: false,
-    functionIdentityOverlay: false,
     nameCallbackArguments: false,
   });
 
@@ -61,16 +60,6 @@ export const checkVitestDeclaration = (): void => {
     const statementHits: number = coverageAfter.s['0'];
     const functionHits: number = coverageAfter.f['0'];
     const branchHits: number[] = coverageAfter.b['0'];
-    const identity = coverageAfter.x_fallow_functionMap?.['0'];
-
-    if (identity !== undefined) {
-      const identityId: string = identity.id;
-      const identityName: string = identity.name;
-      const identityPath: string = identity.path;
-      const identityLine: number | undefined = identity.decl.start.line;
-      void [identityId, identityName, identityPath, identityLine];
-    }
-
     void [
       path,
       statementLine,

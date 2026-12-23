@@ -73,7 +73,7 @@ fn maps_root_and_nested_index_files_away_from_folder_indexes() {
           "src/index":{"path":"src/index","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
     let root_index_file = find(&root, "index", NodeType::File);
     let nested_index_file = find(&root, "src/index", NodeType::File);
     assert_eq!(paths.output_path(root_index_file), Path::new("index.oxc-file-1.html"));
@@ -88,7 +88,7 @@ fn preserves_ordinary_portable_files_and_folders() {
           "src/ordinary.js":{"path":"src/ordinary.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
 
     assert_eq!(
         paths.output_path(find(&root, "keep.js", NodeType::File)),
@@ -113,7 +113,7 @@ fn maps_ascii_case_variants_away_from_reserved_root_names() {
           "BASE.CSS/a.js":{"path":"BASE.CSS/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
     assert_eq!(
         paths.output_path(find(&root, "INDEX", NodeType::File)),
         Path::new("INDEX.oxc-file-1.html"),
@@ -134,7 +134,7 @@ fn maps_ascii_case_variants_away_from_nested_index_and_sibling_names() {
           "src/a.js":{"path":"src/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
     assert_eq!(
         paths.output_path(find(&root, "src/INDEX", NodeType::File)),
         Path::new("src/INDEX.oxc-file-1.html"),
@@ -161,7 +161,7 @@ fn maps_root_asset_named_folders_but_preserves_nested_and_ordinary_folders() {
           "nested/base.css/a.js":{"path":"nested/base.css/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
     assert_eq!(
         paths.output_path(find(&root, "base.css", NodeType::Folder)),
         Path::new("base.css.oxc-dir-1/index.html"),
@@ -193,8 +193,8 @@ fn resolves_secondary_collisions_deterministically() {
           "keep.js":{"path":"keep.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let first = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
-    let second = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let first = PhysicalPaths::build(&root).unwrap();
+    let second = PhysicalPaths::build(&root).unwrap();
     let index = find(&root, "index", NodeType::File);
     let natural_candidate = find(&root, "index.oxc-file-1", NodeType::File);
     assert_eq!(first.output_path(index), Path::new("index.oxc-file-2.html"));
@@ -212,7 +212,7 @@ fn maps_windows_illegal_and_control_bytes_to_portable_ascii() {
           "nested?folder/a.js":{"path":"nested?folder/a.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
 
     assert_portable_outputs(&paths);
     assert_eq!(
@@ -231,7 +231,7 @@ fn maps_windows_device_stems_case_insensitively_with_extensions() {
         vec![coverage_entry("keep.js"), coverage_entry("CoN"), coverage_entry("PrN.txt")];
     entries.extend(devices.iter().map(|device| coverage_entry(&format!("{device}.txt/a.js"))));
     let root = tree(&format!("{{{}}}", entries.join(",")));
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
 
     assert_portable_outputs(&paths);
     assert_eq!(paths.output_path(find(&root, "CoN", NodeType::File)), Path::new("_x43_oN.html"),);
@@ -258,7 +258,7 @@ fn maps_trailing_dot_and_space_aliases_away_from_siblings_and_assets() {
           "base.css /e.js":{"path":"base.css /e.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
 
     assert_portable_outputs(&paths);
     assert_eq!(
@@ -281,7 +281,7 @@ fn maps_unicode_normalization_and_case_aliases_to_distinct_ascii() {
     let mut entries = vec![coverage_entry("keep.js")];
     entries.extend(names.iter().map(|name| coverage_entry(&format!("{name}/a.js"))));
     let root = tree(&format!("{{{}}}", entries.join(",")));
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
     let outputs: BTreeSet<PathBuf> = names
         .iter()
         .map(|name| paths.output_path(find(&root, name, NodeType::Folder)).to_owned())
@@ -303,8 +303,8 @@ fn portable_escape_looking_names_keep_their_leaves_during_collisions() {
           "bad_x3F_dir.oxc-dir-1/c.js":{"path":"bad_x3F_dir.oxc-dir-1/c.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let first = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
-    let second = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let first = PhysicalPaths::build(&root).unwrap();
+    let second = PhysicalPaths::build(&root).unwrap();
 
     assert_eq!(
         first.output_path(find(&root, "bad_x3F_name.js", NodeType::File)),
@@ -342,7 +342,7 @@ fn bounds_encoded_preferred_and_collision_components() {
         coverage_entry(&format!("{case_alias_upper}/d.js")),
     ];
     let root = tree(&format!("{{{}}}", entries.join(",")));
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
 
     assert_portable_outputs(&paths);
     assert_eq!(
@@ -368,7 +368,7 @@ fn resolves_bounded_hash_and_identical_truncation_collisions() {
         coverage_entry(&format!("{first_fallback}/c.js")),
     ];
     let root = tree(&format!("{{{}}}", entries.join(",")));
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
 
     assert_eq!(
         paths.output_path(find(&root, &bounded.value, NodeType::Folder)),
@@ -413,7 +413,7 @@ fn hrefs_percent_encode_each_physical_path_segment() {
           "folder #?% ü/nested #?% ü.js":{"path":"folder #?% ü/nested #?% ü.js","statementMap":{},"fnMap":{},"branchMap":{},"s":{},"f":{},"b":{}}
         }"#,
     );
-    let paths = PhysicalPaths::build(&root, std::iter::empty()).unwrap();
+    let paths = PhysicalPaths::build(&root).unwrap();
     let root_file = find(&root, "root #?% ü.js", NodeType::File);
     let folder = find(&root, "folder #?% ü", NodeType::Folder);
     let nested_file = find(&root, "folder #?% ü/nested #?% ü.js", NodeType::File);

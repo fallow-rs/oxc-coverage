@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use super::RenderContext;
 use super::page::{PageInput, SummaryHeaderInput, pct_class, render_page, render_summary_header};
 use super::paths::PhysicalPaths;
-use super::wall_time::render_folder_section;
 use crate::escape::{html_attr, html_text};
 use crate::{Metric, ReportNode};
 
@@ -31,11 +30,6 @@ pub(super) fn render_folder_index(
         threshold,
     }));
     body.push_str("    <div class=\"pad1\">\n");
-    let wall_time =
-        ctx.wall_time.and_then(|index| render_folder_section(index, node, ctx.physical_paths));
-    if let Some(section) = &wall_time {
-        body.push_str(section);
-    }
     let files = FileCounts::of(node, threshold);
     body.push_str(&render_threshold_summary(&files, threshold));
     body.push_str(&render_filter_group(files.total));
@@ -48,12 +42,7 @@ pub(super) fn render_folder_index(
     body.push_str("        </tbody>\n");
     body.push_str("      </table>\n");
     body.push_str("    </div>\n");
-    render_page(&PageInput {
-        title: &title,
-        depth,
-        body: &body,
-        has_wall_time: wall_time.is_some(),
-    })
+    render_page(&PageInput { title: &title, depth, body: &body })
 }
 
 /// The files below one node, and how many of them miss the threshold.

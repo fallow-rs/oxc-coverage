@@ -23,8 +23,6 @@ pub mod vitest;
 
 use std::{collections::HashMap, fmt};
 
-use fallow_coverage_extensions::{ExtensionOptions, WallTimeOptions as CoreWallTimeOptions};
-use napi::bindgen_prelude::Either;
 use napi_derive::napi;
 use oxc_coverage_instrument::{
     CompatProfile as CoreCompatProfile, DecoratorMode, InputMapCoverage, InputSourceMap,
@@ -186,16 +184,6 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `true`, matching `tsc` under `strict`.
     pub strict_null_checks: Option<bool>,
-    /// Attach an `x_fallow_functionMap` overlay to the returned coverage map.
-    ///
-    /// The overlay carries a stable `fallow:fn:<hex>` identity per function,
-    /// keyed by the same ids as `fnMap` and derived from the path, the name, and
-    /// the start line of `decl`. Istanbul consumers ignore the
-    /// `x_`-prefixed field; downstream code quality tools use it as a long-lived
-    /// join key.
-    ///
-    /// Defaults to `false`, which writes no overlay.
-    pub function_identity_overlay: Option<bool>,
     /// Name an otherwise-anonymous callback argument after its callee.
     ///
     /// `arr.map(cb)` -> `"map"`,
@@ -222,89 +210,6 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `false`.
     pub if_consequent_location: Option<bool>,
-    /// Opt-in per-function wall-time instrumentation.
-    ///
-    /// Pass `true` to enable with the default sample rate (`0.01`, 1 in 100
-    /// calls), `{ sampleRate }` to configure the per-call sampling rate in
-    /// `(0, 1]`, or `false` / unset to disable.
-    ///
-    /// Sampled timings are recorded on `globalThis.__fallow_wall_time__[path]`
-    /// keyed by the same file path and `fnMap` ids as `globalThis.__coverage__`.
-    ///
-    /// A sampled call of a non-async function that returns a plain `Promise`
-    /// can return a new promise.
-    ///
-    /// Defaults to unset (disabled).
-    #[serde(default, deserialize_with = "deserialize_wall_time_option")]
-    pub wall_time: Option<Either<bool, WallTimeOptions>>,
-}
-
-/// Options for opt-in per-function wall-time instrumentation.
-#[napi(object)]
-#[derive(Debug, Clone, Copy, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WallTimeOptions {
-    /// Fraction of calls sampled per function, in `(0, 1]`.
-    ///
-    /// Defaults to `0.01` (1 in 100 calls). Set to `1` to sample every call.
-    pub sample_rate: Option<f64>,
-}
-
-/// Per-function monotonic wall-time aggregates stored at
-/// `globalThis.__fallow_wall_time__[path].f[fnId]`.
-#[napi(object)]
-#[derive(Debug, Clone)]
-pub struct FunctionWallTime {
-    /// Monotonic count of sampled calls that completed. A call that measures until
-    /// a promise settles counts after the promise settles.
-    pub samples: f64,
-    /// Monotonic sum of sampled total wall time in milliseconds.
-    pub total_ms: f64,
-    /// Monotonic sum of sampled self time in milliseconds.
-    pub self_ms: f64,
-    /// Maximum single-call total wall time observed in milliseconds.
-    pub max_total_ms: f64,
-    /// Monotonic counts of sampled calls by total wall time, in 16 log2 buckets.
-    ///
-    /// Bucket `0` is below 0.25 ms, bucket `k` is `[2^(k-3), 2^(k-2))` ms, and
-    /// bucket `15` is 4096 ms or more.
-    pub histogram: Vec<f64>,
-}
-
-/// Per-file wall-time entry stored at `globalThis.__fallow_wall_time__[path]`.
-#[napi(object)]
-#[derive(Debug, Clone)]
-pub struct FileWallTime {
-    /// File path matching `globalThis.__coverage__[path].path`.
-    pub path: String,
-    /// Coverage map hash matching `globalThis.__coverage__[path].hash`.
-    pub hash: String,
-    /// Effective sampling rate in `(0, 1]`, equal to `1 / sampleEvery`.
-    pub sample_rate: f64,
-    /// Integer sampling stride (`1` samples every call, `100` samples 1 in 100).
-    pub sample_every: u32,
-    /// Per-function wall-time aggregates keyed by Istanbul `fnMap` id.
-    pub f: HashMap<String, FunctionWallTime>,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum WallTimeOptionRaw {
-    Bool(bool),
-    Options(WallTimeOptions),
-}
-
-fn deserialize_wall_time_option<'de, D>(
-    deserializer: D,
-) -> Result<Option<Either<bool, WallTimeOptions>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw: Option<WallTimeOptionRaw> = serde::Deserialize::deserialize(deserializer)?;
-    Ok(raw.map(|value| match value {
-        WallTimeOptionRaw::Bool(enabled) => Either::A(enabled),
-        WallTimeOptionRaw::Options(opts) => Either::B(opts),
-    }))
 }
 
 /// Options for `remapCoverageMap` and `remapCoverageMapWithLoader`.
@@ -316,8 +221,7 @@ pub struct RemapOptions {
     ///
     /// Drop semantics mirror `istanbul-lib-source-maps`'s `transformer.js`:
     /// statements drop when start or end fails to remap; functions drop when any
-    /// of `decl` / `loc` start or end fails (a matching `x_fallow_functionMap`
-    /// overlay entry drops with the function); branch arms drop per arm, and the
+    /// of `decl` / `loc` start or end fails; branch arms drop per arm, and the
     /// whole branch drops when no arms survive or retained mapped arms resolve
     /// to different sources. Branch ownership comes from those retained arms,
     /// and an unmapped umbrella `loc` falls back to the first retained arm.
@@ -363,7 +267,6 @@ pub struct InstrumentResult {
 /// Returns an error if:
 ///   * `emitDecoratorMetadata` is `true` while `experimentalDecorators` is not
 ///   * `coverageVariable` is not a safe standalone JavaScript identifier
-///   * `wallTime.sampleRate` is not finite, outside `(0, 1]`, or has stride above `2147483647`
 ///   * `source` fails to parse
 ///   * the TypeScript-strip pass reports a diagnostic
 #[napi(
@@ -381,9 +284,9 @@ pub fn instrument(
                 format!("invalid instrument options: {error}"),
             )
         })?;
-    let (opts, extensions) = core_instrument_options_from(options)?;
-    let mut result = fallow_coverage_extensions::instrument(&source, &filename, &opts, &extensions)
-        .map_err(generic_failure)?;
+    let opts = core_instrument_options_from(options)?;
+    let mut result =
+        oxc_coverage_instrument::instrument(&source, &filename, &opts).map_err(generic_failure)?;
 
     let unhandled_pragmas = std::mem::take(&mut result.unhandled_pragmas)
         .into_iter()
@@ -402,13 +305,13 @@ pub fn instrument(
 /// embedded `inputSourceMap`.
 ///
 /// Entries without a usable `inputSourceMap` keep their key. Their `path`
-/// becomes that key, and orphan counters and function identities without a
-/// function are removed. Entries with a usable map are walked through the map
-/// and re-keyed by the original source path, with `sourceRoot` joined per `istanbul-lib-source-maps`
-/// semantics. A generated file that maps to several original sources fans out to
-/// one entry per source; entries from several chunks that resolve to the same
-/// path merge by Istanbul location identity and sum their counters. Equivalent
-/// to `createSourceMapStore().transformCoverage(coverageMap)` in the Vitest
+/// becomes that key, and orphan counters are removed. Entries with a usable map
+/// are walked through the map and re-keyed by the original source path, with
+/// `sourceRoot` joined per `istanbul-lib-source-maps` semantics. A generated
+/// file that maps to several original sources fans out to one entry per source.
+/// Entries from several chunks that resolve to the same path merge by Istanbul
+/// location identity and sum their counters. Equivalent to
+/// `createSourceMapStore().transformCoverage(coverageMap)` in the Vitest
 /// istanbul reporter path.
 ///
 /// Every returned entry satisfies the Istanbul merge invariant
@@ -666,13 +569,12 @@ fn core_remap_options_from(options: Option<RemapOptions>) -> CoreRemapOptions {
         .with_drop_unmapped(options.and_then(|options| options.drop_unmapped).unwrap_or(false))
 }
 
-/// Split the JavaScript options into those of the instrumenter and those of
-/// the extensions.
+/// Convert the JavaScript options to those of the instrumenter.
 fn core_instrument_options_from(
     options: Option<InstrumentOptions>,
-) -> napi::Result<(oxc_coverage_instrument::InstrumentOptions, ExtensionOptions)> {
+) -> napi::Result<oxc_coverage_instrument::InstrumentOptions> {
     let Some(options) = options else {
-        return Ok(Default::default());
+        return Ok(oxc_coverage_instrument::InstrumentOptions::default());
     };
 
     let experimental = options.experimental_decorators.unwrap_or(false);
@@ -697,7 +599,7 @@ fn core_instrument_options_from(
     let input_source_map = options.input_source_map.map(|json| {
         InputSourceMap::new(json).with_coverage(coverage).with_chain_output(chain_output)
     });
-    let core = oxc_coverage_instrument::InstrumentOptions::default()
+    Ok(oxc_coverage_instrument::InstrumentOptions::default()
         .with_compat(options.compat.map(Into::into))
         .with_source_type(options.source_type.map(Into::into))
         .with_coverage_variable(
@@ -710,39 +612,7 @@ fn core_instrument_options_from(
         .with_ignore_class_methods(options.ignore_class_methods.unwrap_or_default())
         .with_typescript(typescript)
         .with_name_callback_arguments(options.name_callback_arguments.unwrap_or(false))
-        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false));
-    let extensions = ExtensionOptions::default()
-        .with_wall_time(wall_time_options_from(options.wall_time)?)
-        .with_function_identity_overlay(options.function_identity_overlay.unwrap_or(false));
-    Ok((core, extensions))
-}
-
-fn wall_time_options_from(
-    option: Option<Either<bool, WallTimeOptions>>,
-) -> napi::Result<Option<CoreWallTimeOptions>> {
-    let Some(option) = option else {
-        return Ok(None);
-    };
-    let rate = match option {
-        Either::A(false) => return Ok(None),
-        Either::A(true) => CoreWallTimeOptions::DEFAULT_SAMPLE_RATE,
-        Either::B(opts) => opts.sample_rate.unwrap_or(CoreWallTimeOptions::DEFAULT_SAMPLE_RATE),
-    };
-    let max_stride = f64::from(i32::MAX);
-    if !rate.is_finite() || rate <= 0.0 || rate > 1.0 {
-        return Err(napi::Error::new(
-            napi::Status::InvalidArg,
-            format!("wallTime.sampleRate must be a finite number in (0, 1], got {rate}"),
-        ));
-    }
-    let stride = (1.0 / rate).round();
-    if !stride.is_finite() || stride < 1.0 || stride > max_stride {
-        return Err(napi::Error::new(
-            napi::Status::InvalidArg,
-            format!("wallTime.sampleRate stride exceeds {}, got {rate}", i32::MAX),
-        ));
-    }
-    Ok(Some(CoreWallTimeOptions::new(rate)))
+        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false)))
 }
 
 #[cfg(test)]
@@ -796,57 +666,14 @@ mod tests {
             experimental_decorators: None,
             emit_decorator_metadata: None,
             strict_null_checks: None,
-            function_identity_overlay: None,
             name_callback_arguments: None,
             if_consequent_location: None,
-            wall_time: None,
         }
     }
 
     #[test]
     fn detects_single_file_coverage() {
         assert!(looks_like_single_file_coverage(SINGLE_FC));
-    }
-
-    #[test]
-    fn deserializes_and_validates_wall_time_option_shapes() {
-        let off: InstrumentOptions = serde_json::from_str(r#"{"wallTime":false}"#).unwrap();
-        assert!(core_instrument_options_from(Some(off)).unwrap().1.wall_time.is_none());
-
-        let on: InstrumentOptions = serde_json::from_str(r#"{"wallTime":true}"#).unwrap();
-        assert_eq!(
-            core_instrument_options_from(Some(on)).unwrap().1.wall_time.unwrap().sample_rate,
-            0.01
-        );
-
-        let default_obj: InstrumentOptions = serde_json::from_str(r#"{"wallTime":{}}"#).unwrap();
-        assert_eq!(
-            core_instrument_options_from(Some(default_obj))
-                .unwrap()
-                .1
-                .wall_time
-                .unwrap()
-                .sample_rate,
-            0.01
-        );
-
-        let custom: InstrumentOptions =
-            serde_json::from_str(r#"{"wallTime":{"sampleRate":0.25}}"#).unwrap();
-        assert_eq!(
-            core_instrument_options_from(Some(custom)).unwrap().1.wall_time.unwrap().sample_rate,
-            0.25
-        );
-
-        let zero: InstrumentOptions =
-            serde_json::from_str(r#"{"wallTime":{"sampleRate":0}}"#).unwrap();
-        assert!(core_instrument_options_from(Some(zero)).is_err());
-
-        let too_high: InstrumentOptions =
-            serde_json::from_str(r#"{"wallTime":{"sampleRate":2}}"#).unwrap();
-        assert!(core_instrument_options_from(Some(too_high)).is_err());
-
-        assert!(serde_json::from_str::<InstrumentOptions>(r#"{"wallTime":{"bogus":1}}"#).is_err());
-        assert!(serde_json::from_str::<InstrumentOptions>(r#"{"wallTime":"yes"}"#).is_err());
     }
 
     #[test]
@@ -961,7 +788,7 @@ mod tests {
 
     #[test]
     fn core_options_fill_defaults() {
-        let (opts, extensions) = core_instrument_options_from(None).expect("default options");
+        let opts = core_instrument_options_from(None).expect("default options");
         assert_eq!(opts.compat, None);
         assert_eq!(opts.coverage_variable, "__coverage__");
         assert!(!opts.source_map);
@@ -970,8 +797,6 @@ mod tests {
         assert!(opts.track_optional_chain);
         assert_eq!(opts.ignore_class_methods, Vec::<String>::new());
         assert!(opts.typescript.is_none());
-        assert!(extensions.wall_time.is_none());
-        assert!(!extensions.function_identity_overlay);
         assert!(!opts.name_callback_arguments);
         assert!(!opts.if_consequent_location);
     }
@@ -992,11 +817,10 @@ mod tests {
         input.experimental_decorators = Some(true);
         input.emit_decorator_metadata = Some(true);
         input.strict_null_checks = Some(false);
-        input.function_identity_overlay = Some(true);
         input.name_callback_arguments = Some(true);
         input.if_consequent_location = Some(true);
 
-        let (opts, extensions) = core_instrument_options_from(Some(input)).expect("mapped options");
+        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
         assert_eq!(opts.compat, Some(CoreCompatProfile::Istanbul));
         assert_eq!(opts.coverage_variable, "__cov");
         assert!(opts.source_map);
@@ -1014,7 +838,6 @@ mod tests {
             opts.typescript.expect("the strip pass is on").decorators,
             DecoratorMode::ExperimentalWithMetadata { strict_null_checks: false },
         );
-        assert!(extensions.function_identity_overlay);
         assert!(opts.name_callback_arguments);
         assert!(opts.if_consequent_location);
     }
@@ -1026,7 +849,7 @@ mod tests {
         input.experimental_decorators = Some(true);
         input.emit_decorator_metadata = Some(true);
 
-        let (opts, _) = core_instrument_options_from(Some(input)).expect("mapped options");
+        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
         assert_eq!(
             opts.typescript.expect("the strip pass is on").decorators,
             DecoratorMode::ExperimentalWithMetadata { strict_null_checks: true },
@@ -1038,7 +861,7 @@ mod tests {
         let mut input = empty_options();
         input.input_source_map = Some(r#"{"version":3}"#.to_string());
 
-        let (opts, _) = core_instrument_options_from(Some(input)).expect("mapped options");
+        let opts = core_instrument_options_from(Some(input)).expect("mapped options");
         let input_map = opts.input_source_map.expect("the input source map is set");
         assert!(input_map.chain_output);
         assert_eq!(input_map.coverage, InputMapCoverage::Embed);

@@ -18,7 +18,6 @@ This table lists the helper scripts in this folder, their tests, and their data.
 | `scripts/compose-eager-smoke.mjs` | Eager compose parity with the deferred remap, plus the mapping-boundary sweep. |
 | `scripts/compose-real-map-parity.mjs` | The same parity over real babel-emitted maps for the benchmark corpus. |
 | `scripts/benchmark-comparison.sh` | Timing comparison against the Istanbul, Babel, and SWC instrumenters. |
-| `scripts/wall-time-overhead.mjs` | Multi-run CPU overhead of opt-in wall-time sampling on real workloads. |
 | `scripts/replacement-benchmarks.mjs` | Timing of each coverage stage against the Istanbul package it replaces and its Vitest fork. |
 | `scripts/generate-lcov-fixtures.mjs` | Regenerates the `oxc_coverage_reports` LCOV fixtures from `istanbul-reports`; `--check` fails on drift. |
 | `scripts/generate-types-merge-fixtures.mjs` | Regenerates the `oxc_coverage_types` merge fixtures from `@vitest/istanbul-lib-coverage`; `--check` fails on drift. |
@@ -28,9 +27,8 @@ This table lists the helper scripts in this folder, their tests, and their data.
 | `scripts/npm-pack-surface-check.test.mjs` | Test of the package surface check. The `script-tests` profile runs it. |
 | `scripts/version.test.mjs`, `scripts/release-workflow-policy.test.mjs` | Tests of `version.py` and of the release workflow. The `version-sync` profile runs them. |
 | `scripts/real-world-corpus.json` | Versions, URLs, digests, and licenses of the pinned corpus. |
-| `scripts/wall-time-fixtures/` | Workloads of `wall-time-overhead.mjs`. |
 | `scripts/version.py` | `set <version>` writes the workspace version for the crates, the npm package and its platform packages. `check` fails when one of them has another version, or when the publish list of the release workflow is not complete. `unpublished` selects the crates that a release publishes. |
-| `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that the instrumenter does not reach the Fallow extensions, that the core build and the extensions do not reach the TypeScript strip pass, that the transform kernel uses its Oxc crates only, and that the CLI has the syntax highlighter and the npm binding does not. |
+| `scripts/check-feature-boundaries.mjs` | Dependency and binary proof that the core build does not reach the TypeScript strip pass, that the instrumenter does not reach the reporters, that the transform kernel uses its Oxc crates only, and that the CLI has the syntax highlighter and the npm binding does not. |
 | `scripts/pack-local-package.mjs` | Packs the npm package with the locally built native binary, so a project can install the code of a branch. |
 | `scripts/prepare-package-surface.sh` | Builds both generated WASI packages for `package-surface`. |
 | `scripts/npm-pack-surface-check.mjs` | File list and metadata check of the npm package and its platform packages. |

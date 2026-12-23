@@ -23,8 +23,6 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-# `--wall-time` is an unconditional flag of the binary.
-fallow_coverage_extensions = { workspace = true }
 oxc_coverage_instrument = { workspace = true, features = ["typescript"] }
 # `--format html` is an unconditional value of the binary, with highlighted source.
 oxc_coverage_reports = { workspace = true, features = ["html", "highlight"] }

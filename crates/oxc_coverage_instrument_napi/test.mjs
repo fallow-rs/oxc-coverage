@@ -915,7 +915,6 @@ function runInstrumented(result, filename, callExpression) {
       b: {},
       bT: {},
       inputSourceMap,
-      x_fallow_functionMap: {},
     };
     for (let line = 1; line <= 2; line += 1) {
       const id = String(line - 1);
@@ -932,13 +931,6 @@ function runInstrumented(result, filename, callExpression) {
       coverage.f[id] = countBase + line + 10;
       coverage.b[id] = [countBase + line, countBase + line + 1];
       coverage.bT[id] = [countBase + line + 2, countBase + line + 3];
-      coverage.x_fallow_functionMap[id] = {
-        id: `fallow:fn:${line.toString(16).padStart(8, '0')}`,
-        name: `f${line}`,
-        path: 'src/identity.ts',
-        decl: makeLoc(line, 0, 1),
-        loc,
-      };
     }
     return coverage;
   };
@@ -975,9 +967,6 @@ function runInstrumented(result, filename, callExpression) {
     assert.deepEqual(Object.keys(coverage.f), Object.keys(coverage.fnMap));
     assert.deepEqual(Object.keys(coverage.b), Object.keys(coverage.branchMap));
     assert.deepEqual(Object.keys(coverage.bT), Object.keys(coverage.branchMap));
-    if (coverage.x_fallow_functionMap) {
-      assert.deepEqual(Object.keys(coverage.x_fallow_functionMap), Object.keys(coverage.fnMap));
-    }
   };
 
   const bundle = makeCoverage(
@@ -1003,21 +992,8 @@ function runInstrumented(result, filename, callExpression) {
       `${source} semantics match Istanbul`,
     );
     assert.equal(Object.keys(bundleOurs[source].bT).length, 1, `${source} keeps bT`);
-    assert.equal(
-      Object.keys(bundleOurs[source].x_fallow_functionMap).length,
-      1,
-      `${source} keeps the function overlay`,
-    );
     assertFinalIdAlignment(bundleOurs[source]);
   }
-  assert.deepEqual(
-    bundleOurs['src/a.ts'].x_fallow_functionMap['0'],
-    bundle.x_fallow_functionMap['0'],
-  );
-  assert.deepEqual(
-    bundleOurs['src/b.ts'].x_fallow_functionMap['0'],
-    bundle.x_fallow_functionMap['1'],
-  );
 
   const first = makeCoverage(
     'dist/first.js',
@@ -1056,38 +1032,6 @@ function runInstrumented(result, filename, callExpression) {
   )[0];
   assert.deepEqual(collisionOurs['src/shared.ts'].bT[sharedBranchId], [26, 28], 'bT sums by arm');
   assertFinalIdAlignment(collisionOurs['src/shared.ts']);
-  assert.deepEqual(
-    collisionOurs['src/shared.ts'].x_fallow_functionMap['0'],
-    first.x_fallow_functionMap['0'],
-  );
-
-  const conflicting = structuredClone(second);
-  conflicting.x_fallow_functionMap['0'].id = 'fallow:fn:conflict';
-  const conflictInput = { [first.path]: first, [conflicting.path]: conflicting };
-  const conflictOurs = JSON.parse(
-    remapCoverageMap(JSON.stringify(conflictInput), { dropUnmapped: true }),
-  );
-  assert.equal(
-    conflictOurs['src/shared.ts'].x_fallow_functionMap,
-    undefined,
-    'conflicting overlay records drop the optional overlay',
-  );
-  assertFinalIdAlignment(conflictOurs['src/shared.ts']);
-
-  const statementOnly = structuredClone(second);
-  statementOnly.fnMap = {};
-  statementOnly.f = {};
-  statementOnly.x_fallow_functionMap = undefined;
-  const statementOnlyInput = { [first.path]: first, [statementOnly.path]: statementOnly };
-  const statementOnlyOurs = JSON.parse(
-    remapCoverageMap(JSON.stringify(statementOnlyInput), { dropUnmapped: true }),
-  );
-  assertFinalIdAlignment(statementOnlyOurs['src/shared.ts']);
-  assert.deepEqual(
-    statementOnlyOurs['src/shared.ts'].x_fallow_functionMap['0'],
-    first.x_fallow_functionMap['0'],
-    'statement-only collision preserves a complete overlay record',
-  );
 
   const crossSource = makeCoverage(
     'dist/cross-source.js',
@@ -1101,7 +1045,6 @@ function runInstrumented(result, filename, callExpression) {
   crossSource.fnMap = {};
   crossSource.s = {};
   crossSource.f = {};
-  crossSource.x_fallow_functionMap = {};
   crossSource.branchMap = {
     0: {
       type: 'if',
@@ -1672,78 +1615,6 @@ function runInstrumented(result, filename, callExpression) {
     'no helper import expected when both decorator flags are off',
   );
   console.log('  [PASS] napi adapter: decorators pass through by default');
-}
-
-// Test: functionIdentityOverlay surfaces a stable fallow:fn:<hex> per
-// function under the x_fallow_functionMap key on the parsed coverage map,
-// keyed by the same ids as fnMap. Default (option off) must NOT include the
-// key.
-{
-  const src = 'function add(a, b) { return a + b; }\nfunction sub(a, b) { return a - b; }\n';
-
-  const defaultResult = instrument(src, 'app.js');
-  const defaultMap = JSON.parse(defaultResult.coverageMap);
-  assert(
-    defaultMap.x_fallow_functionMap === undefined,
-    'default output must omit x_fallow_functionMap',
-  );
-
-  const overlayResult = instrument(src, 'app.js', { functionIdentityOverlay: true });
-  const overlayMap = JSON.parse(overlayResult.coverageMap);
-  const overlay = overlayMap.x_fallow_functionMap;
-  assert(overlay !== undefined, 'overlay must be present when functionIdentityOverlay is true');
-  const fnKeys = Object.keys(overlayMap.fnMap).sort();
-  const overlayKeys = Object.keys(overlay).sort();
-  assert(
-    JSON.stringify(fnKeys) === JSON.stringify(overlayKeys),
-    `overlay keys must align with fnMap keys, fnMap=${fnKeys} overlay=${overlayKeys}`,
-  );
-  for (const k of fnKeys) {
-    assert(
-      typeof overlay[k].id === 'string' && overlay[k].id.startsWith('fallow:fn:'),
-      `overlay[${k}].id must be fallow:fn:<hex>, got ${JSON.stringify(overlay[k])}`,
-    );
-    assert(overlay[k].path === 'app.js', `overlay[${k}].path must mirror file path`);
-  }
-
-  // Determinism: re-instrument the same source, ids must match.
-  const repeat = JSON.parse(
-    instrument(src, 'app.js', { functionIdentityOverlay: true }).coverageMap,
-  ).x_fallow_functionMap;
-  for (const k of fnKeys) {
-    assert(
-      overlay[k].id === repeat[k].id,
-      `id must be deterministic across runs; key ${k} drifted`,
-    );
-  }
-
-  console.log('  [PASS] napi adapter: functionIdentityOverlay attaches x_fallow_functionMap');
-}
-
-// Test: createOxcInstrumenter forwards functionIdentityOverlay to the native
-// instrumenter so Vitest users can opt into the same downstream identity data.
-{
-  const inst = createOxcInstrumenter({ functionIdentityOverlay: true });
-  inst.instrumentSync('function handler() { return 1; }\n', 'app.js');
-  const fc = inst.lastFileCoverage();
-  assert(
-    fc.x_fallow_functionMap !== undefined,
-    'vitest adapter must forward functionIdentityOverlay to native instrumenter',
-  );
-  assert.deepEqual(Object.keys(fc.x_fallow_functionMap).sort(), Object.keys(fc.fnMap).sort());
-  assert(
-    fc.x_fallow_functionMap['0'].id.startsWith('fallow:fn:'),
-    'vitest adapter overlay must carry fallow:fn:<hex> ids',
-  );
-
-  const defaultInst = createOxcInstrumenter();
-  defaultInst.instrumentSync('function handler() { return 1; }\n', 'app.js');
-  assert(
-    defaultInst.lastFileCoverage().x_fallow_functionMap === undefined,
-    'vitest adapter default output must omit x_fallow_functionMap',
-  );
-
-  console.log('  [PASS] vitest adapter forwards functionIdentityOverlay');
 }
 
 // Test: remapCoverageMap rejects a single-FileCoverage input with a hint
@@ -3036,68 +2907,6 @@ globalThis.__result = {
   });
   assert.throws(() => createOxcInstrumenter({ embedInputSourceMap: 'no' }), TypeError);
   console.log('  [PASS] vitest adapter embeds the input map only where Vitest needs it');
-}
-
-// Test: Opt-in per-function wall-time instrumentation across NAPI, Vitest, and Karma
-{
-  const source = [
-    'function leaf(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }',
-    'function parent(n) { return leaf(n) + 1; }',
-    'async function delayed(ms) { await new Promise((resolve) => queueMicrotask(() => { __fakeNow += ms; resolve(); })); return ms; }',
-  ].join('\n');
-
-  const off = instrument(source, 'wt.js');
-  const explicitFalse = instrument(source, 'wt.js', { wallTime: false });
-  assert.equal(off.code, explicitFalse.code, 'wallTime: false must match default output');
-  assert(!off.code.includes('__fallow_wall_time__'), 'default output must omit wall-time store');
-
-  const onDefault = instrument(source, 'wt.js', { wallTime: true });
-  assert(onDefault.code.includes('__fallow_wall_time__'), 'wallTime: true enables timing');
-  assert.equal(onDefault.coverageMap, off.coverageMap, 'wallTime must not alter Istanbul coverageMap');
-
-  const onEvery = instrument(source, 'wt.js', { wallTime: { sampleRate: 1 } });
-  const sharedGlobal = {};
-  const runner = new Function(
-    'globalThis',
-    `let __fakeNow = 1000; globalThis.performance = { now() { return __fakeNow; } };\n${onEvery.code}\nreturn (async () => { const a = parent(1000); const b = await delayed(25); return [a, b]; })();`,
-  );
-  const [a, b] = await runner(sharedGlobal);
-  assert.equal(a, 499501);
-  assert.equal(b, 25);
-  const cov = sharedGlobal.__coverage__['wt.js'];
-  const wt = sharedGlobal.__fallow_wall_time__['wt.js'];
-  assert.equal(wt.path, cov.path);
-  assert.equal(wt.hash, cov.hash);
-  assert.equal(wt.sampleRate, 1);
-  assert.equal(wt.sampleEvery, 1);
-  assert.equal(wt.f['0'].samples, 1);
-  assert.equal(wt.f['1'].samples, 1);
-  assert.equal(wt.f['2'].samples, 1);
-  assert.equal(wt.f['2'].totalMs, 25, `expected async totalMs === 25, got ${wt.f['2'].totalMs}`);
-  assert.equal(wt.f['2'].selfMs, 0, 'async selfMs must exclude awaited idle time');
-  assert.deepEqual(Object.keys(sharedGlobal.__fallow_wall_time__), ['wt.js']);
-
-  // Validation rejects out-of-range sample rates and unknown keys
-  assert.throws(() => instrument(source, 'wt.js', { wallTime: { sampleRate: 0 } }));
-  assert.throws(() => instrument(source, 'wt.js', { wallTime: { sampleRate: 1.5 } }));
-  assert.throws(() => instrument(source, 'wt.js', { wallTime: { unknown: true } }));
-
-  // Vitest adapter forwards and validates wallTime
-  const vitestInst = createOxcInstrumenter({ wallTime: { sampleRate: 1 } });
-  const vitestCode = vitestInst.instrumentSync(source, 'vitest-wt.js');
-  assert(vitestCode.includes('__fallow_wall_time__'), 'vitest adapter forwards wallTime');
-  assert.throws(() => createOxcInstrumenter({ wallTime: 'yes' }), TypeError);
-  assert.throws(() => createOxcInstrumenter({ wallTime: { sampleRate: 0 } }), TypeError);
-  assert.throws(() => createOxcInstrumenter({ wallTime: { sampleRate: 1e-12 } }), TypeError);
-  assert.throws(() => createOxcInstrumenter({ wallTime: { bogus: 1 } }), TypeError);
-
-  // Karma adapter forwards wallTime
-  const karmaInst = createKarmaInstrumenter({ wallTime: { sampleRate: 0.5 } });
-  const karmaCode = karmaInst.instrumentSync(source, 'karma-wt.js');
-  assert(karmaCode.includes('__fallow_wall_time__'), 'karma adapter forwards wallTime');
-  assert(karmaCode.includes('sampleEvery: 2'), 'karma adapter preserves sampleRate');
-
-  console.log('  [PASS] wallTime option works across NAPI, Vitest, and Karma adapters');
 }
 
 // CoverageCollector: workers send counters, the location maps stay native.
