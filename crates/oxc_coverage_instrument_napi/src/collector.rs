@@ -21,6 +21,7 @@ use oxc_coverage_instrument::{
 use oxc_coverage_source_maps::insert_or_merge_coverage;
 use oxc_coverage_types::{
     CoverageMap, Location, MergeableCoverageMap, Position, UnknownColumns, merge_coverage_map,
+    rename_conflicting_functions,
 };
 use oxc_coverage_v8::merge_script_functions;
 use rustc_hash::FxHashMap;
@@ -103,6 +104,20 @@ struct WorkerFile<'a> {
     hash: Cow<'a, str>,
     #[serde(flatten)]
     counters: Counters,
+}
+
+/// The counters of one shape in the current group.
+struct GroupCounters {
+    counters: Counters,
+    /// More than one worker wrote counters. `istanbul-lib-coverage` gives the
+    /// functions of a merged file unique names.
+    merged: bool,
+}
+
+impl From<Counters> for GroupCounters {
+    fn from(counters: Counters) -> Self {
+        Self { counters, merged: false }
+    }
 }
 
 /// The location maps of one instrumented file.
@@ -225,7 +240,7 @@ pub struct Collector {
     shapes: Vec<Shape>,
     shapes_by_path: FxHashMap<String, Vec<usize>>,
     /// Counters of the current group, by shape.
-    counters: BTreeMap<usize, Counters>,
+    counters: BTreeMap<usize, GroupCounters>,
     /// Converted V8 coverage of the current group.
     converted: CoverageMap,
     scripts: Vec<V8Script>,
@@ -332,15 +347,18 @@ impl Collector {
             // the comparison with them needs no sort of the branch ids.
             let fits = self.counters.get(&shape).map_or_else(
                 || file.counters.has_size_of(&self.shapes[shape].zero_counters()),
-                |known| file.counters.has_size_of(known),
+                |known| file.counters.has_size_of(&known.counters),
             );
             if !fits {
                 return Err(CollectorError::CounterMismatch(path.into_owned()));
             }
             self.counters
                 .entry(shape)
-                .and_modify(|counters| counters.add(&file.counters))
-                .or_insert(file.counters);
+                .and_modify(|known| {
+                    known.counters.add(&file.counters);
+                    known.merged = true;
+                })
+                .or_insert_with(|| file.counters.into());
         }
         Ok(unknown)
     }
@@ -348,7 +366,7 @@ impl Collector {
     /// Add a file that no test loaded, with every counter at zero.
     pub fn add_untested(&mut self, shape: usize) {
         if let Some(known) = self.shapes.get(shape) {
-            self.counters.entry(shape).or_insert_with(|| known.zero_counters());
+            self.counters.entry(shape).or_insert_with(|| known.zero_counters().into());
         }
     }
 
@@ -467,6 +485,8 @@ impl Collector {
         for mut file in files {
             ignored.remove_from(&mut file);
             clear_implicit_else_locations(&mut file);
+            // `ast-v8-to-istanbul` gives the functions of a script unique names.
+            rename_conflicting_functions(&mut file.fn_map);
             insert_or_merge_coverage(&mut self.converted, file);
         }
     }
@@ -480,18 +500,32 @@ impl Collector {
         self.scripts.clear();
         self.script_index.clear();
         let mut files = std::mem::take(&mut self.converted);
+        // Two scripts of one file can have functions with the same name.
+        for file in files.values_mut() {
+            rename_conflicting_functions(&mut file.fn_map);
+        }
         let mut shape_of: FxHashMap<String, usize> = FxHashMap::default();
-        for (id, counters) in std::mem::take(&mut self.counters) {
+        for (id, GroupCounters { counters, merged }) in std::mem::take(&mut self.counters) {
             let shape = &self.shapes[id];
             let mut coverage = shape.with_counters(counters);
-            if coverage.input_source_map.is_some() {
+            let embedded = coverage.input_source_map.is_some();
+            if !embedded {
+                if shape.mapped && is_empty(&coverage) {
+                    continue;
+                }
+                // Before the rename: an ignored function takes no name.
+                shape.ignored.remove_from(&mut coverage);
+            }
+            if merged {
+                rename_conflicting_functions(&mut coverage.fn_map);
+            }
+            if embedded {
                 for mut file in remap(coverage, None, ISTANBUL_RANGE_ENDS) {
                     shape.ignored.remove_from(&mut file);
                     shape_of.remove(&file.path);
                     insert_or_merge_coverage(&mut files, file);
                 }
-            } else if !(shape.mapped && is_empty(&coverage)) {
-                shape.ignored.remove_from(&mut coverage);
+            } else {
                 if files.contains_key(&coverage.path) {
                     shape_of.remove(&coverage.path);
                 } else {
@@ -519,6 +553,7 @@ impl Collector {
         };
         if shape.is_some() && merged.shape == shape {
             add_same_ids(&mut merged.coverage, &coverage);
+            rename_conflicting_functions(&mut merged.coverage.fn_map);
         } else {
             merged.coverage = merge_files(&merged.coverage, &coverage)?;
             merged.shape = None;
@@ -840,5 +875,54 @@ mod tests {
         let file = &collector.take_total(&[PATH.to_string()])[PATH];
         assert_eq!(file.b["0"], [0]);
         assert_eq!(file.branch_map["0"].branch_type, "if");
+    }
+
+    /// Two functions with one name, and the names of `total` in source order.
+    const SAME_NAMES: &str = "function a() { function f() {} }\nfunction b() { function f() {} }";
+
+    fn function_names(collector: &mut Collector) -> Vec<String> {
+        collector.finish_group().expect("the group is valid");
+        let total = collector.take_total(&[PATH.to_string()]);
+        let functions = &total[PATH].fn_map;
+        sorted_ids(functions).into_iter().map(|id| functions[id].name.clone()).collect()
+    }
+
+    /// An LCOV report finds the count of a function by its name.
+    #[test]
+    fn merged_counters_keep_function_names_apart() {
+        let (mut collector, hash) = collector_with(SAME_NAMES);
+        let data = format!(r#"{{"{PATH}":{{"hash":"{hash}","s":[],"f":[1,1,0,0],"b":[]}}}}"#);
+        let add = |collector: &mut Collector| {
+            collector.add_counters(data.as_bytes()).expect("the counters fit");
+        };
+
+        add(&mut collector);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f"], "one worker, no merge");
+
+        add(&mut collector);
+        add(&mut collector);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"], "two workers");
+
+        add(&mut collector);
+        collector.finish_group().expect("the group is valid");
+        add(&mut collector);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"], "two groups");
+    }
+
+    #[test]
+    fn converted_v8_coverage_keeps_function_names_apart() {
+        let mut collector = Collector::default();
+        let add = |collector: &mut Collector, source: &str| {
+            collector
+                .add_untested_v8(source, PATH, None, &V8ToIstanbulOptions::default())
+                .expect("the source is valid");
+        };
+        add(&mut collector, SAME_NAMES);
+        assert_eq!(function_names(&mut collector), ["a", "f", "b", "f_2"], "one script");
+
+        // The names of a script are unique before the scripts are merged.
+        add(&mut collector, "function f() {}\nfunction f() {}");
+        add(&mut collector, "\n\nfunction f() {}\nfunction f() {}");
+        assert_eq!(function_names(&mut collector), ["f", "f_2", "f_3", "f_2_2"], "two scripts");
     }
 }
