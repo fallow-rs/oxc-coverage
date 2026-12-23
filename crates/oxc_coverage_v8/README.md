@@ -33,7 +33,8 @@ V8-collected data joins the reporting pipeline at the same point runtime-collect
 - Source-map recovery. Inline `//# sourceMappingURL=data:...` trailers are
   decoded automatically by `extract_inline_source_map`; external map references
   are reported by `extract_external_source_mapping_url` and resolve through the
-  optional loader on `v8_to_istanbul_with_loader`.
+  optional loader on `v8_to_istanbul_with_loader`. Only blank lines and `//`
+  comment lines can follow the trailer.
 
 ```rust
 use oxc_coverage_instrument::v8_to_istanbul_with_loader;
