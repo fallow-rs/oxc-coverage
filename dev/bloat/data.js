@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798026515649,
+  "lastUpdate": 1798027044857,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "a6cf8931a157010c12a5e541683eb0de6f2b4184",
-          "message": "docs(contributing): point local zizmor setup at the CI pin\n\nCONTRIBUTING told contributors to `brew install zizmor`, which is now the\none path that reproduces the drift the pin was added to prevent: a\nsystem-installed zizmor is whatever version you happen to have, so a local\npass says nothing about the pinned version CI runs. Recommend installing uv\ninstead, and explain that the check target resolves the pin itself.\n\nAlso record in ci.yml that dependabot cannot see this pin, since it scans\n`uses:` and package manifests rather than versions inside `run:`. It will\nnot be bumped for you, so the comment carries the command to check for a\nnewer release. No automation for that: a stale pin only means missing new\naudits, which does not justify a scheduled job.",
-          "timestamp": "2026-07-20T20:56:16+02:00",
-          "tree_id": "feb670a4a9db499a3c257d4a5f6deb03e06a92b4",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/a6cf8931a157010c12a5e541683eb0de6f2b4184"
-        },
-        "date": 1784573887750,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 90675120,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3089,6 +3060,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 48751648,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c36ebd0d6536392c2e58781a649bb7f6ce910fec",
+          "message": "fix(instrument): match istanbul hint owners and count nested logical assignments (#440)\n\n* fix(instrument): match istanbul hint owners and count nested logical assignments\n\n- Count the left arm of a logical assignment in each expression position.\n  Only an assignment at the start of a statement had this counter.\n- Apply an ignore hint before a variable declaration in an export or in a\n  loop head to each initializer.\n- Apply an ignore hint before a decorator to an exported class, and to the\n  decorators that the decorator pass moves.\n- Record a branch for an optional chain to a private field.\n- Do not count `declare global` as a statement.\n- Keep the branch ids of istanbul after a branch with a hint on each arm.\n- In the strict profile, give no effect to a hint that istanbul does not\n  read: before a JSX attribute or child, before a wrapped initializer or\n  superclass, before type parameters, and before a namespace.\n- In the strict profile, compare `ignoreClassMethods` with identifier keys.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test(napi): read the coverage from the scope of the test program\n\nSimplify the condition for a statement pragma, as clippy asks.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(instrument): keep a hint on the arrow after its type parameters\n\nBabel starts an arrow such as `<T>(x: T) => x` at its parameters. The hint\nbefore the parameters applies to the arrow only, not to a statement that\nstarts at the same offset. A hint before the parentheses around such an\narrow also applies to the arrow.\n\nAn ignored class or member also ignores each decorator in it, because the\ndecorator pass moves the decorators out of the class. `ignoreClassMethods`\nreads a computed key through parentheses.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(instrument): do not ignore a case that starts with a created statement\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T12:54:08+01:00",
+          "tree_id": "03d660273eec0cbea6e43f068fd6d245d1d7de27",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/c36ebd0d6536392c2e58781a649bb7f6ce910fec"
+        },
+        "date": 1798027044171,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 111899624,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43384008,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 48901272,
             "unit": "bytes"
           }
         ]
