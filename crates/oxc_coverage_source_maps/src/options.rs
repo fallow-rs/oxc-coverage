@@ -100,4 +100,8 @@ pub enum RangeEnds {
     /// column is used. An end without a mapping resolves to the last mapping
     /// before it, so the entry stays.
     Exact,
+    /// The rule of `ast-v8-to-istanbul` 1. It is [`RangeEnds::Exact`], but an
+    /// end without a mapping resolves only to a mapping on a generated line of
+    /// the range. Without one, the range has no original position.
+    ExactInRange,
 }

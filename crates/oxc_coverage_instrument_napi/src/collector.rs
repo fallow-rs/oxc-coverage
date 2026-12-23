@@ -32,8 +32,11 @@ use crate::ignored_lines::{IgnoredLines, LineHints};
 /// Entries without a mapping are left out, as `istanbul-lib-source-maps` does.
 const REMAP_OPTIONS: RemapOptions = RemapOptions::new().with_drop_unmapped(true);
 
-/// The rule that Vitest's own providers use.
-const RANGE_ENDS: RangeEnds = RangeEnds::Exact;
+/// The rule that the Istanbul provider of Vitest uses.
+const ISTANBUL_RANGE_ENDS: RangeEnds = RangeEnds::Exact;
+
+/// The rule that the V8 provider of Vitest uses.
+const V8_RANGE_ENDS: RangeEnds = RangeEnds::ExactInRange;
 
 /// Coverage that the collector cannot read.
 #[derive(Debug)]
@@ -251,7 +254,7 @@ impl Collector {
         options: &mut InstrumentOptions,
     ) -> Result<(InstrumentResult, usize), oxc_coverage_instrument::InstrumentError> {
         if let Some(input) = &mut options.input_source_map {
-            input.coverage = InputMapCoverage::Compose { range_ends: RANGE_ENDS };
+            input.coverage = InputMapCoverage::Compose { range_ends: ISTANBUL_RANGE_ENDS };
         }
         let mut result = instrument(source, filename, options)?;
         if result.coverage_map.path != filename
@@ -454,7 +457,7 @@ impl Collector {
             || IgnoredLines::in_file(&path, source, LineHints::V8),
             |map| IgnoredLines::in_source_map(map, LineHints::V8),
         );
-        let mut files = remap(coverage, source_map);
+        let mut files = remap(coverage, source_map, V8_RANGE_ENDS);
         if files.is_empty() {
             // The file ran, but nothing in it counts, such as a file with only
             // re-exports. The entry keeps it out of the untested files.
@@ -480,7 +483,7 @@ impl Collector {
             let shape = &self.shapes[id];
             let mut coverage = shape.with_counters(counters);
             if coverage.input_source_map.is_some() {
-                for mut file in remap(coverage, None) {
+                for mut file in remap(coverage, None, ISTANBUL_RANGE_ENDS) {
                     shape.ignored.remove_from(&mut file);
                     shape_of.remove(&file.path);
                     insert_or_merge_coverage(&mut files, file);
@@ -562,12 +565,16 @@ fn remove_ignored_ifs(coverage: &mut FileCoverage) {
 
 /// Map `coverage` to its original files with `source_map`, or with its embedded
 /// map. Without a usable map the file stays as it is.
-fn remap(mut coverage: FileCoverage, source_map: Option<&str>) -> Vec<FileCoverage> {
+fn remap(
+    mut coverage: FileCoverage,
+    source_map: Option<&str>,
+    range_ends: RangeEnds,
+) -> Vec<FileCoverage> {
     let embedded = coverage.input_source_map.take().map(|map| map.to_string());
     let remapped = source_map
         .or(embedded.as_deref())
         .and_then(PositionRemapper::from_json)
-        .map(|remapper| remapper.with_range_ends(RANGE_ENDS))
+        .map(|remapper| remapper.with_range_ends(range_ends))
         .and_then(|remapper| remapper.remap_coverage_to_map(&coverage, REMAP_OPTIONS));
     if let Some(files) = remapped {
         return files.into_values().collect();
@@ -728,5 +735,33 @@ mod tests {
             .expect("the source is valid");
         collector.finish_group().expect("the group is valid");
         assert_eq!(collector.take_total(&[PATH.to_string()])[PATH].f["0"], 4);
+    }
+
+    /// Vite does not map each token of an SSR module. The end of the second
+    /// statement has no mapping, and the mapping on the line before it belongs
+    /// to a different statement.
+    #[test]
+    fn an_untested_v8_statement_without_a_mapped_end_is_left_out() {
+        let map = serde_json::json!({
+            "version": 3,
+            "names": [],
+            "sources": [PATH],
+            "sourcesContent": ["a();\nb();"],
+            "mappings": "AAAA;EACA,C",
+        });
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(
+                "a();\nb(c);",
+                PATH,
+                Some(&map.to_string()),
+                &V8ToIstanbulOptions::default(),
+            )
+            .expect("the source is valid");
+        collector.finish_group().expect("the group is valid");
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        let lines: Vec<_> =
+            file.statement_map.values().map(|loc| (loc.start.line, loc.end.line)).collect();
+        assert_eq!(lines, [(1, 1)]);
     }
 }

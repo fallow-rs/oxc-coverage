@@ -98,9 +98,10 @@ fn matched_original_column(
 /// `originalEndPositionFor`: resolve the exclusive end of a generated range to
 /// the start of the next original segment, or the end of the original line.
 ///
-/// `gen_end_line` and `gen_end_col` are 0-based (srcmap space).
+/// `gen_start_line`, `gen_end_line` and `gen_end_col` are 0-based (srcmap space).
 fn original_end_position_for(
     ctx: &mut RemapContext<'_>,
+    gen_start_line: u32,
     gen_end_line: u32,
     gen_end_col: u32,
 ) -> Option<EndResult> {
@@ -111,9 +112,11 @@ fn original_end_position_for(
     // keeps the generated position in no-drop mode.
     let before_col = gen_end_col.checked_sub(1)?;
     let before = original_position_try_both(ctx.sm, gen_end_line, before_col).or_else(|| {
-        if ctx.caches.range_ends == RangeEnds::NextToken {
-            return None;
-        }
+        let first_line = match ctx.caches.range_ends {
+            RangeEnds::NextToken => return None,
+            RangeEnds::Exact => 0,
+            RangeEnds::ExactInRange => gen_start_line,
+        };
         // The coverage can name any line, so the scan starts inside the map. A
         // line after the last line of the map has no mapping, unless the last
         // mapping is a range mapping. The lookup above then failed because the
@@ -123,7 +126,7 @@ fn original_end_position_for(
         {
             return None;
         }
-        (0..line_count.min(gen_end_line.saturating_add(1)))
+        (first_line..line_count.min(gen_end_line.saturating_add(1)))
             .rev()
             .find_map(|line| original_position_try_both(ctx.sm, line, u32::MAX))
     })?;
@@ -152,7 +155,7 @@ fn original_end_position_for(
 }
 
 /// The exact original end of a range that ends inside a mapped segment, for
-/// [`RangeEnds::Exact`].
+/// [`RangeEnds::Exact`] and [`RangeEnds::ExactInRange`].
 ///
 /// The segment has the same length in the generated and the original text when
 /// the next segment is equally far away in both. Every column in it then has a
@@ -201,8 +204,9 @@ fn end_within_segment(
 /// `getMapping` has no notion of it and `line - 1` would underflow.
 fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<MappedLocation> {
     let start = original_position_try_both(ctx.sm, loc.start.line - 1, loc.start.column)?;
-    let mut end = original_end_position_for(ctx, loc.end.line - 1, loc.end.column)?;
-    if ctx.caches.range_ends == RangeEnds::Exact
+    let mut end =
+        original_end_position_for(ctx, loc.start.line - 1, loc.end.line - 1, loc.end.column)?;
+    if ctx.caches.range_ends != RangeEnds::NextToken
         && let Some(exact) =
             end_within_segment(ctx.sm, loc.end.line - 1, loc.end.column, &start, &end)
     {
