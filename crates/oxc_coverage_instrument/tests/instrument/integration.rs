@@ -235,6 +235,15 @@ fn branch_if_without_else() {
 }
 
 #[test]
+fn optional_chain_to_a_private_field_is_a_branch() {
+    let source = "class A { #x; read(o) { return o?.#x; } }";
+    let r = instrument(source, "test.js", &InstrumentOptions::default()).unwrap();
+    let types: Vec<_> =
+        r.coverage_map.branch_map.values().map(|e| e.branch_type.as_str()).collect();
+    assert_eq!(types, ["optional-chain"], "{}", r.code);
+}
+
+#[test]
 fn optional_chain_link_tracked_as_branch() {
     // Each `?.` link surfaces as an `optional-chain` branch with two arms:
     // arm 0 fires when the observed value is nullish (the link short-circuits),

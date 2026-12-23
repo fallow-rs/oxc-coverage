@@ -362,12 +362,15 @@ empty synthetic `else` locations. Explicitly named functions keep their names.
 The profile reads only the `istanbul ignore next`, `if`, `else`, and `file`
 pragmas, and reports the `v8`, `c8`, `start`, `stop`, and `/*!` forms in
 `unhandledPragmas`. Each pragma applies to the node that Babel attaches it to
-(see difference 8).
+(see difference 8). There is one exception. For a decorated `abstract class`
+without `export` before its decorators, Babel reads the pragma before `abstract`
+and not the one before the decorator. This profile does the opposite.
 
 The profile is authoritative over the individual extension options. In
 particular, optional-chain tracking and callback-argument name inference remain
-off under the profile. With no profile, all existing Oxc defaults and the
-extensions below remain unchanged.
+off under the profile. `ignore_class_methods` matches only the methods with an
+identifier key, as in Istanbul, and not `'name'() {}`. With no profile, all
+existing Oxc defaults and the extensions below remain unchanged.
 
 ## Differences from istanbul-lib-instrument
 
@@ -498,6 +501,10 @@ function default of a parameter or a destructuring target
 (`({ a = () => 1 } = o)`) also keeps an empty runtime `name`. Istanbul does the
 same.
 
+The right side of a logical assignment (`a ??= () => 1`) also has a counter in
+the default profile, and an anonymous function there keeps an empty runtime
+`name`. The strict Istanbul profile does not wrap it.
+
 ### 8. Ignore pragmas that reach further than in Istanbul
 
 These `ignore next` placements ignore more than Istanbul does:
@@ -511,8 +518,16 @@ These `ignore next` placements ignore more than Istanbul does:
 | `if (a) {} /* istanbul ignore else */ else if (b) {} else {}` | inner `else` ignored | no effect |
 | `if (a) {} /* istanbul ignore next */ else if (b) {}` | `else if` ignored | no effect |
 | `if (x) { /* istanbul ignore next */ }` then `{ a(); }` | next block ignored | no effect |
+| `<a /* istanbul ignore next */ b={() => 1} />` | attribute ignored | counted |
+| `<a>{/* istanbul ignore next */ b.map(() => 1)}</a>` | child ignored | counted |
+| `class A extends /* istanbul ignore next */ (b \|\| c) {}` | superclass ignored | counted |
+| `switch (x) { case 1: const f = /* istanbul ignore next */ () => 1; }` | function ignored | counted |
+| `@dec /* istanbul ignore next */ export class A {}` | class ignored | counted |
+| `x = /* istanbul ignore next */ <T>(x: T) => x` | arrow ignored | counted |
+| `/* istanbul ignore next */ namespace N { a(); }` | namespace ignored | counted |
 
-A pragma after a modifier (`static`, `get`, `set`, `async`, `*`) applies to the
+The `switch` row also applies to a declaration in a class static block, in a
+namespace body and after a label. A pragma after a modifier (`static`, `get`, `set`, `async`, `*`) applies to the
 method. A pragma before `else if` applies to the chained `if`, and a pragma
 alone in an empty block applies to the next block or JSX element. This
 instrumenter also reads the `v8 ignore` and `c8 ignore` forms and the `/*!`
@@ -528,8 +543,10 @@ pragma before a whole default, conditional, or logical expression ignores
 everything in it: `function f(/* istanbul ignore next */ x = () => 1) {}`
 ignores the arrow too. The same holds for a pragma before a block body, a
 `catch`, `finally` or `try` block, a variable declarator
-(`var /* .. */ a = b || c`), or a class declaration (`export default /* .. */
-class {}`). A class expression stays counted. Before the expression of a concise
+(`var /* .. */ a = b || c`), a variable declaration (`export /* .. */ const a =
+b || c`), or a class declaration (`export default /* .. */ class {}`). A pragma
+before a decorator (`/* .. */ @dec export class A {}`) ignores the class and its
+decorators. A class expression stays counted. Before the expression of a concise
 arrow body, the pragma ignores that expression but not the statement counter of
 the body: `() => /* istanbul ignore next */ a || b` keeps its statement and
 loses its branch.

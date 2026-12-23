@@ -1320,6 +1320,29 @@ function runInstrumented(result, filename, callExpression) {
   console.log('  [PASS] Istanbul compatibility profile switches coverage shape');
 }
 
+// Test: a logical assignment counts both arms in every expression position
+{
+  const source = [
+    'let a, b = 1, runs = 0;',
+    'const c = (a ??= 5);',
+    'const assign = (x) => { return x ||= 7; };',
+    'assign(0); assign(1);',
+    'if (b &&= 0) runs++;',
+    'for (let i = 0; i < 2; a ||= 0) i++;',
+    'globalThis.result = [a, b, c, runs];',
+  ].join('\n');
+  const { code } = instrument(source, 'logical-assignment.js');
+  const scope = {};
+  new Function('globalThis', `${code}`).call(scope, scope);
+  assert.deepEqual(scope.result, [5, 0, 5, 0]);
+  const [coverage] = Object.values(scope.__coverage__);
+  const counts = Object.entries(coverage.branchMap)
+    .filter(([, entry]) => entry.type === 'binary-expr')
+    .map(([id]) => coverage.b[id]);
+  assert.deepEqual(counts, [[1, 1], [2, 1], [1, 1], [2, 0]]);
+  console.log('  [PASS] logical assignments count both arms in each position');
+}
+
 // Test: compatibility profiles reject unknown values
 {
   assert.throws(

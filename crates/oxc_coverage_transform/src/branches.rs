@@ -11,12 +11,12 @@ use oxc_traverse::{Ancestor, TraverseCtx};
 use super::pragma::IgnoreType;
 
 use super::counters::{
-    CounterKind, CounterType, PendingInsertion, build_counter_stmt_in, dummy_expr, index_literal,
+    CounterKind, build_counter_stmt_in, dummy_expr, index_literal,
     inject_branch_counter_into_statement, prepend_counter,
 };
 use super::coverage_map::{PendingArm, PendingBranch, is_synthetic_span};
 use super::hooks::TransformHooks;
-use super::ignore::{consume_value_pragma, enclosing_destructure_property_pragma, is_ignored_case};
+use super::ignore::{enclosing_destructure_property_pragma, is_ignored_case};
 use super::metadata::BranchKind;
 use super::names::simple_target_name;
 use super::{CoverageState, CoverageTransform};
@@ -139,9 +139,6 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let ignore_alternate =
             ctx.state.pragmas.get(expr.alternate.without_parentheses().span().start)
                 == Some(IgnoreType::Next);
-        if ignore_consequent && ignore_alternate {
-            return;
-        }
 
         // V8 starts an arm range at the `?` or `:` token, not at the arm
         // expression. A comment or a line break between the token and the arm
@@ -151,7 +148,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let alternate_body = Span::new(expr.consequent.span().end, expr.alternate.span().end);
 
         // istanbul drops only the pragma'd arm's location from the branch map,
-        // so the entry survives with the one remaining arm still counted.
+        // so the entry survives with the one remaining arm still counted. With
+        // both arms ignored, the empty record keeps the id that istanbul gives
+        // to the pruned branch.
         let mut arms = Vec::new();
         let mut consequent_arm = None;
         if !ignore_consequent {
@@ -357,7 +356,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     ) {
         // Istanbul wraps the default with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the default is lost.
-        consume_value_pragma(value, &mut ctx.state.pragmas);
+        ctx.state.pragmas.consume_value(value);
         // `function f(cb = () => 1)` -> `fnMap[N].name = "cb"`: the function
         // is the direct default of the binding, so it takes the binding name.
         self.infer_name_for_value(value, name);
@@ -386,9 +385,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
         let left_span = expr.left.span();
         let right_span = expr.right.without_parentheses().span();
-        // `gate_arms: false`: the left counter rides the `BranchLeft` pending
-        // insertion at slot 0 and the right is hard-wired to slot 1, so both
-        // arms must be registered together or not at all.
+        // `gate_arms: false`: the left counter is hard-wired to slot 0 and the
+        // right counter to slot 1, so both arms must be registered together or
+        // not at all.
         let Some(reg) = self.register_branch(PendingBranch {
             kind: BranchKind::Logical,
             umbrella_span: expr.span,
@@ -402,12 +401,24 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }) else {
             return;
         };
-        self.pending_insertions.push(PendingInsertion {
-            target_start: expr.span.start,
-            counter_id: reg.branch_id,
-            counter_type: CounterType::BranchLeft,
-        });
+        self.logical_assignments.push((expr.span.start, reg.branch_id));
         prepend_counter(&mut expr.right, CounterKind::branch(self.cov_fn, reg.branch_id, 1), ctx);
+    }
+
+    /// Wrap the logical assignment that starts at `start` in its left counter:
+    /// `(++b[N][0], a ??= (++b[N][1], b))`. The left side is evaluated each
+    /// time that the assignment runs.
+    pub(super) fn count_logical_assignment_left(
+        &mut self,
+        expr: &mut Expression<'arena>,
+        start: u32,
+        ctx: &mut TraverseCtx<'arena, CoverageState>,
+    ) {
+        if let Some((_, branch_id)) =
+            self.logical_assignments.pop_if(|(assignment, _)| *assignment == start)
+        {
+            prepend_counter(expr, CounterKind::branch(self.cov_fn, branch_id, 0), ctx);
+        }
     }
 
     /// Record which arm spans of an `if` are pragma-ignored, so statements

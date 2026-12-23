@@ -8,10 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::{
     AstKind,
-    ast::{Comment, Expression, ParenthesizedExpression, Program},
+    ast::{
+        ArrowFunctionExpression, Class, Comment, Declaration, Decorator,
+        ExportDefaultDeclarationKind, Expression, ParenthesizedExpression, Program, Statement,
+        VariableDeclaration,
+    },
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 
 use super::metadata::UnhandledPragma;
 use super::source_text;
@@ -51,6 +55,10 @@ pub struct PragmaMap {
     /// not visit, such as the call in `/* istanbul ignore next */ f().g()`.
     /// See [`PragmaMap::get_for_node`].
     wrapper_owned: BTreeSet<u32>,
+    /// The start of each arrow with type parameters that has its own
+    /// `ignore next`. A statement that starts at the same offset does not have
+    /// the pragma. See [`PragmaOwners::generic_arrow`].
+    arrow_owned: BTreeSet<u32>,
     /// Whether the file has an ignore-file hint. The host checks this flag:
     /// it does not call `instrument_counters` or `insert_coverage_setup` for
     /// such a file.
@@ -82,12 +90,16 @@ impl PragmaMap {
             state.ignored_ranges.push((start, to_offset(source.len())));
         }
         let mut wrapper_owned = BTreeSet::new();
+        let mut arrow_owned = BTreeSet::new();
         if state.ignores.values().any(|&kind| kind == IgnoreType::Next) {
             let mut owners = PragmaOwners {
+                istanbul_compat,
                 ignores: &mut state.ignores,
+                ignored_ranges: &mut state.ignored_ranges,
                 parents: Vec::new(),
                 seen: BTreeSet::new(),
                 wrapper_owned: &mut wrapper_owned,
+                arrow_owned: &mut arrow_owned,
             };
             owners.visit_program(program);
         }
@@ -97,6 +109,7 @@ impl PragmaMap {
                 ignores: state.ignores,
                 ignored_ranges: state.ignored_ranges,
                 wrapper_owned,
+                arrow_owned,
                 ignore_file: state.ignore_file,
                 ignore_first_statement: false,
             },
@@ -118,11 +131,21 @@ impl PragmaMap {
     /// Whether `ignore next` or an ignored range applies to a statement of the
     /// source that starts at `start`.
     pub fn ignores_statement(&self, start: u32) -> bool {
-        self.get(start) == Some(IgnoreType::Next) || (start == 0 && self.ignore_first_statement)
+        self.get_by_offset(start) == Some(IgnoreType::Next)
+            || (start == 0 && self.ignore_first_statement)
     }
 
     /// Get the ignore type for a given token start offset.
     pub fn get(&self, token_start: u32) -> Option<IgnoreType> {
+        if self.arrow_owned.contains(&token_start) {
+            return Some(IgnoreType::Next);
+        }
+        self.get_by_offset(token_start)
+    }
+
+    /// As [`PragmaMap::get`], but without the pragma that only an arrow at
+    /// `token_start` has. For a statement, which can start at such an arrow.
+    pub(super) fn get_by_offset(&self, token_start: u32) -> Option<IgnoreType> {
         self.ignores
             .get(&token_start)
             .copied()
@@ -137,7 +160,7 @@ impl PragmaMap {
     /// sequence expression, the pragma has no effect on a node that only
     /// shares its start: `function () {}` in `function () {}.call(this)`.
     pub fn get_for_node(&self, node_start: u32) -> Option<IgnoreType> {
-        if self.wrapper_owned.contains(&node_start) {
+        if self.wrapper_owned.contains(&node_start) && !self.arrow_owned.contains(&node_start) {
             return self.in_ignored_range(node_start).then_some(IgnoreType::Next);
         }
         self.get(node_start)
@@ -147,14 +170,16 @@ impl PragmaMap {
         self.ignored_ranges.iter().any(|&(start, end)| offset >= start && offset < end)
     }
 
-    /// Remove the `ignore next` pragma keyed at `start`, if there is one.
+    /// Remove the `ignore next` pragma of `value`, if there is one.
     /// Istanbul wraps some values in a counter with Babel's `replaceWith`,
     /// which moves the leading comments of the value to the wrapper. The value
     /// itself then has no pragma. `ignore start` ranges stay in effect.
-    pub(super) fn consume_next(&mut self, start: u32) {
-        if self.ignores.get(&start) == Some(&IgnoreType::Next) {
-            self.ignores.remove(&start);
-        }
+    ///
+    /// Babel drops parentheses, so the pragma can be keyed at any parenthesis
+    /// around `value` or at `value` itself.
+    pub(super) fn consume_value(&mut self, value: &Expression) {
+        remove_value_pragma(&mut self.ignores, value);
+        self.arrow_owned.remove(&value.without_parentheses().span().start);
     }
 
     /// Extract comment text from source.
@@ -288,6 +313,40 @@ impl PragmaMap {
     }
 }
 
+/// Remove the `ignore next` pragma keyed at `start`, if there is one.
+fn remove_next(ignores: &mut BTreeMap<u32, IgnoreType>, start: u32) {
+    if ignores.get(&start) == Some(&IgnoreType::Next) {
+        ignores.remove(&start);
+    }
+}
+
+/// Remove the `ignore next` pragma of `value` and of the parentheses around it.
+fn remove_value_pragma(ignores: &mut BTreeMap<u32, IgnoreType>, value: &Expression) {
+    let mut expr = value;
+    while let Expression::ParenthesizedExpression(paren) = expr {
+        remove_next(ignores, paren.span.start);
+        expr = &paren.expression;
+    }
+    remove_next(ignores, expr.span().start);
+    if let Some(params_start) = generic_arrow_params_start(expr) {
+        remove_next(ignores, params_start);
+    }
+}
+
+/// The start of the parameters of an arrow with type parameters, such as
+/// `<T>(x: T) => x`. Babel starts the arrow there. An `async` arrow starts at
+/// its keyword, so it gives `None`.
+fn generic_arrow_params_start(expr: &Expression) -> Option<u32> {
+    match expr {
+        Expression::ArrowFunctionExpression(arrow)
+            if !arrow.r#async && arrow.type_parameters.is_some() =>
+        {
+            Some(arrow.params.span.start)
+        }
+        _ => None,
+    }
+}
+
 /// Finds the node that Babel attaches each `ignore next` pragma to.
 ///
 /// Babel has no node for parentheses. It attaches a comment before `(` to the
@@ -298,15 +357,19 @@ impl PragmaMap {
 /// Babel attaches the comment to that parent.
 ///
 /// The pass also records each key whose outermost node is a type that istanbul
-/// does not visit.
+/// does not visit, and moves or removes the pragma of a node that Babel or
+/// istanbul treats in a special way. See [`PragmaOwners::relocate`].
 struct PragmaOwners<'m> {
+    istanbul_compat: bool,
     ignores: &'m mut BTreeMap<u32, IgnoreType>,
+    ignored_ranges: &'m mut Vec<(u32, u32)>,
     /// The start offset of each node on the current path, and whether that
     /// node is a parenthesized expression.
     parents: Vec<(u32, bool)>,
     /// The `ignore next` keys whose outermost node the pass has found.
     seen: BTreeSet<u32>,
     wrapper_owned: &'m mut BTreeSet<u32>,
+    arrow_owned: &'m mut BTreeSet<u32>,
 }
 
 /// Node types that istanbul does not visit and that can start at the same
@@ -333,7 +396,8 @@ const fn is_unvisited_wrapper(kind: &AstKind) -> bool {
 
 impl PragmaOwners<'_> {
     fn alias_chain(&mut self, outer: &ParenthesizedExpression) {
-        let inner_start = outer.expression.without_parentheses().span().start;
+        let inner = outer.expression.without_parentheses();
+        let inner_start = inner.span().start;
         let parent_start = self.parents.last().map(|&(start, _)| start);
         let mut paren_starts = Vec::new();
         if parent_start != Some(outer.span.start) {
@@ -345,7 +409,146 @@ impl PragmaOwners<'_> {
             expr = &inner.expression;
         }
         if paren_starts.iter().any(|start| self.ignores.get(start) == Some(&IgnoreType::Next)) {
-            self.ignores.entry(inner_start).or_insert(IgnoreType::Next);
+            if generic_arrow_params_start(inner).is_some() {
+                self.arrow_owned.insert(inner_start);
+            } else {
+                self.ignores.entry(inner_start).or_insert(IgnoreType::Next);
+            }
+        }
+    }
+
+    fn has_next(&self, start: u32) -> bool {
+        self.ignores.get(&start) == Some(&IgnoreType::Next)
+    }
+
+    /// Move the pragma of an exported class whose decorators come before the
+    /// `export` keyword.
+    ///
+    /// Babel starts the export and the class at the first decorator, so the
+    /// pragma before that decorator owns both. Oxc starts them at their
+    /// keywords. The decorator pass of a host replaces the export with a
+    /// declaration that has the span of the class, so the pragma goes to both
+    /// starts. In Babel, a pragma between the decorators and `export` is
+    /// inside the export and has no effect. The default profile still reads it.
+    fn export_decorated_class(&mut self, export_start: u32, class: &Class) {
+        let Some(first) = class.decorators.first() else { return };
+        if first.span.start >= export_start {
+            return;
+        }
+        if self.istanbul_compat {
+            remove_next(self.ignores, export_start);
+        }
+        if self.has_next(first.span.start) {
+            self.ignores.insert(export_start, IgnoreType::Next);
+        }
+        if self.has_next(export_start) {
+            self.ignores.insert(class.span.start, IgnoreType::Next);
+        }
+    }
+
+    /// Ignore an ignored class or member at `span` by position, with each
+    /// decorator on it and in it. The decorator pass of a host moves the
+    /// decorators out of the class.
+    fn ignore_decorated(&mut self, span: Span, decorators: &[Decorator]) {
+        let start = decorators.first().map_or(span.start, |first| first.span.start.min(span.start));
+        self.ignored_ranges.push((start, span.end));
+    }
+
+    /// Move the pragma of an arrow with type parameters, such as
+    /// `<T>(x: T) => x`.
+    ///
+    /// Babel attaches a pragma before `<` to the type parameters, which
+    /// istanbul does not visit, and a pragma before `(` to the arrow. The
+    /// default profile also ignores the arrow for a pragma before `<`. An
+    /// `async` arrow starts at its keyword and needs no move.
+    fn generic_arrow(&mut self, arrow: &ArrowFunctionExpression) {
+        if arrow.r#async || arrow.type_parameters.is_none() {
+            return;
+        }
+        if self.has_next(arrow.params.span.start) {
+            self.arrow_owned.insert(arrow.span.start);
+        }
+        if !self.istanbul_compat {
+            return;
+        }
+        if self.parents.last().is_some_and(|&(start, _)| start == arrow.span.start) {
+            // The pragma belongs to the parent, such as an expression
+            // statement, and stays there.
+            self.wrapper_owned.insert(arrow.span.start);
+        } else {
+            remove_next(self.ignores, arrow.span.start);
+        }
+    }
+
+    /// Remove the pragma of each named function or class that a declaration in
+    /// `statements` assigns.
+    ///
+    /// Istanbul puts the counter of such an initializer before the declaration
+    /// only when the parent is a program, a block or an export. In any other
+    /// statement list it wraps the initializer with `replaceWith`, which moves
+    /// the pragma to the wrapper. This crate always keeps the initializer in
+    /// place, so that the function keeps its name.
+    fn remove_initializer_pragmas(&mut self, statements: &[Statement]) {
+        for statement in statements {
+            if let Statement::VariableDeclaration(declaration) = statement {
+                self.remove_declaration_pragmas(declaration);
+            }
+        }
+    }
+
+    fn remove_declaration_pragmas(&mut self, declaration: &VariableDeclaration) {
+        for init in declaration.declarations.iter().filter_map(|decl| decl.init.as_ref()) {
+            remove_value_pragma(self.ignores, init);
+        }
+    }
+
+    /// Apply the attachment rules of Babel and istanbul that differ from the
+    /// start offset of the node in Oxc.
+    fn relocate(&mut self, kind: &AstKind) {
+        match kind {
+            AstKind::ExportDeclaration(export) => {
+                if let Declaration::ClassDeclaration(class) = &export.declaration {
+                    self.export_decorated_class(export.span.start, class);
+                }
+            }
+            AstKind::ExportDefaultDeclaration(export) => {
+                if let ExportDefaultDeclarationKind::ClassDeclaration(class) = &export.declaration {
+                    self.export_decorated_class(export.span.start, class);
+                }
+            }
+            AstKind::Class(class) if class.is_declaration() => {
+                if self.has_next(class.span.start) {
+                    self.ignore_decorated(class.span, &class.decorators);
+                }
+                // Istanbul wraps the superclass of a class declaration with
+                // `replaceWith`, unless it is an identifier.
+                if self.istanbul_compat
+                    && let Some(heritage) = &class.heritage
+                    && !matches!(
+                        heritage.expression.without_parentheses(),
+                        Expression::Identifier(_)
+                    )
+                {
+                    remove_value_pragma(self.ignores, &heritage.expression);
+                }
+            }
+            AstKind::MethodDefinition(method)
+                if !method.key.is_private_identifier() && self.has_next(method.span.start) =>
+            {
+                self.ignore_decorated(method.span, &method.decorators);
+            }
+            AstKind::PropertyDefinition(property) if self.has_next(property.span.start) => {
+                self.ignore_decorated(property.span, &property.decorators);
+            }
+            AstKind::ArrowFunctionExpression(arrow) => self.generic_arrow(arrow),
+            _ if !self.istanbul_compat => {}
+            AstKind::SwitchCase(case) => self.remove_initializer_pragmas(&case.consequent),
+            AstKind::StaticBlock(block) => self.remove_initializer_pragmas(&block.body),
+            AstKind::TSModuleBlock(block) => self.remove_initializer_pragmas(&block.body),
+            AstKind::LabeledStatement(labeled) => {
+                self.remove_initializer_pragmas(std::slice::from_ref(&labeled.body));
+            }
+            _ => {}
         }
     }
 }
@@ -354,6 +557,7 @@ impl<'a> Visit<'a> for PragmaOwners<'_> {
     fn enter_node(&mut self, kind: AstKind<'a>) {
         let start = kind.span().start;
         let is_paren = matches!(kind, AstKind::ParenthesizedExpression(_));
+        self.relocate(&kind);
         // The walk enters an outer node before the nodes in it, so the first
         // node entered at a key is the outermost one.
         if !is_paren

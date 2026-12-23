@@ -12,7 +12,7 @@ use super::pragma::IgnoreType;
 use super::counters::{CounterKind, build_counter_stmt, dummy_expr, prepend_counter};
 use super::coverage_map::is_synthetic_span;
 use super::hooks::TransformHooks;
-use super::ignore::{consume_value_pragma, method_ignored_by_pragma};
+use super::ignore::method_ignored_by_pragma;
 use super::names::{callback_argument_name, method_label, property_key_to_name};
 use super::{CoverageState, CoverageTransform};
 
@@ -272,7 +272,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
         let name = property_key_to_name(&method.key);
-        if name.as_ref().is_some_and(|name| self.options.ignore_class_methods.contains(name)) {
+        if self.ignores_method_name(&method.key, name.as_deref()) {
             if let Some(ignored) = self.ignored_prop_stack.last_mut() {
                 *ignored = true;
             }
@@ -286,6 +286,24 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             label,
             &method.value,
         );
+    }
+
+    /// Whether `ignore_class_methods` has the method with this key.
+    ///
+    /// Istanbul compares the `name` of the key node, also of a computed key. A
+    /// string, number or template key has no such name. The default profile
+    /// compares the static name of the key.
+    fn ignores_method_name(&self, key: &PropertyKey<'arena>, static_name: Option<&str>) -> bool {
+        let name = if self.options.istanbul_compat {
+            match (key, key.as_expression().map(Expression::without_parentheses)) {
+                (PropertyKey::StaticIdentifier(id), _) => Some(id.name.as_str()),
+                (_, Some(Expression::Identifier(id))) => Some(id.name.as_str()),
+                _ => None,
+            }
+        } else {
+            static_name
+        };
+        name.is_some_and(|name| self.options.ignore_class_methods.iter().any(|it| it == name))
     }
 
     /// The `decl` of a method or a method-like object property.
@@ -327,7 +345,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let Some(value) = prop.value.as_mut() else { return };
         // Istanbul wraps the value with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the value is lost.
-        consume_value_pragma(value, &mut ctx.state.pragmas);
+        ctx.state.pragmas.consume_value(value);
         let span = value.without_parentheses().span();
         if is_synthetic_span(span) {
             return;
