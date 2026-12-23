@@ -231,15 +231,24 @@ fn get_mapping_location(loc: &Location, ctx: &mut RemapContext<'_>) -> Option<Ma
             loc.end.line - 1,
             loc.end.column,
             Bias::LeastUpperBound,
-        )?;
-        end_line = lub.line;
+        );
         // get-mapping.js does `end.column -= 1` unconditionally; when LUB lands on
         // column 0 it yields a JS `-1`, which cannot round-trip through a `u32`
         // and is an invalid Istanbul position anyway, so it saturates to 0. The
         // sub-case needs the degenerate guard to fire and the recomputed LUB to
         // sit at column 0 on the same generated line; istanbul itself marks the
         // branch "edge case too hard to test for".
-        end_col = lub.column.saturating_sub(1);
+        //
+        // With no segment after the end, get-mapping.js keeps the entry with an
+        // end of `{ line: null, column: -1 }`. An empty span at the start is the
+        // valid form of that. The end of the line is not usable here: another
+        // entry with the same start can end there, and the remap would add the
+        // counts of the two entries.
+        (end_line, end_col) = if let Some(lub) = lub {
+            (lub.line, lub.column.saturating_sub(1))
+        } else {
+            (start.line, start.column)
+        };
     }
 
     Some(MappedLocation {
