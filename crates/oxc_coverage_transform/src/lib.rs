@@ -63,6 +63,11 @@
 //!
 //! The version is `0.x`, and the API has no stability promise. The API takes
 //! and returns Oxc types, so the host must use the same Oxc minor version.
+//!
+//! The option, input and record structs are `#[non_exhaustive]`, so a new
+//! field does not break a host. [`BranchKind`] and [`IgnoreType`] are
+//! exhaustive, so a new variant gives a compiler error at each `match` of a
+//! host that must handle it.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::collections::BTreeMap;
@@ -147,7 +152,15 @@ pub struct CoverageState {
 
 /// The transform semantics a host selects. Every field changes which counters
 /// the transform emits or how it names them. None of them is output policy.
+///
+/// ```
+/// use oxc_coverage_transform::TransformOptions;
+///
+/// let options = TransformOptions::default().with_report_logic(true);
+/// assert!(options.report_logic);
+/// ```
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct TransformOptions {
     /// When true, wrap each logical operand in the truthy-value helper too.
     /// The coverage data then needs the map `bT`: see
@@ -177,7 +190,73 @@ pub struct TransformOptions {
     pub record_arm_bodies: bool,
 }
 
+impl TransformOptions {
+    /// Set [`TransformOptions::report_logic`].
+    #[must_use]
+    pub const fn with_report_logic(mut self, report_logic: bool) -> Self {
+        self.report_logic = report_logic;
+        self
+    }
+
+    /// Set [`TransformOptions::track_optional_chain`].
+    #[must_use]
+    pub const fn with_track_optional_chain(mut self, track_optional_chain: bool) -> Self {
+        self.track_optional_chain = track_optional_chain;
+        self
+    }
+
+    /// Set [`TransformOptions::track_logical_assignment`].
+    #[must_use]
+    pub const fn with_track_logical_assignment(mut self, track_logical_assignment: bool) -> Self {
+        self.track_logical_assignment = track_logical_assignment;
+        self
+    }
+
+    /// Set [`TransformOptions::istanbul_compat`].
+    #[must_use]
+    pub const fn with_istanbul_compat(mut self, istanbul_compat: bool) -> Self {
+        self.istanbul_compat = istanbul_compat;
+        self
+    }
+
+    /// Set [`TransformOptions::ignore_class_methods`].
+    #[must_use]
+    pub fn with_ignore_class_methods(mut self, ignore_class_methods: Vec<String>) -> Self {
+        self.ignore_class_methods = ignore_class_methods;
+        self
+    }
+
+    /// Set [`TransformOptions::name_callback_arguments`].
+    #[must_use]
+    pub const fn with_name_callback_arguments(mut self, name_callback_arguments: bool) -> Self {
+        self.name_callback_arguments = name_callback_arguments;
+        self
+    }
+
+    /// Set [`TransformOptions::if_consequent_location`].
+    #[must_use]
+    pub const fn with_if_consequent_location(mut self, if_consequent_location: bool) -> Self {
+        self.if_consequent_location = if_consequent_location;
+        self
+    }
+
+    /// Set [`TransformOptions::record_private_methods`].
+    #[must_use]
+    pub const fn with_record_private_methods(mut self, record_private_methods: bool) -> Self {
+        self.record_private_methods = record_private_methods;
+        self
+    }
+
+    /// Set [`TransformOptions::record_arm_bodies`].
+    #[must_use]
+    pub const fn with_record_arm_bodies(mut self, record_arm_bodies: bool) -> Self {
+        self.record_arm_bodies = record_arm_bodies;
+        self
+    }
+}
+
 /// The program-specific inputs to [`instrument_counters`].
+#[non_exhaustive]
 pub struct TransformInput<'i> {
     /// The pragmas of the program, from [`PragmaMap::from_program`].
     pub pragmas: PragmaMap,
@@ -190,7 +269,35 @@ pub struct TransformInput<'i> {
     pub options: TransformOptions,
 }
 
+impl<'i> TransformInput<'i> {
+    /// Inputs with the default options and with no arrow that the host wrapped.
+    #[must_use]
+    pub fn new(pragmas: PragmaMap, bindings: &'i CoverageBindings) -> Self {
+        Self {
+            pragmas,
+            pre_expanded_arrows: PreExpandedArrows::default(),
+            bindings,
+            options: TransformOptions::default(),
+        }
+    }
+
+    /// Set [`TransformInput::options`].
+    #[must_use]
+    pub fn with_options(mut self, options: TransformOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Set [`TransformInput::pre_expanded_arrows`].
+    #[must_use]
+    pub fn with_pre_expanded_arrows(mut self, pre_expanded_arrows: PreExpandedArrows) -> Self {
+        self.pre_expanded_arrows = pre_expanded_arrows;
+        self
+    }
+}
+
 /// What [`instrument_counters`] returns.
+#[non_exhaustive]
 pub struct TransformOutput<'a, H> {
     /// The scoping of the mutated program. Every generated scope, symbol and
     /// reference is registered. The symbols of the generated root bindings

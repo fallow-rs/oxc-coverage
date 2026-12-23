@@ -9,6 +9,7 @@ use oxc_span::Span;
 
 /// One function counter, at the index of its counter id.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FunctionRecord {
     /// The declared name, the inferred name, or `(anonymous_N)`.
     pub name: String,
@@ -37,6 +38,7 @@ pub enum BranchKind {
 
 /// One branch counter, at the index of its counter id.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BranchRecord {
     /// The syntax that produced the branch.
     pub kind: BranchKind,
@@ -51,6 +53,7 @@ pub struct BranchRecord {
 
 /// The coverage records of one program, in counter id order.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct CoverageMetadata {
     /// One span per statement counter.
     pub statements: Vec<Span>,
@@ -76,6 +79,7 @@ pub struct CoverageMetadata {
 
 /// A coverage pragma comment that the transform found but did not apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UnhandledPragma {
     /// The comment text, without the comment delimiters.
     pub comment: String,

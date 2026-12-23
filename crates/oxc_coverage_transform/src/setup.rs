@@ -61,6 +61,7 @@ use super::json_literal::json_expression;
 
 /// The values the coverage setup embeds.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct SetupInputs<'i> {
     /// The key of the file in the global coverage object.
     pub path: &'i str,
@@ -71,6 +72,19 @@ pub struct SetupInputs<'i> {
     pub coverage_variable: &'i str,
     /// The initial coverage object of the file.
     pub coverage_json: CoverageJson<'i>,
+}
+
+impl<'i> SetupInputs<'i> {
+    /// The values for one file, in the order of the fields.
+    #[must_use]
+    pub const fn new(
+        path: &'i str,
+        hash: &'i str,
+        coverage_variable: &'i str,
+        coverage_json: CoverageJson<'i>,
+    ) -> Self {
+        Self { path, hash, coverage_variable, coverage_json }
+    }
 }
 
 /// The initial coverage object of a file as JSON text, and what the host knows

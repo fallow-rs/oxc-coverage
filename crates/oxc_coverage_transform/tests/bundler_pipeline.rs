@@ -12,9 +12,8 @@ use std::process::Command;
 use oxc_allocator::Allocator;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_coverage_transform::{
-    CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap, PreExpandedArrows, SetupInputs,
-    TransformInput, TransformOptions, TransformOutput, djb31_hex, insert_coverage_setup,
-    instrument_counters,
+    CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap, SetupInputs, TransformInput,
+    TransformOutput, djb31_hex, insert_coverage_setup, instrument_counters,
 };
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
@@ -91,16 +90,11 @@ fn build<'a>(allocator: &'a Allocator, source: &'a str) -> Output {
         (lowered.scoping, None)
     } else {
         let bindings = CoverageBindings::resolve(path, &lowered.scoping, &[]);
-        let TransformOutput { mut scoping, metadata, setup, hooks: () } = instrument_counters(
+        let TransformOutput { mut scoping, metadata, setup, .. } = instrument_counters(
             allocator,
             &mut parsed.program,
             lowered.scoping,
-            TransformInput {
-                pragmas,
-                pre_expanded_arrows: PreExpandedArrows::default(),
-                bindings: &bindings,
-                options: TransformOptions::default(),
-            },
+            TransformInput::new(pragmas, &bindings),
             (),
         );
         let coverage_json = counters_json(path, &metadata);
@@ -109,12 +103,12 @@ fn build<'a>(allocator: &'a Allocator, source: &'a str) -> Output {
             &mut parsed.program,
             &mut scoping,
             &setup,
-            &SetupInputs {
+            &SetupInputs::new(
                 path,
-                hash: &djb31_hex(&coverage_json),
-                coverage_variable: "__coverage__",
-                coverage_json: CoverageJson::new(&coverage_json),
-            },
+                &djb31_hex(&coverage_json),
+                "__coverage__",
+                CoverageJson::new(&coverage_json),
+            ),
         );
         (scoping, Some(metadata))
     };

@@ -6,8 +6,8 @@ use oxc_ast::ast::{Expression, Program, Statement};
 use oxc_codegen::Codegen;
 use oxc_coverage_transform::{
     Admission, BranchKind, CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap,
-    PreExpandedArrows, SetupInputs, TransformHooks, TransformInput, TransformOptions,
-    TransformOutput, insert_coverage_setup, instrument_counters,
+    SetupInputs, TransformHooks, TransformInput, TransformOptions, TransformOutput,
+    insert_coverage_setup, instrument_counters,
 };
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
@@ -46,16 +46,11 @@ fn run_rewritten<'a, H: TransformHooks<'a>>(
     let (pragmas, unhandled) = PragmaMap::from_program(&parsed.program, source, false);
     assert_eq!(unhandled, [], "the source has no coverage pragma");
     let bindings = CoverageBindings::resolve("host.js", &scoping, &[]);
-    let TransformOutput { mut scoping, metadata, setup, hooks } = instrument_counters(
+    let TransformOutput { mut scoping, metadata, setup, hooks, .. } = instrument_counters(
         allocator,
         &mut parsed.program,
         scoping,
-        TransformInput {
-            pragmas,
-            pre_expanded_arrows: PreExpandedArrows::default(),
-            bindings: &bindings,
-            options,
-        },
+        TransformInput::new(pragmas, &bindings).with_options(options),
         hooks,
     );
     let inserted = insert_coverage_setup(
@@ -63,12 +58,7 @@ fn run_rewritten<'a, H: TransformHooks<'a>>(
         &mut parsed.program,
         &mut scoping,
         &setup,
-        &SetupInputs {
-            path: "host.js",
-            hash: "h1",
-            coverage_variable: "__coverage__",
-            coverage_json: CoverageJson::new(coverage_json),
-        },
+        &SetupInputs::new("host.js", "h1", "__coverage__", CoverageJson::new(coverage_json)),
     );
     assert!(inserted >= 2, "the setup has the coverage function and its first call");
     let code = Codegen::new().with_scoping(Some(scoping)).build(&parsed.program).code;
@@ -184,11 +174,8 @@ fn a_body_with_the_start_of_its_statement_does_not_take_the_counter() {
 #[test]
 fn setup_declares_only_the_helpers_the_program_calls() {
     let allocator = Allocator::default();
-    let options = TransformOptions {
-        report_logic: true,
-        track_optional_chain: true,
-        ..TransformOptions::default()
-    };
+    let options =
+        TransformOptions::default().with_report_logic(true).with_track_optional_chain(true);
     let with_chain = run(&allocator, "x = a?.b || c;", options.clone(), "{}", ());
     let name = &with_chain.coverage_function;
     assert!(with_chain.code.contains(&format!("function {name}_bt(val, id, idx)")));
