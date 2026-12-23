@@ -23,17 +23,20 @@ fn to_offset(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
 
-/// Type of coverage ignore directive.
+/// What a coverage ignore hint skips. [`PragmaMap::get`] and
+/// [`PragmaMap::get_for_node`] return it.
+///
+/// The tool name in a hint is `istanbul`, `v8` or `c8`. The strict Istanbul
+/// profile reads `istanbul` only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IgnoreType {
-    /// `/* istanbul ignore next */` or `/* v8 ignore next */`
-    /// Skip the next node (statement, function, class, etc.)
+    /// Skip the next node, such as a statement, a function or a class:
+    /// `/* istanbul ignore next */`. Each node between an `ignore start` and
+    /// an `ignore stop` hint also has this type.
     Next,
-    /// `/* istanbul ignore if */`
-    /// Skip the if branch of an if statement.
+    /// Skip the consequent of an `if` statement: `/* istanbul ignore if */`.
     If,
-    /// `/* istanbul ignore else */`
-    /// Skip the else branch of an if statement.
+    /// Skip the alternate of an `if` statement: `/* istanbul ignore else */`.
     Else,
 }
 

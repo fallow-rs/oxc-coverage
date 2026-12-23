@@ -69,7 +69,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
 /// stays anonymous. Only the callee is read: the argument-position ancestor
 /// exposes no sibling arguments, so a leading string literal (route path, test
 /// name) is not reachable from here.
-pub(super) fn callback_argument_name(ctx: &TraverseCtx<'_, CoverageState>) -> Option<String> {
+pub fn callback_argument_name(ctx: &TraverseCtx<'_, CoverageState>) -> Option<String> {
     use oxc_traverse::Ancestor;
     // Oxc keeps `ParenthesizedExpression` as a real node, so `foo((cb))` nests
     // the callback inside a paren whose parent is the arguments position. Any
@@ -111,7 +111,7 @@ fn callee_name(callee: &Expression<'_>) -> Option<String> {
 /// (`[Symbol.iterator]`, `['m' + 1]`) yields `None`, which falls back to the
 /// `(anonymous_N)` placeholder as istanbul-lib-instrument does for non-static
 /// keys.
-pub(super) fn property_key_to_name(key: &PropertyKey<'_>) -> Option<String> {
+pub fn property_key_to_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
         PropertyKey::PrivateIdentifier(id) => Some(format!("#{}", id.name)),
@@ -133,7 +133,7 @@ pub(super) fn property_key_to_name(key: &PropertyKey<'_>) -> Option<String> {
 /// `o.foo = function () {}`, `o['bar'] = () => {}` and `x = () => {}` carry the
 /// target name into the function, as JavaScript NamedEvaluation does for a
 /// plain identifier. A compound or logical operator gives no name.
-pub(super) fn assignment_target_name(expr: &AssignmentExpression<'_>) -> Option<String> {
+pub fn assignment_target_name(expr: &AssignmentExpression<'_>) -> Option<String> {
     use oxc_syntax::operator::AssignmentOperator;
 
     if !matches!(expr.operator, AssignmentOperator::Assign) {
@@ -152,14 +152,14 @@ pub(super) fn assignment_target_name(expr: &AssignmentExpression<'_>) -> Option<
 
 /// The binding name of a simple assignment target, for a destructuring default
 /// such as `[a = () => 1] = []`.
-pub(super) fn simple_target_name(target: &AssignmentTarget<'_>) -> Option<String> {
+pub fn simple_target_name(target: &AssignmentTarget<'_>) -> Option<String> {
     match target {
         AssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.to_string()),
         _ => None,
     }
 }
 
-pub(super) fn method_label(kind: MethodDefinitionKind, name: String) -> String {
+pub fn method_label(kind: MethodDefinitionKind, name: String) -> String {
     match kind {
         MethodDefinitionKind::Get => format!("get {name}"),
         MethodDefinitionKind::Set => format!("set {name}"),

@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 
 use oxc_ast::ast::{ArrowFunctionExpression, FunctionBody};
 use oxc_coverage_source_maps::PositionRemapper;
+use oxc_coverage_transform::{
+    Admission, BranchKind, CoverageMetadata, CoverageState, FunctionRecord, TransformHooks,
+};
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position};
 use oxc_span::Span;
 use oxc_traverse::TraverseCtx;
 
 use crate::coverage_builder::{build_file_coverage, keyed_by_id};
-use crate::kernel::{
-    Admission, BranchKind, CoverageMetadata, CoverageState, FunctionRecord, TransformHooks,
-};
 use crate::source_text::LineIndex;
 use crate::wall_time::WallTimePass;
 

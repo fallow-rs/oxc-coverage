@@ -1,17 +1,18 @@
 [package]
 name = "oxc_coverage_transform"
-version = "0.0.0"
+version = "0.1.0"
 authors.workspace = true
 categories.workspace = true
 edition.workspace = true
 homepage.workspace = true
+include = ["/README.md", "/src"]
 keywords.workspace = true
 license.workspace = true
-publish = false
+publish = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Dependency boundary of the Oxc coverage transform kernel in oxc_coverage_instrument"
+description = "Istanbul-compatible coverage counters as an Oxc AST pass, for bundlers and test runners that own the parser and the printer"
 
 [lints]
 workspace = true
@@ -27,20 +28,6 @@ oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
 oxc_syntax = { workspace = true }
 oxc_traverse = { workspace = true }
-
-# cargo-shear reads only the files in this package directory. The kernel
-# sources are in `oxc_coverage_instrument`, so cargo-shear cannot see their
-# imports. The `dependency_policy` test checks that the kernel uses each crate.
-[package.metadata.cargo-shear]
-ignored = [
-  "oxc_allocator",
-  "oxc_ast",
-  "oxc_ast_visit",
-  "oxc_semantic",
-  "oxc_span",
-  "oxc_syntax",
-  "oxc_traverse",
-]
 
 [dev-dependencies]
 criterion2 = { workspace = true }

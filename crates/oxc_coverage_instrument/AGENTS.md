@@ -4,6 +4,20 @@ The crate README covers the public API and the documented divergences from
 `istanbul-lib-instrument`. This file covers how to test a change to that
 behavior.
 
+## Kernel and adapter
+
+The transform is in `crates/oxc_coverage_transform`. This crate is the adapter:
+the parse, the TypeScript strip, the Istanbul coverage map, the source maps, the
+printer, and the Fallow extensions.
+
+- Change the kernel for counter placement, ids, function names, ignore hints, or
+  the coverage setup. The kernel returns byte spans and has no Istanbul type.
+- Change `src/adapter.rs` for the conversion of the kernel records and for the
+  `TransformHooks` implementation.
+
+A kernel change needs the tests of both crates. The conformance suite and the
+snapshots of this crate cover the output of the kernel.
+
 ## Running the tests
 
 Every integration test compiles into one binary, `tests/instrument/main.rs`,
@@ -11,6 +25,12 @@ which declares its sibling modules. Run the whole crate with:
 
 ```sh
 cargo test -p oxc_coverage_instrument
+```
+
+The kernel has unit tests, a README example, and the host contract tests:
+
+```sh
+cargo test -p oxc_coverage_transform
 ```
 
 Scope to one module or one test with a filter passed to that binary:

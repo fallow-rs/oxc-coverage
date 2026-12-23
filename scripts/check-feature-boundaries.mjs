@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// Proves the boundary between core coverage and the optional extensions.
+// Proves the boundary between core coverage and the optional extensions, and
+// the dependency set of the transform kernel.
 //
-// Two checks run. The dependency check reads `cargo tree` for each feature set
-// and fails when a build reaches a crate that belongs to the other side. It
-// follows normal and build dependencies, because a build script also compiles
-// its dependencies. The binary check builds one example for each feature set
-// and searches the executable for extension text. Each extension build is a
-// control: it must contain its own text, so a search that finds nothing in
-// another build is a real result.
+// Three checks run. The manifest check compares the dependencies of the
+// transform kernel with an exact list. The dependency check reads `cargo tree`
+// for each feature set and fails when a build reaches a crate that belongs to
+// the other side. It follows normal and build dependencies, because a build
+// script also compiles its dependencies. The binary check builds one example
+// for each feature set and searches the executable for extension text. Each
+// extension build is a control: it must contain its own text, so a search that
+// finds nothing in another build is a real result.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
@@ -28,9 +30,46 @@ const SOURCE_MAP_CRATES = ['oxc_coverage_source_maps', 'url'];
 /** The reporter crates. The instrumenter must not reach them. */
 const REPORTER_CRATES = ['oxc_coverage_report', 'oxc_coverage_reports'];
 /** The instrumenter and its parser. The reporters must not reach them. */
-const INSTRUMENTER_CRATES = ['oxc_coverage_instrument', 'oxc_parser', 'oxc_codegen'];
+const INSTRUMENTER_CRATES = [
+  'oxc_coverage_instrument',
+  'oxc_coverage_transform',
+  'oxc_parser',
+  'oxc_codegen',
+];
+/** The dependencies in the manifest of the transform kernel, and no other. */
+export const KERNEL_DEPENDENCIES = [
+  'oxc_allocator',
+  'oxc_ast',
+  'oxc_ast_visit',
+  'oxc_semantic',
+  'oxc_span',
+  'oxc_syntax',
+  'oxc_traverse',
+];
+/** Crates for the work that a host of the kernel does. */
+const KERNEL_HOST_CRATES = [
+  'oxc_parser',
+  'oxc_codegen',
+  'oxc_transformer',
+  'oxc_sourcemap',
+  'serde_json',
+  'srcmap-remapping',
+  'srcmap-sourcemap',
+  'oxc_coverage_instrument',
+  'oxc_coverage_source_maps',
+  'oxc_coverage_types',
+  'oxc_coverage_v8',
+];
 
 export const DEPENDENCY_RULES = [
+  {
+    // `serde` is not in this list, because `oxc_index` depends on it. The
+    // manifest check rejects a direct dependency on `serde`.
+    name: 'transform kernel',
+    cargoArgs: ['-p', 'oxc_coverage_transform'],
+    required: ['oxc_traverse'],
+    forbidden: [...KERNEL_HOST_CRATES, ...FALLOW_CRATES, ...HTML_CRATES, ...REPORTER_CRATES],
+  },
   {
     name: 'core instrumenter',
     cargoArgs: ['-p', 'oxc_coverage_instrument'],
@@ -170,6 +209,38 @@ export function parseCrateNames(output) {
   return names;
 }
 
+/**
+ * Read the dependencies in the manifest of one crate from `cargo metadata`
+ * output. The result contains optional, target-specific and build
+ * dependencies. It does not contain development dependencies.
+ *
+ * @param {string} output
+ * @param {string} crate
+ * @returns {Set<string>}
+ */
+export function parseManifestDependencies(output, crate) {
+  const found = JSON.parse(output).packages.find((candidate) => candidate.name === crate);
+  if (!found) {
+    throw new Error(`cargo metadata has no package '${crate}'`);
+  }
+  return new Set(found.dependencies.filter(({ kind }) => kind !== 'dev').map(({ name }) => name));
+}
+
+/**
+ * Compare the dependencies of the transform kernel with the exact list.
+ *
+ * @param {Set<string>} names
+ * @returns {string[]} one message for each violation
+ */
+export function kernelManifestViolations(names) {
+  const rule = {
+    name: 'transform kernel manifest',
+    required: KERNEL_DEPENDENCIES,
+    forbidden: [...names].filter((name) => !KERNEL_DEPENDENCIES.includes(name)),
+  };
+  return violations(rule, (name) => names.has(name));
+}
+
 function cargo(args) {
   return execFileSync('cargo', args, {
     cwd: ROOT,
@@ -196,6 +267,13 @@ function dependencyViolations(rule) {
   const names = parseCrateNames(output);
   console.log(`[feature-boundaries] ${rule.name}: ${names.size} crates`);
   return violations(rule, (name) => names.has(name));
+}
+
+function manifestViolations() {
+  const output = cargo(['metadata', '--locked', '--no-deps', '--format-version', '1']);
+  const names = parseManifestDependencies(output, 'oxc_coverage_transform');
+  console.log(`[feature-boundaries] transform kernel manifest: ${names.size} dependencies`);
+  return kernelManifestViolations(names);
 }
 
 function buildExample(features) {
@@ -238,7 +316,7 @@ function binaryResult(rule) {
 }
 
 function main() {
-  const messages = DEPENDENCY_RULES.flatMap(dependencyViolations);
+  const messages = [...manifestViolations(), ...DEPENDENCY_RULES.flatMap(dependencyViolations)];
 
   const [core, ...extended] = BINARY_RULES.map((rule) => ({ rule, ...binaryResult(rule) }));
   messages.push(...core.messages);

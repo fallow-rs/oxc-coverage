@@ -66,6 +66,11 @@ pub struct CoverageMetadata {
     /// The ids of the branches that also have a truthy-value counter. Empty
     /// unless [`TransformOptions::report_logic`](super::TransformOptions::report_logic)
     /// is set.
+    ///
+    /// The helper of the setup runs `++cov_fn().bT[id][arm]`. For each id in
+    /// this list, the coverage data of the host needs a `bT[id]` array with
+    /// one zero for each arm of `branches[id]`. Without it, the instrumented
+    /// program throws a `TypeError` when the helper counts a value.
     pub logical_branch_ids: Vec<usize>,
 }
 

@@ -80,7 +80,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
 /// Oxc keeps `ParenthesizedExpression` nodes that Babel strips, so matching
 /// istanbul-lib-instrument's chain flattening means looking through any
 /// wrapping parens before deciding an operand is an inner one.
-pub(super) fn is_parent_logical(ctx: &TraverseCtx<'_, CoverageState>) -> bool {
+pub fn is_parent_logical(ctx: &TraverseCtx<'_, CoverageState>) -> bool {
     use oxc_traverse::Ancestor;
     for a in ctx.ancestors() {
         match a {
@@ -94,7 +94,7 @@ pub(super) fn is_parent_logical(ctx: &TraverseCtx<'_, CoverageState>) -> bool {
     false
 }
 
-pub(super) fn logical_expression_ignored(
+pub fn logical_expression_ignored(
     expr: &LogicalExpression,
     ctx: &TraverseCtx<'_, CoverageState>,
     parent_ignored: bool,
@@ -108,10 +108,7 @@ pub(super) fn logical_expression_ignored(
 /// For `a && b || c`, returns spans of [a, b, c]. Also flattens through
 /// `ParenthesizedExpression` nodes so `a && (b || c)` is treated as one
 /// three-leaf chain, matching istanbul-lib-instrument.
-pub(super) fn collect_logical_leaf_spans(
-    expr: &LogicalExpression,
-    pragmas: &PragmaMap,
-) -> Vec<Span> {
+pub fn collect_logical_leaf_spans(expr: &LogicalExpression, pragmas: &PragmaMap) -> Vec<Span> {
     let mut spans = Vec::new();
     collect_logical_leaves_inner(&expr.left, pragmas, &mut spans);
     collect_logical_leaves_inner(&expr.right, pragmas, &mut spans);
@@ -136,7 +133,7 @@ fn collect_logical_leaves_inner(expr: &Expression, pragmas: &PragmaMap, spans: &
 
 /// Walk state for wrapping the leaves of one logical-expression chain: the
 /// slot identity every leaf shares, plus the arm index the walk is up to.
-pub(super) struct LogicalWrapState<'a> {
+pub struct LogicalWrapState<'a> {
     cov_fn: Binding<'a>,
     /// The truthy-value helper, present when `report_logic` is set.
     truthy_helper: Option<Binding<'a>>,
@@ -190,7 +187,7 @@ fn wrap_logical_leaf<'a>(
 /// Recursively wrap each leaf operand in a chained logical expression with
 /// its branch counter: `(cov.b[id][pathIdx]++, operand)`. Looks through
 /// `ParenthesizedExpression` so `a && (b || c)` wraps all three leaves.
-pub(super) fn wrap_logical_leaves<'a>(
+pub fn wrap_logical_leaves<'a>(
     expr: &mut LogicalExpression<'a>,
     state: &mut LogicalWrapState<'a>,
     ctx: &mut TraverseCtx<'a, CoverageState>,

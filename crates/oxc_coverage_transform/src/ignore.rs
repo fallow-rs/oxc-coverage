@@ -56,7 +56,7 @@ impl<'a, H: TransformHooks<'a>> CoverageTransform<'a, H> {
 /// where the pragma anchors on the property's key, not on the
 /// AssignmentPattern itself. Only the default profile reads this pragma:
 /// Babel attaches it to the property, which istanbul does not visit.
-pub(super) fn enclosing_destructure_property_pragma(ctx: &TraverseCtx<'_, CoverageState>) -> bool {
+pub fn enclosing_destructure_property_pragma(ctx: &TraverseCtx<'_, CoverageState>) -> bool {
     use oxc_traverse::Ancestor;
     for a in ctx.ancestors() {
         match a {
@@ -76,7 +76,7 @@ pub(super) fn enclosing_destructure_property_pragma(ctx: &TraverseCtx<'_, Covera
 /// Remove the `ignore next` pragma of a value that istanbul wraps in a counter
 /// with `replaceWith`. Babel drops parentheses, so the pragma can be keyed at
 /// any parenthesis around the value or at the value itself.
-pub(super) fn consume_value_pragma(value: &Expression, pragmas: &mut PragmaMap) {
+pub fn consume_value_pragma(value: &Expression, pragmas: &mut PragmaMap) {
     let mut expr = value;
     while let Expression::ParenthesizedExpression(paren) = expr {
         pragmas.consume_next(paren.span.start);
@@ -88,11 +88,7 @@ pub(super) fn consume_value_pragma(value: &Expression, pragmas: &mut PragmaMap) 
 /// Under `istanbul_compat`, only a pragma before the `case` keyword ignores
 /// the case. Babel attaches a pragma after `case x:` to the first consequent
 /// statement. The default profile also ignores the case for that pragma.
-pub(super) fn is_ignored_case(
-    case: &SwitchCase,
-    pragmas: &PragmaMap,
-    istanbul_compat: bool,
-) -> bool {
+pub fn is_ignored_case(case: &SwitchCase, pragmas: &PragmaMap, istanbul_compat: bool) -> bool {
     pragmas.get(case.span.start) == Some(IgnoreType::Next)
         || (!istanbul_compat
             && case
@@ -101,17 +97,13 @@ pub(super) fn is_ignored_case(
                 .is_some_and(|stmt| pragmas.get(stmt.span().start) == Some(IgnoreType::Next)))
 }
 
-pub(super) fn jsx_attribute_ignored(
-    attr: &JSXAttribute,
-    pragmas: &PragmaMap,
-    skip_next: bool,
-) -> bool {
+pub fn jsx_attribute_ignored(attr: &JSXAttribute, pragmas: &PragmaMap, skip_next: bool) -> bool {
     pragmas.get(attr.span.start) == Some(IgnoreType::Next)
         || pragmas.get(attr.name.span().start) == Some(IgnoreType::Next)
         || skip_next
 }
 
-pub(super) fn jsx_spread_attribute_ignored(
+pub fn jsx_spread_attribute_ignored(
     attr: &JSXSpreadAttribute,
     pragmas: &PragmaMap,
     skip_next: bool,
@@ -121,7 +113,7 @@ pub(super) fn jsx_spread_attribute_ignored(
         || skip_next
 }
 
-pub(super) fn jsx_child_ignored(child: &JSXChild, pragmas: &PragmaMap, skip_next: bool) -> bool {
+pub fn jsx_child_ignored(child: &JSXChild, pragmas: &PragmaMap, skip_next: bool) -> bool {
     pragmas.get(child.span().start) == Some(IgnoreType::Next)
         || match child {
             JSXChild::ExpressionContainer(container) => {
@@ -139,7 +131,7 @@ pub(super) fn jsx_child_ignored(child: &JSXChild, pragmas: &PragmaMap, skip_next
 /// it. Babel attaches a pragma after a modifier or a decorator, or in a
 /// computed key, to the key, and istanbul does not visit the key. The default
 /// profile also reads a pragma at the key.
-pub(super) fn method_ignored_by_pragma(
+pub fn method_ignored_by_pragma(
     method: &MethodDefinition<'_>,
     pragmas: &PragmaMap,
     skip_next: bool,

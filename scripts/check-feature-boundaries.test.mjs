@@ -8,7 +8,10 @@ import assert from 'node:assert/strict';
 import {
   BINARY_RULES,
   DEPENDENCY_RULES,
+  KERNEL_DEPENDENCIES,
+  kernelManifestViolations,
   parseCrateNames,
+  parseManifestDependencies,
   violations,
 } from './check-feature-boundaries.mjs';
 
@@ -25,6 +28,37 @@ assert.deepEqual(
   [...parseCrateNames('oxc_coverage_types v0.4.2 (/repo/crates/oxc_coverage_types)\nserde v1.0.0\n\nserde v1.0.0 (*)\n')],
   ['oxc_coverage_types', 'serde'],
 );
+
+// The kernel must not reach the crates of its host. `serde` comes with an Oxc
+// crate, so only the manifest check rejects it.
+assert.deepEqual(violations(rule('transform kernel'), hasAny(['oxc_traverse', 'serde'])), []);
+assert.deepEqual(violations(rule('transform kernel'), hasAny(['oxc_traverse', 'oxc_parser'])), [
+  "transform kernel: found 'oxc_parser', which must be absent",
+]);
+
+// The manifest of the kernel lists the exact set. An eighth crate of any kind
+// that a consumer builds is a violation, and so is a missing crate.
+const manifest = (dependencies) =>
+  JSON.stringify({ packages: [{ name: 'oxc_coverage_transform', dependencies }] });
+const kernelMessages = (dependencies) =>
+  kernelManifestViolations(parseManifestDependencies(manifest(dependencies), 'oxc_coverage_transform'));
+const kernelDependencies = KERNEL_DEPENDENCIES.map((name) => ({ name, kind: null }));
+assert.equal(KERNEL_DEPENDENCIES.length, 7);
+assert.deepEqual(kernelMessages(kernelDependencies), []);
+assert.deepEqual(kernelMessages([...kernelDependencies, { name: 'oxc_parser', kind: 'dev' }]), []);
+for (const extra of [
+  { name: 'anyhow', kind: null },
+  { name: 'anyhow', kind: null, optional: true },
+  { name: 'anyhow', kind: 'build' },
+]) {
+  assert.deepEqual(kernelMessages([...kernelDependencies, extra]), [
+    "transform kernel manifest: found 'anyhow', which must be absent",
+  ]);
+}
+assert.deepEqual(kernelMessages(kernelDependencies.slice(1)), [
+  "transform kernel manifest: expected 'oxc_allocator', which is absent",
+]);
+assert.throws(() => parseManifestDependencies(manifest([]), 'oxc_coverage_absent'), /no package/);
 
 // A build that satisfies its rule gives no message.
 assert.deepEqual(violations(rule('core instrumenter'), hasAny(['oxc_parser', 'serde_json'])), []);
