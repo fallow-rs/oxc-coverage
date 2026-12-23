@@ -4,6 +4,7 @@
 mod common;
 
 use common::{cli, temp_path, write_temp};
+use oxc_coverage_instrument::{CompatProfile, InstrumentOptions, instrument};
 
 #[test]
 fn help_flag_prints_usage_and_exits_success() {
@@ -161,6 +162,52 @@ fn coverage_map_only_outputs_valid_json_with_expected_keys() {
         value["fnMap"]["0"]["name"], "add",
         "function name should be resolved from declaration"
     );
+}
+
+#[test]
+fn compat_flag_selects_the_istanbul_profile_and_rejects_other_names() {
+    let source = "const value = object?.nested ?? 1;";
+    let src = write_temp("compat.js", source);
+    let filename = src.to_str().unwrap();
+    let library = |compat| {
+        let options = InstrumentOptions::default().with_compat(compat);
+        instrument(source, filename, &options).unwrap().code
+    };
+    let strict = library(Some(CompatProfile::Istanbul));
+    assert_ne!(strict, library(None), "the two profiles must differ for this input");
+
+    let out = cli().arg(&src).args(["--compat", "istanbul"]).output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), strict);
+
+    let bad = cli().arg(&src).args(["--compat", "nope"]).output().unwrap();
+    assert_eq!(bad.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&bad.stderr),
+        "error: unknown compat profile 'nope'. Supported: istanbul\n"
+    );
+}
+
+#[test]
+fn strip_typescript_flag_removes_types_and_keeps_the_coverage_map() {
+    let src = write_temp(
+        "strip.ts",
+        "interface Point { x: number }\nexport const getX = (point: Point): number => point.x ?? 0;\n",
+    );
+    let run = |args: &[&str]| {
+        let out = cli().arg(&src).args(args).output().unwrap();
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let typed = run(&[]);
+    assert!(typed.contains("interface Point") && typed.contains("point: Point"), "got: {typed}");
+    let stripped = run(&["--strip-typescript"]);
+    assert!(!stripped.contains("interface"), "got: {stripped}");
+    assert!(!stripped.contains(": Point") && !stripped.contains(": number"), "got: {stripped}");
+
+    // A type has no coverage entry, and positions refer to the TypeScript input.
+    assert_eq!(run(&["--strip-typescript", "--coverage-map"]), run(&["--coverage-map"]));
 }
 
 #[test]

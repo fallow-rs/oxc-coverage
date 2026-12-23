@@ -8,6 +8,8 @@
 //!   `oxc-coverage-instrument FILE -o OUTPUT`        # instrument, write to file
 //!   `oxc-coverage-instrument FILE --coverage-map`   # print coverage map JSON
 //!   `oxc-coverage-instrument FILE --source-map`     # include source map
+//!   `oxc-coverage-instrument FILE --compat istanbul` # match istanbul-lib-instrument
+//!   `oxc-coverage-instrument FILE --strip-typescript` # remove TypeScript syntax
 //!   `oxc-coverage-instrument --coverage-map -- FILE` # FILE can start with `-`
 //!
 //! Report (consumes a `coverage-final.json`):
@@ -30,7 +32,9 @@ use std::{
     process::ExitCode,
 };
 
-use oxc_coverage_instrument::{InstrumentOptions, InstrumentResult, WallTimeOptions, instrument};
+use oxc_coverage_instrument::{
+    CompatProfile, InstrumentOptions, InstrumentResult, WallTimeOptions, instrument,
+};
 use oxc_coverage_reports::{
     CoverageMap, Format, ReportNode,
     html::{self, HtmlOptions, WallTimeStore},
@@ -41,6 +45,10 @@ use oxc_coverage_types::parse_coverage_map_validated;
 /// Name of the global the instrumented code writes into when
 /// `--coverage-variable` is absent.
 const DEFAULT_COVERAGE_VARIABLE: &str = "__coverage__";
+
+/// Each value of `--compat` with the profile that it selects. The usage text and
+/// the error for an unknown value take the names from this table.
+const COMPAT_PROFILES: &[(&str, CompatProfile)] = &[("istanbul", CompatProfile::Istanbul)];
 
 /// `--threshold` default: percentage at or above which html cells render green.
 const DEFAULT_GREEN_THRESHOLD: f64 = 80.0;
@@ -62,6 +70,8 @@ struct InstrumentFlags {
     coverage_map_only: bool,
     source_map: bool,
     coverage_variable: String,
+    compat: Option<CompatProfile>,
+    strip_typescript: bool,
     wall_time: Option<WallTimeOptions>,
 }
 
@@ -72,6 +82,8 @@ impl InstrumentFlags {
             coverage_map_only: false,
             source_map: false,
             coverage_variable: DEFAULT_COVERAGE_VARIABLE.to_string(),
+            compat: None,
+            strip_typescript: false,
             wall_time: None,
         }
     }
@@ -312,6 +324,11 @@ fn parse_instrument_args(args: &[String]) -> Result<InstrumentArgs, ExitCode> {
             "--coverage-variable" => {
                 flags.coverage_variable = take_value(args, &mut i, "--coverage-variable")?;
             }
+            "--compat" => {
+                let value = take_value(args, &mut i, "--compat")?;
+                flags.compat = Some(parse_compat_profile(&value)?);
+            }
+            "--strip-typescript" => flags.strip_typescript = true,
             "--wall-time" => {
                 if flags.wall_time.is_none() {
                     flags.wall_time = Some(WallTimeOptions::default());
@@ -435,6 +452,22 @@ fn parse_percentage(value: &str, flag: &str) -> Result<f64, ExitCode> {
     Ok(parsed)
 }
 
+fn parse_compat_profile(value: &str) -> Result<CompatProfile, ExitCode> {
+    COMPAT_PROFILES.iter().find(|(name, _)| *name == value).map(|(_, profile)| *profile).ok_or_else(
+        || {
+            eprintln!(
+                "error: unknown compat profile '{value}'. Supported: {}",
+                compat_profile_names()
+            );
+            ExitCode::FAILURE
+        },
+    )
+}
+
+fn compat_profile_names() -> String {
+    COMPAT_PROFILES.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ")
+}
+
 fn parse_sample_rate(value: &str) -> Result<f64, ExitCode> {
     let parsed = value.parse::<f64>().map_err(|_| {
         eprintln!("error: --wall-time-sample-rate must be a number in (0, 1], got '{value}'");
@@ -474,6 +507,8 @@ fn run_instrument(cli: &InstrumentArgs) -> ExitCode {
     let opts = InstrumentOptions {
         coverage_variable: cli.flags.coverage_variable.clone(),
         source_map: cli.flags.source_map,
+        compat: cli.flags.compat,
+        strip_typescript: cli.flags.strip_typescript,
         wall_time: cli.flags.wall_time,
         ..InstrumentOptions::default()
     };
@@ -687,9 +722,13 @@ INSTRUMENT OPTIONS:
     --coverage-map               Print only the coverage map JSON
     --source-map                 Generate source map
     --coverage-variable <name>   Coverage variable name (default: __coverage__)
+    --compat <profile>           Match the coverage data of another instrumenter: {compat_profiles}
+    --strip-typescript           Remove TypeScript syntax from the output (default: keep it)
+    --                           End the options, so that the file name can start with `-`
+
+INSTRUMENT OPTIONS (FALLOW EXTENSION):
     --wall-time                  Enable per-function wall-time sampling (default: 0.01)
     --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]
-    --                           End the options, so that the file name can start with `-`
 
 REPORT OPTIONS:
     -f, --format <fmt>           Output format: text (default), text-summary, json-summary, lcov, cobertura, html
@@ -714,7 +753,8 @@ SOURCE MAPS:
 GLOBAL OPTIONS:
     -V, --version                Print version
     -h, --help                   Print help",
-        env!("CARGO_PKG_VERSION")
+        env!("CARGO_PKG_VERSION"),
+        compat_profiles = compat_profile_names()
     );
 }
 
@@ -731,11 +771,16 @@ OPTIONS:
     --coverage-map               Print only the coverage map JSON
     --source-map                 Generate source map
     --coverage-variable <name>   Coverage variable name (default: __coverage__)
-    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
-    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]
+    --compat <profile>           Match the coverage data of another instrumenter: {compat_profiles}
+    --strip-typescript           Remove TypeScript syntax from the output (default: keep it)
     --                           End the options, so that the file name can start with `-`
     -V, --version                Print version
-    -h, --help                   Print this help"
+    -h, --help                   Print this help
+
+OPTIONS (FALLOW EXTENSION):
+    --wall-time                  Enable per-function wall-time sampling (default: 0.01)
+    --wall-time-sample-rate <r>  Enable wall-time sampling at rate r in (0, 1]",
+        compat_profiles = compat_profile_names()
     );
 }
 

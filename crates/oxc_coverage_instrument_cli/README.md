@@ -25,6 +25,8 @@ oxc-coverage-instrument src/app.js                          # instrumented code 
 oxc-coverage-instrument src/app.js -o dist/app.js           # and <output>.map.json beside it
 oxc-coverage-instrument src/app.js --coverage-map           # coverage map only
 oxc-coverage-instrument src/app.js -o dist/app.js --source-map
+oxc-coverage-instrument src/app.js --compat istanbul        # same coverage data as istanbul-lib-instrument
+oxc-coverage-instrument src/app.ts --strip-typescript       # no TypeScript syntax in the output
 ```
 
 Options go before the file, after it, or both. `--` ends the options, so a file
@@ -37,6 +39,18 @@ oxc-coverage-instrument --coverage-map -- -app.js
 
 `--coverage-map` writes JSON to stdout and cannot be combined with `-o` or
 `--source-map`.
+
+`--compat istanbul` selects the
+[strict Istanbul profile](../oxc_coverage_instrument/README.md#strict-istanbul-compatibility-profile).
+Without `--compat`, the default profile records more branches and function names.
+
+`--strip-typescript` removes types, interfaces, and other TypeScript syntax.
+Without it, the output of a TypeScript file is TypeScript. Types and interfaces
+have no coverage entries, so their removal does not change the coverage map. An
+`enum` or a `namespace` becomes JavaScript code that has its own entries.
+
+`--wall-time` and `--wall-time-sample-rate <r>` are the Fallow extension. They add
+per-function wall-time sampling to the output.
 
 Reporting, through the `report` subcommand:
 
