@@ -24,7 +24,9 @@
 //! 4. Call [`instrument_counters`]. Host policy enters through
 //!    [`TransformHooks`], and `()` is the host with no policy.
 //! 5. Convert the [`CoverageMetadata`] to the coverage format of the host and
-//!    serialize it to JSON text.
+//!    serialize it to JSON text. The text has a zero for each counter, in the
+//!    maps `s`, `f` and `b`. With [`TransformOptions::report_logic`] it also
+//!    has the map `bT`: see [`CoverageMetadata::logical_branch_ids`].
 //! 6. Call [`insert_coverage_setup`] with that text as a [`CoverageJson`].
 //!
 //! The [README] has a complete host and the details of each step.
@@ -126,13 +128,12 @@ use ignore::{
     is_ignored_case, jsx_attribute_ignored, jsx_child_ignored, jsx_spread_attribute_ignored,
 };
 use names::assignment_target_name;
-use pragma::IgnoreType;
 
 pub use arrow_body::{PreExpandedArrows, pre_expand_concise_arrow_bodies};
 pub use bindings::{CoverageBindings, SetupBindings, djb31_hex};
 pub use hooks::{Admission, TransformHooks};
 pub use metadata::{BranchKind, BranchRecord, CoverageMetadata, FunctionRecord, UnhandledPragma};
-pub use pragma::PragmaMap;
+pub use pragma::{IgnoreType, PragmaMap};
 pub use setup::{CoverageJson, SetupInputs, insert_coverage_setup};
 
 /// State carried through the traverse for coverage instrumentation.
@@ -146,6 +147,8 @@ pub struct CoverageState {
 #[derive(Debug, Clone, Default)]
 pub struct TransformOptions {
     /// When true, wrap each logical operand in the truthy-value helper too.
+    /// The coverage data then needs the map `bT`: see
+    /// [`CoverageMetadata::logical_branch_ids`].
     pub report_logic: bool,
     /// When true, wrap each receiver-safe optional-chain link in the
     /// optional-chain helper and record a branch for it. A receiver-bound

@@ -49,6 +49,8 @@ A host does these steps:
 4. Call `instrument_counters`. It adds the counters and returns the coverage
    records as byte spans.
 5. Convert the records to the coverage format of the host and serialize them.
+   The JSON text needs a zero for each counter: see
+   [Coverage data](#coverage-data).
 6. Call `insert_coverage_setup` with that JSON text as a `CoverageJson`.
 
 After step 6, the scoping describes the program. The host can run the next
@@ -129,6 +131,43 @@ assert!(code.contains(&format!("++{}().f[0]", bindings.coverage_function())));
 
 ### Coverage data
 
+A counter increments a number that the coverage data already contains. The JSON
+text of the host thus needs these maps. The key is the id of the counter, which
+is the index of its record in `CoverageMetadata`.
+
+| Map | Value for each id | Ids |
+|:----|:------------------|:----|
+| `s` | `0` | Each entry of `statements` |
+| `f` | `0` | Each entry of `functions` |
+| `b` | An array with one `0` for each arm of the branch | Each entry of `branches` |
+| `bT` | An array with one `0` for each arm of the branch | Each id in `logical_branch_ids` |
+
+`bT` holds the truthy-value counters. A host needs it only when it sets
+`TransformOptions::report_logic`. The setup then has a helper that runs
+`++cov_fn().bT[id][arm]`, and that statement throws a `TypeError` when the entry
+is absent. The ids in `logical_branch_ids` have gaps, because a branch of
+another kind has no truthy-value counter. Use an object for `bT`, and leave it
+out when the list is empty:
+
+```rust
+use oxc_coverage_transform::CoverageMetadata;
+
+fn truthy_counters(metadata: &CoverageMetadata) -> Option<String> {
+    if metadata.logical_branch_ids.is_empty() {
+        return None;
+    }
+    let entries: Vec<String> = metadata
+        .logical_branch_ids
+        .iter()
+        .map(|&id| {
+            let zeros = vec!["0"; metadata.branches[id].arms.len()].join(",");
+            format!(r#""{id}":[{zeros}]"#)
+        })
+        .collect();
+    Some(format!("{{{}}}", entries.join(",")))
+}
+```
+
 The setup stores the JSON text in one template literal, so its cost does not
 grow with the number of AST nodes. A program that declares a root binding
 named `JSON` gets the data as an object literal, because that binding can make
@@ -162,9 +201,14 @@ passes `()`, and the compiler removes each hook call.
 
 ## More examples
 
-- [`tests/host_contract.rs`](tests/host_contract.rs) runs the steps with
-  different options and hooks.
-- [`tests/bundler_pipeline.rs`](tests/bundler_pipeline.rs) runs them after a
-  TypeScript transform, as a bundler does.
-- [`benches/ast_kernel.rs`](benches/ast_kernel.rs) measures them.
-- [`PROPOSAL.md`](PROPOSAL.md) describes the part that can move into Oxc.
+- [`tests/host_contract.rs`][host] runs the steps with different options and
+  hooks.
+- [`tests/bundler_pipeline.rs`][bundler] runs them after a TypeScript transform,
+  as a bundler does.
+- [`benches/ast_kernel.rs`][bench] measures them.
+- [`PROPOSAL.md`][proposal] describes the part that can move into Oxc.
+
+[host]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/tests/host_contract.rs
+[bundler]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/tests/bundler_pipeline.rs
+[bench]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/benches/ast_kernel.rs
+[proposal]: https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_transform/PROPOSAL.md
