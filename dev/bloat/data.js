@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798008552699,
+  "lastUpdate": 1798010152158,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "4081e20c79ba043b8cf97c9e59f45c91ab3a4e15",
-          "message": "test(cli): crawl portable html reports",
-          "timestamp": "2026-07-14T13:11:27+02:00",
-          "tree_id": "befbbbd5c175a47a8eb964a2de2d8e2e503def94",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/4081e20c79ba043b8cf97c9e59f45c91ab3a4e15"
-        },
-        "date": 1784032745065,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 91714360,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3049,6 +3020,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49263768,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "16de88ecb782f91b6f8739e89ec1bec6877e754d",
+          "message": "refactor!: move the Fallow extensions to their own crate (#434)\n\n* feat(instrument): add an extension API behind the ast-api feature\n\nAn extension takes part in one instrumentation run through the trait\n`InstrumentExtension`. `instrument_with` takes source text and\n`instrument_program_with` takes a parsed program. `instrument` and\n`instrument_program` are the same code without an extension.\n\nThe host is generic over the extension. A run with `()` has no call and no\nbranch for one.\n\nThe wall-time and function-identity code of this crate now implements the\ntrait, so the stand-in module for a build without wall time is gone. The\ninstrumented code and the coverage maps do not change.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* refactor!: move the Fallow extensions to their own crate\n\nThe new crate `fallow_coverage_extensions` has the wall-time sampling and the\n`x_fallow_functionMap` overlay. It uses only the public API of\n`oxc_coverage_instrument`, with the `InstrumentExtension` trait of the\n`ast-api` feature. The crate is not published. The CLI and the N-API binding\ndepend on it. Their flags, options, messages and output do not change.\n\n`./scripts/check.sh feature-matrix` now proves that no feature set of the\ninstrumenter reaches the new crate or `sha2`.\n\n`scripts/version.py` also reads and writes the version of a crate with the\nprefix `fallow_coverage_`.\n\nBREAKING CHANGE: `oxc_coverage_instrument` has no `fallow`,\n`function-identity` or `wall-time` feature. It has no\n`InstrumentOptions::function_identity_overlay`, no\n`InstrumentOptions::wall_time`, no `WallTimeOptions` and no\n`WALL_TIME_VARIABLE`. `InstrumentError` has no `InvalidWallTimeSampleRate`\nvariant. Use `fallow_coverage_extensions::instrument` with\n`ExtensionOptions`, or implement `InstrumentExtension`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* chore(instrument): make oxc_syntax a development dependency\n\nOnly the `ast-api` integration tests of `oxc_coverage_instrument` use\n`oxc_syntax`. The unused dependency check of CI rejects it as a normal\ndependency.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(instrument): give an extension the global object through the api\n\nAn extension had to copy an initializer from the coverage setup to read the\nglobal object. That expression can start with `this`. At the top level of a\nCommonJS file, a copy of it gives `module.exports`.\n\n`SetupSite::global_object` builds the expression and documents the context in\nwhich it is correct. `SetupSite::program_declares_global_this` tells the\nextension that it cannot read the name `globalThis`. The transform kernel has\nthe code of both, and the setup uses the same code. The wall-time helpers do not\nread the statements of the setup.\n\nThe trait now says that an extension must not change `ctx.state`. The host\nrejects the empty binding suffix, which names the coverage function itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test: compare the semantic data of each wall-time node\n\nThe test compared totals and unresolved names only. A reference that resolves to\nthe wrong symbol can keep these values. The test now compares each scope,\nbinding and reference with a new semantic pass, for each kind of wrapper.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(scripts): check the lock version of a crate name with a hyphen\n\nThe pattern for the crate names of the suite accepted word characters only, so\n`version.py check` ignored a name such as `oxc_coverage_types-extra`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* ci: track the binary size of the Fallow extensions\n\nThe series measures the example of `fallow_coverage_extensions` without default\nfeatures. Its difference from the core example is the cost of the extensions.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs: correct the migration and the extension descriptions\n\nVersion 0.22 had the extensions in each build and had no feature for them. The\nmigration table now says this, and it has the two builder methods and\n`instrument_program`. The other files state what the boundary check covers,\nwhich functions the wall-time sampling skips, and which ids a caller discards.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T07:10:51Z",
+          "tree_id": "2770104425b2b1d04062616d6b5efeaff3b126c9",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/16de88ecb782f91b6f8739e89ec1bec6877e754d"
+        },
+        "date": 1798010151397,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 111819056,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43235808,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 48751624,
             "unit": "bytes"
           }
         ]
