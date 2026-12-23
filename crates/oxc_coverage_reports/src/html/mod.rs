@@ -230,8 +230,9 @@ fn render_node(
             let html = render_folder_index(node, children, ctx, depth);
             output.write(ctx.physical_paths.output_path(node), html.as_bytes())?;
 
-            // Detail pages are CPU-bound, mostly on syntax tokenization, so
-            // fanning the children out scales with the cores a CI runner has.
+            // Detail pages are CPU-bound, with the `highlight` feature mostly on
+            // syntax tokenization, so fanning the children out scales with the
+            // cores a CI runner has.
             // Folder children re-enter here and parallelize their own subtrees.
             children
                 .par_iter()

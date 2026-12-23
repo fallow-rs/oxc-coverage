@@ -504,7 +504,15 @@ first when the map carries an `inputSourceMap`.
 
 | Before | After |
 |:-------|:------|
-| `writeHtmlReport` and `native-html` write source code with syntax colors (`stok-` classes) | The source code has no syntax colors. For syntax colors, run `oxc-coverage-instrument report --format html`, the command line of the repository. |
+| `writeHtmlReport` writes source code with syntax colors (`stok-` classes) | `writeHtmlReport` writes source code without syntax colors. The command line writes the report with syntax colors. |
+
+The npm package does not contain the command line.
+[Install it from Git](https://github.com/fallow-rs/oxc-coverage#rust-and-the-command-line),
+then give it the coverage file. `--root` is the directory of your project:
+
+```bash
+oxc-coverage-instrument report --format html --root /repo coverage-final.json --output-dir coverage/
+```
 
 ## Architecture
 
