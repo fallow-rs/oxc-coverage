@@ -478,7 +478,7 @@ mod later_transform {
         let lowered = Transformer::new(&allocator, Path::new("a.ts"), &TransformOptions::default())
             .build_with_scoping(result.scoping, &mut program);
         let code = print(&program, lowered.scoping, DECLARED_GLOBALS);
-        for read in ["? globalThis : typeof global", " Object.values(", "Array.isArray("] {
+        for read in ["? globalThis : typeof global", " Object.keys(", "Array.isArray("] {
             assert!(code.contains(read), "{read}: {code}");
         }
     }
