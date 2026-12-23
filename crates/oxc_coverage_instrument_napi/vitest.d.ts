@@ -29,7 +29,7 @@ export interface OxcInstrumenterOptions {
    * Name an otherwise-anonymous function/arrow that is a direct call/`new`
    * argument from the callee (`arr.map(cb)` -> `"map"`), instead of the
    * `(anonymous_N)` fallback. Binding names still take precedence. Defaults to
-   * false (byte-identical to Istanbul).
+   * false (the name that Istanbul uses).
    */
   nameCallbackArguments?: boolean;
   /**

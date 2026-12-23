@@ -107,9 +107,9 @@ dependencies = [
 
 [[package]]
 name = "bpaf"
-version = "0.9.28"
+version = "0.9.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "597e81e56404b7a3e26ef7b449f82a4b7a661ae76c3cac692b42d6bad06a0fbe"
+checksum = "6ec87bdee42abd2534b8afb7b92086347dfff18e9c87751a7d25b062b33e87b4"
 
 [[package]]
 name = "bumpalo"
@@ -240,9 +240,9 @@ dependencies = [
 
 [[package]]
 name = "codspeed"
-version = "6.0.0"
+version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e7c21807b937b8e535f2745cd83c525fc250524021cd662b9ba4d3e399bb504"
+checksum = "c44157ce389b5ec3087c621694694139b3e4b481f7afda05ef8ca4bb00dd3d09"
 dependencies = [
  "anyhow",
  "cc",
@@ -261,7 +261,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -329,9 +329,9 @@ dependencies = [
 
 [[package]]
 name = "criterion2"
-version = "3.0.5"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c05b34b35eab2582f4aa64f19d973691ba520ef499916322575403c55da3b1c9"
+checksum = "efd95562f1e60d568eba4ac77e3a38677e69af64002f5d99a0ab1b9b97a0b01f"
 dependencies = [
  "bpaf",
  "cast",
@@ -455,7 +455,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -463,6 +463,27 @@ name = "escape-simd"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
+
+[[package]]
+name = "fallow_coverage_extensions"
+version = "0.23.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_codegen",
+ "oxc_coverage_instrument",
+ "oxc_coverage_transform",
+ "oxc_coverage_types",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_sourcemap 11.0.0",
+ "oxc_span",
+ "oxc_syntax",
+ "oxc_traverse",
+ "serde_json",
+ "sha2",
+]
 
 [[package]]
 name = "fancy-regex"
@@ -1207,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_instrument"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "cow-utils",
  "criterion2",
@@ -1217,6 +1238,7 @@ dependencies = [
  "oxc_ast_visit",
  "oxc_codegen",
  "oxc_coverage_source_maps",
+ "oxc_coverage_transform",
  "oxc_coverage_types",
  "oxc_coverage_v8",
  "oxc_parser",
@@ -1229,15 +1251,14 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
 name = "oxc_coverage_instrument_cli"
-version = "0.2.0"
+version = "0.23.0"
 dependencies = [
+ "fallow_coverage_extensions",
  "oxc_coverage_instrument",
- "oxc_coverage_report",
  "oxc_coverage_reports",
  "oxc_coverage_types",
  "serde_json",
@@ -1245,30 +1266,27 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_instrument_napi"
-version = "0.2.0"
+version = "0.23.0"
 dependencies = [
  "criterion2",
+ "fallow_coverage_extensions",
  "napi",
  "napi-build",
  "napi-derive",
  "oxc_coverage_instrument",
- "oxc_coverage_report",
  "oxc_coverage_reports",
+ "oxc_coverage_source_maps",
+ "oxc_coverage_types",
+ "oxc_coverage_v8",
+ "rustc-hash",
  "serde",
  "serde_json",
  "srcmap-generator",
 ]
 
 [[package]]
-name = "oxc_coverage_report"
-version = "0.2.7"
-dependencies = [
- "oxc_coverage_types",
-]
-
-[[package]]
 name = "oxc_coverage_reports"
-version = "0.4.6"
+version = "0.23.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -1276,7 +1294,6 @@ dependencies = [
  "criterion2",
  "insta",
  "lcov",
- "oxc_coverage_report",
  "oxc_coverage_source_maps",
  "oxc_coverage_types",
  "rayon",
@@ -1289,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_source_maps"
-version = "0.9.0"
+version = "0.23.0"
 dependencies = [
  "criterion2",
  "oxc_coverage_types",
@@ -1300,8 +1317,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_coverage_transform"
+version = "0.23.0"
+dependencies = [
+ "criterion2",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_codegen",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_syntax",
+ "oxc_transformer",
+ "oxc_traverse",
+]
+
+[[package]]
 name = "oxc_coverage_types"
-version = "0.4.2"
+version = "0.23.0"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -1310,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_v8"
-version = "0.5.0"
+version = "0.23.0"
 dependencies = [
  "criterion2",
  "oxc_coverage_types",
@@ -1758,7 +1792,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2049,7 +2083,7 @@ dependencies = [
  "getrandom",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2258,7 +2292,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

@@ -4,9 +4,8 @@
 
 use std::fmt::Write as _;
 
-use oxc_coverage_report::{CoverageSummary, ReportNode};
-
 use crate::escape::{html_attr, html_text};
+use crate::{CoverageSummary, ReportNode};
 
 /// Filename used for every folder-level index page.
 const INDEX_FILE: &str = "index.html";
@@ -24,9 +23,21 @@ const GENERATOR: &str = concat!("oxc-coverage-reports ", env!("CARGO_PKG_VERSION
 const CSP_POLICY: &str = "default-src 'self'; connect-src 'none'; \
 font-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'";
 
-/// Wrap `body` in the document shell. `depth` is the number of `../`
-/// segments needed to reach the report root from this page.
-pub(super) fn render_page(title: &str, depth: usize, body: &str) -> String {
+/// Everything [`render_page`] needs to wrap one page.
+pub(super) struct PageInput<'a> {
+    pub(super) title: &'a str,
+    /// Number of `../` segments needed to reach the report root from this
+    /// page.
+    pub(super) depth: usize,
+    pub(super) body: &'a str,
+    /// Whether `body` holds a wall-time section, which needs its own
+    /// stylesheet and script.
+    pub(super) has_wall_time: bool,
+}
+
+/// Wrap `body` in the document shell.
+pub(super) fn render_page(input: &PageInput<'_>) -> String {
+    let PageInput { title, depth, body, has_wall_time } = *input;
     let css_href = relative_to_root(depth, "base.css");
     let js_href = relative_to_root(depth, "base.js");
     let mut out = String::with_capacity(body.len() + 1024);
@@ -42,6 +53,12 @@ pub(super) fn render_page(title: &str, depth: usize, body: &str) -> String {
     let _ = writeln!(out, "  <title>Coverage: {}</title>", html_text(title));
     let _ = writeln!(out, "  <link rel=\"stylesheet\" href=\"{}\">", html_attr(&css_href));
     let _ = writeln!(out, "  <script src=\"{}\" defer></script>", html_attr(&js_href));
+    if has_wall_time {
+        let css_href = relative_to_root(depth, "wall-time.css");
+        let js_href = relative_to_root(depth, "wall-time.js");
+        let _ = writeln!(out, "  <link rel=\"stylesheet\" href=\"{}\">", html_attr(&css_href));
+        let _ = writeln!(out, "  <script src=\"{}\" defer></script>", html_attr(&js_href));
+    }
     out.push_str("</head>\n<body>\n");
     out.push_str(body);
     out.push_str("</body>\n</html>\n");

@@ -13,7 +13,7 @@ fn instrument_js(source: &str) -> oxc_coverage_instrument::InstrumentResult {
 /// The instrumented code without the coverage setup function and its first
 /// call, which would otherwise dominate every code snapshot.
 fn code_without_preamble(code: &str) -> &str {
-    const SETUP_END: &str = "return actualCoverage; }\n";
+    const SETUP_END: &str = "\treturn actualCoverage;\n}\n";
     let Some(index) = code.find(SETUP_END) else { return code };
     let call = &code[index + SETUP_END.len()..];
     call.find('\n').map_or(call, |end| &call[end + 1..])

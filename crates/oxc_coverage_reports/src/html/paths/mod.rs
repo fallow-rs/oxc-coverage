@@ -10,12 +10,13 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use cow_utils::CowUtils as _;
-use oxc_coverage_report::{NodeKind, ReportNode};
 
 use portable::{
     MAX_COMPONENT_LEN, PortableLeaf, collision_leaf, is_portable_ascii_byte,
     is_windows_device_name, portable_leaf,
 };
+
+use crate::{NodeKind, ReportNode};
 
 const INDEX_FILE: &str = "index.html";
 
@@ -63,12 +64,18 @@ impl NodeKey {
 
 impl PhysicalPaths {
     /// Allocate an output path for every node in the tree rooted at `root`.
+    /// `extra_assets` names the files this report writes at its root next to
+    /// [`ROOT_ASSETS`].
     ///
     /// # Errors
     /// Returns [`io::Error`] with kind `InvalidInput` if an allocated path
     /// is still unsafe or still collides, which would mean the mapping
     /// rules below failed rather than the input being hostile.
-    pub(super) fn build(root: &ReportNode) -> io::Result<Self> {
+    pub(super) fn build<'a>(
+        root: &ReportNode,
+        extra_assets: impl Iterator<Item = &'a str>,
+    ) -> io::Result<Self> {
+        let assets: Vec<&str> = ROOT_ASSETS.into_iter().chain(extra_assets).collect();
         let mut nodes = BTreeMap::new();
         nodes.insert(
             NodeKey::from_node(root),
@@ -77,8 +84,8 @@ impl PhysicalPaths {
                 href_from_parent: INDEX_FILE.to_owned(),
             },
         );
-        allocate_children(&mut nodes, Path::new(""), root.children(), true)?;
-        validate_unique_outputs(&nodes)?;
+        allocate_children(&mut nodes, Path::new(""), root.children(), &assets)?;
+        validate_unique_outputs(&nodes, &assets)?;
         Ok(Self { nodes })
     }
 
@@ -92,6 +99,19 @@ impl PhysicalPaths {
         &self.node(node).href_from_parent
     }
 
+    /// Percent-encoded href from the index page of `folder` to the page of
+    /// `file`, which must be below `folder`.
+    pub(super) fn href_below(&self, folder: &ReportNode, file: &ReportNode) -> String {
+        let folder_dir = self.output_path(folder).parent().unwrap_or(Path::new(""));
+        let path = self.output_path(file);
+        path.strip_prefix(folder_dir)
+            .expect("a file page is written below the folder that contains it")
+            .iter()
+            .map(|segment| percent_encode_segment(&segment.to_string_lossy()))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     fn node(&self, node: &ReportNode) -> &PhysicalNode {
         self.nodes
             .get(&NodeKey::from_node(node))
@@ -103,12 +123,10 @@ fn allocate_children(
     nodes: &mut BTreeMap<NodeKey, PhysicalNode>,
     parent_output_dir: &Path,
     children: &[ReportNode],
-    is_root: bool,
+    root_assets: &[&str],
 ) -> io::Result<()> {
     let mut occupied = BTreeSet::from([ascii_case_key(INDEX_FILE)]);
-    if is_root {
-        occupied.extend(ROOT_ASSETS.map(ascii_case_key));
-    }
+    occupied.extend(root_assets.iter().copied().map(ascii_case_key));
     let preferences: BTreeMap<NodeKey, PortableLeaf> = children
         .iter()
         .map(|child| {
@@ -144,7 +162,7 @@ fn allocate_children(
                 href_from_parent: format!("{}/{INDEX_FILE}", percent_encode_segment(&leaf)),
             },
         );
-        allocate_children(nodes, &output_dir, child.children(), false)?;
+        allocate_children(nodes, &output_dir, child.children(), &[])?;
     }
 
     for child in children.iter().filter(|child| matches!(child.kind, NodeKind::File { .. })) {
@@ -208,9 +226,12 @@ fn allocate_leaf(request: LeafRequest<'_>) -> String {
     unreachable!("u32 collision suffix space is sufficient for a finite report tree")
 }
 
-fn validate_unique_outputs(nodes: &BTreeMap<NodeKey, PhysicalNode>) -> io::Result<()> {
+fn validate_unique_outputs(
+    nodes: &BTreeMap<NodeKey, PhysicalNode>,
+    root_assets: &[&str],
+) -> io::Result<()> {
     let mut outputs = BTreeSet::new();
-    for asset in ROOT_ASSETS {
+    for asset in root_assets {
         outputs.insert(ascii_case_key(asset));
     }
     for physical in nodes.values() {

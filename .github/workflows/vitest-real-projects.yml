@@ -4,7 +4,8 @@ name: Vitest real projects
 # Istanbul instrumenter and with the oxc-coverage-instrument instrumenter, and
 # writes the timing and coverage tables to the step summary.
 # examples/vitest-real-projects describes the method. It uses the published npm
-# package, so it measures what users install, unless `local-adapter` is set.
+# package, so it measures what users install, unless `local-adapter` or
+# `branch-package` is set.
 
 on:
   pull_request:
@@ -30,6 +31,10 @@ on:
         description: Measure the branch's crates/oxc_coverage_instrument_napi/vitest.js in place of the published adapter
         type: boolean
         default: false
+      branch-package:
+        description: Build and pack the branch, install it in place of the npm version, and also measure the custom coverage providers (needs Vitest 5.1)
+        type: boolean
+        default: false
 
 concurrency:
   group: vitest-real-projects-${{ github.ref }}
@@ -50,9 +55,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+
+      - uses: ./.github/actions/setup-rust
+        if: inputs.branch-package
+        with:
+          cache-key: vitest-real-projects
+
+      - name: Build and pack the branch
+        if: inputs.branch-package
+        run: |
+          (cd crates/oxc_coverage_instrument_napi && npm ci && npx napi build --release --platform)
+          node scripts/pack-local-package.mjs "$RUNNER_TEMP/package"
 
       # The projects pin their own package manager versions through corepack.
       - name: Enable corepack
@@ -64,6 +80,7 @@ jobs:
           PACKAGE_VERSION: ${{ inputs.package-version || '0.18.0' }}
           VITEST_VERSION: ${{ inputs.vitest-version || '' }}
           LOCAL_ADAPTER: ${{ inputs.local-adapter && 'true' || '' }}
+          BRANCH_PACKAGE: ${{ inputs.branch-package && 'true' || '' }}
           ONLY: ${{ inputs.only || '' }}
           OXC_BENCH_PLAYWRIGHT_WITH_DEPS: '1'
         run: |
@@ -71,6 +88,7 @@ jobs:
           if [ -n "$VITEST_VERSION" ]; then set -- "$@" --vitest-version="$VITEST_VERSION"; fi
           if [ -n "$ONLY" ]; then set -- "$@" --only="$ONLY"; fi
           if [ -n "$LOCAL_ADAPTER" ]; then set -- "$@" --adapter="$PWD/crates/oxc_coverage_instrument_napi/vitest.js"; fi
+          if [ -n "$BRANCH_PACKAGE" ]; then set -- "$@" --package="$(ls "$RUNNER_TEMP"/package/*.tgz)"; fi
           node examples/vitest-real-projects/run.mjs "$@"
 
       - name: Write the step summary

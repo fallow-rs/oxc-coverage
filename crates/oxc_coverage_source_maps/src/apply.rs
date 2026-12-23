@@ -141,7 +141,15 @@ fn prune_single_source_unmapped(coverage: &mut FileCoverage, ctx: &mut RemapCont
         let mut indices = Vec::new();
         let mut locations = Vec::new();
         for (index, arm) in branch.locations.iter_mut().enumerate() {
-            if try_remap_single_source_location(arm, ctx) {
+            // The implicit `else` of an `if` has no location. It stays only
+            // with a mapped consequent, or a branch would survive with no
+            // location in the original source.
+            let survives = if location_is_unknown(arm) {
+                branch.branch_type == "if" && !indices.is_empty()
+            } else {
+                try_remap_single_source_location(arm, ctx)
+            };
+            if survives {
                 indices.push(index);
                 locations.push(arm.clone());
             }
@@ -195,7 +203,7 @@ pub fn apply_source_map_to_map(
 /// Fan-out with `canonicalize_ids` controlling whether output ids are
 /// renumbered. The single-result callers keep the input ids so a caller reading
 /// back one file still recognises its own keys.
-fn apply_source_map_to_map_with_caches(
+pub fn apply_source_map_to_map_with_caches(
     coverage: &FileCoverage,
     sm: &SourceMap,
     options: RemapOptions,
@@ -284,14 +292,16 @@ fn fan_out_functions(
             id.clone(),
             FnEntry { name: function.name.clone(), line: loc.start.line, decl, loc },
         );
-        if let Some(hits) = coverage.f.get(key) {
-            output.f.insert(id.clone(), *hits);
-        }
+        // The overlay copies the id, so coverage without an overlay pays one
+        // `Option` check and no allocation.
         if let (Some(input_overlay), Some(output_overlay)) =
             (coverage.x_fallow_function_map.as_ref(), output.x_fallow_function_map.as_mut())
             && let Some(identity) = input_overlay.get(key)
         {
-            output_overlay.insert(id, identity.clone());
+            output_overlay.insert(id.clone(), identity.clone());
+        }
+        if let Some(hits) = coverage.f.get(key) {
+            output.f.insert(id, *hits);
         }
     }
 }

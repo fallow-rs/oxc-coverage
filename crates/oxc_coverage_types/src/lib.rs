@@ -10,7 +10,11 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize, ser::SerializeStruct};
+use serde::{
+    Deserialize, Serialize,
+    de::{Error, Unexpected, Visitor},
+    ser::SerializeStruct,
+};
 
 mod merge;
 pub use merge::{MergeableCoverageMap, UnknownColumns, merge_coverage_map};
@@ -74,9 +78,9 @@ pub struct FileCoverage {
     /// Optional non-Istanbul extension: stable function identity overlay for
     /// downstream code-quality tools (Fallow et al.). Keyed by the same IDs
     /// as `fn_map`; ignored by standard Istanbul consumers because the field
-    /// name is prefixed with `x_`. Present only when the instrumenter was
-    /// invoked with `InstrumentOptions::function_identity_overlay = true`.
-    /// See the "Function identity overlay" section of the workspace README.
+    /// name is prefixed with `x_`. The instrumenter leaves it empty. The
+    /// `fallow_coverage_extensions` crate of this repository fills it with
+    /// `ExtensionOptions::function_identity_overlay = true`.
     #[serde(rename = "x_fallow_functionMap", default, skip_serializing_if = "Option::is_none")]
     pub x_fallow_function_map: Option<BTreeMap<String, FunctionIdentity>>,
 }
@@ -156,9 +160,9 @@ impl FileCoverage {
 /// The derivation lives with the instrumenter that computes it.
 ///
 /// Positions in `decl` / `loc` follow the same source as `FnEntry` in
-/// `fn_map` (original TS when `strip_typescript` is on; instrumented JS
-/// otherwise). The remap pipeline carries overlay entries through unchanged,
-/// so consumers that remap through `inputSourceMap` must recompute identity
+/// `fn_map` (original TS when the TypeScript strip pass runs; instrumented JS
+/// otherwise). The remap does not change the content of an overlay entry, so
+/// consumers that remap through `inputSourceMap` must recompute identity
 /// against the post-remap positions themselves.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FunctionIdentity {
@@ -206,7 +210,7 @@ impl Serialize for Position {
     {
         // Istanbul writes `{}` for an unknown branch-arm position. `line` is
         // 1-based, so no real position lands here, and emitting
-        // `{"line":0,"column":0}` instead would lose byte-parity with
+        // `{"line":0,"column":0}` instead would differ from
         // `istanbul-lib-instrument` output.
         if self.line == 0 && self.column == 0 {
             return serializer.serialize_struct("Position", 0)?.end();
@@ -376,6 +380,48 @@ where
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// A JSON number clamped to the `u32` range.
+///
+/// JavaScript counters are doubles, so a hot loop can pass `u32::MAX`, and
+/// `istanbul-lib-source-maps` writes `column: -1` for some empty spans. One such
+/// number must not reject the full coverage map.
+struct ClampedU32(u32);
+
+impl<'de> Deserialize<'de> for ClampedU32 {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ClampedVisitor;
+
+        impl Visitor<'_> for ClampedVisitor {
+            type Value = ClampedU32;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an integer")
+            }
+
+            fn visit_u64<E: Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(ClampedU32(u32::try_from(value).unwrap_or(u32::MAX)))
+            }
+
+            fn visit_i64<E: Error>(self, value: i64) -> Result<Self::Value, E> {
+                self.visit_u64(u64::try_from(value).unwrap_or(0))
+            }
+
+            // `serde_json` reads an integer outside the 64-bit range as a float.
+            fn visit_f64<E: Error>(self, value: f64) -> Result<Self::Value, E> {
+                if value.fract() != 0.0 || (0.0..=f64::from(u32::MAX)).contains(&value) {
+                    return Err(E::invalid_type(Unexpected::Float(value), &self));
+                }
+                Ok(ClampedU32(if value < 0.0 { 0 } else { u32::MAX }))
+            }
+        }
+
+        deserializer.deserialize_u32(ClampedVisitor)
+    }
+}
+
 /// Deserialize a `u32` where `null` is coerced to `0`.
 ///
 /// Istanbul allows `null` for position fields (line, column) when the exact
@@ -384,7 +430,7 @@ fn deserialize_null_as_zero<'de, D>(deserializer: D) -> Result<u32, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(Option::<u32>::deserialize(deserializer)?.unwrap_or(0))
+    Ok(count_or_zero(Option::deserialize(deserializer)?))
 }
 
 /// Deserialize a `BTreeMap<String, u32>` where `null` values are coerced to `0`.
@@ -395,8 +441,8 @@ fn deserialize_null_as_zero_map<'de, D>(deserializer: D) -> Result<BTreeMap<Stri
 where
     D: serde::Deserializer<'de>,
 {
-    let raw: BTreeMap<String, Option<u32>> = Deserialize::deserialize(deserializer)?;
-    Ok(raw.into_iter().map(|(k, v)| (k, v.unwrap_or(0))).collect())
+    let raw: BTreeMap<String, Option<ClampedU32>> = Deserialize::deserialize(deserializer)?;
+    Ok(raw.into_iter().map(|(k, v)| (k, count_or_zero(v))).collect())
 }
 
 /// Deserialize a `BTreeMap<String, Vec<u32>>` with null-tolerance at both
@@ -409,7 +455,8 @@ fn deserialize_null_as_zero_vec_map<'de, D>(
 where
     D: serde::Deserializer<'de>,
 {
-    let raw: BTreeMap<String, Option<Vec<Option<u32>>>> = Deserialize::deserialize(deserializer)?;
+    let raw: BTreeMap<String, Option<Vec<Option<ClampedU32>>>> =
+        Deserialize::deserialize(deserializer)?;
     Ok(zero_vec_map(raw))
 }
 
@@ -424,15 +471,21 @@ fn deserialize_optional_null_as_zero_vec_map<'de, D>(
 where
     D: serde::Deserializer<'de>,
 {
-    let opt: Option<BTreeMap<String, Option<Vec<Option<u32>>>>> =
+    let opt: Option<BTreeMap<String, Option<Vec<Option<ClampedU32>>>>> =
         Deserialize::deserialize(deserializer)?;
     Ok(opt.map(zero_vec_map))
 }
 
-fn zero_vec_map(raw: BTreeMap<String, Option<Vec<Option<u32>>>>) -> BTreeMap<String, Vec<u32>> {
+fn zero_vec_map(
+    raw: BTreeMap<String, Option<Vec<Option<ClampedU32>>>>,
+) -> BTreeMap<String, Vec<u32>> {
     raw.into_iter()
-        .map(|(k, v)| (k, v.unwrap_or_default().into_iter().map(|x| x.unwrap_or(0)).collect()))
+        .map(|(k, v)| (k, v.unwrap_or_default().into_iter().map(count_or_zero).collect()))
         .collect()
+}
+
+fn count_or_zero(value: Option<ClampedU32>) -> u32 {
+    value.map_or(0, |ClampedU32(value)| value)
 }
 
 /// Retain only the map entries whose key passes `keep`, returning how many were

@@ -1,14 +1,19 @@
-//! Integration tests for eager `InstrumentOptions::compose_input_source_map`
-//! composition and its parity with deferred remapping. Deferred `remap_coverage`
-//! and `SourceMapStore` behavior is tested in `oxc_coverage_source_maps`.
+//! Integration tests for eager `InputMapCoverage::Compose` composition and its
+//! parity with deferred remapping. Deferred `remap_coverage` and
+//! `SourceMapStore` behavior is tested in `oxc_coverage_source_maps`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_coverage_instrument::{
-    FileCoverage, InstrumentOptions, RemapOptions, SourceMapStore, instrument, remap_coverage,
-    remap_coverage_map, remap_coverage_map_with_loader, remap_coverage_map_with_options,
-    remap_coverage_with_loader, remap_coverage_with_options,
+    CompatProfile, FileCoverage, InputMapCoverage, InputSourceMap, InstrumentOptions, RangeEnds,
+    RemapOptions, SourceMapStore, SourceMaps, instrument, remap_coverage, remap_coverage_map,
 };
+
+/// An input source map that the instrumenter composes into the coverage map.
+fn composed_input(json: impl Into<String>) -> InputSourceMap {
+    InputSourceMap::new(json)
+        .with_coverage(InputMapCoverage::Compose { range_ends: RangeEnds::default() })
+}
 
 /// Three-line TypeScript file post type-strip, with an identity-line source map
 /// back to `src/app.ts`: `(intermediate JS, input source map JSON)`.
@@ -21,18 +26,14 @@ fn three_line_inputs() -> (String, String) {
     (intermediate_js.to_string(), input_sm)
 }
 
-// Eager composition: `InstrumentOptions::compose_input_source_map` folds the
+// Eager composition: `InputMapCoverage::Compose` folds the
 // embedded `inputSourceMap` into the coverage map at instrument time instead
 // of leaving it for a downstream `remap_coverage` / `remapCoverageMap`.
 
 #[test]
 fn compose_input_source_map_rewrites_path_and_positions() {
     let (intermediate, input_sm) = three_line_inputs();
-    let opts = InstrumentOptions {
-        input_source_map: Some(input_sm),
-        compose_input_source_map: true,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm)));
     let result = instrument(&intermediate, "intermediate.js", &opts).unwrap();
 
     // Path and positions are already in the original source, and no input map
@@ -51,7 +52,7 @@ fn compose_input_source_map_rewrites_path_and_positions() {
 #[test]
 fn compose_input_source_map_equals_instrument_then_remap() {
     // Eager compose must be bit-for-bit equal to instrument-without-compose
-    // followed by `remap_coverage_with_options` with `drop_unmapped: true`: the
+    // followed by `remap_coverage` with `drop_unmapped: true`: the
     // eager path drops unmapped positions unconditionally, because there is no
     // later remap opportunity. Given that, `remapCoverageMap` on an eager
     // result is a no-op. Every position in `three_line_inputs` maps cleanly, so
@@ -59,30 +60,27 @@ fn compose_input_source_map_equals_instrument_then_remap() {
     // `compose_input_source_map_drops_unmapped_positions` below. The
     // single-file remap keeps the caller's ids and does not fold entries that
     // land on one original location, so inputs where spans collapse compare
-    // against `remap_coverage_map_with_options` instead; see the
+    // against `remap_coverage_map` instead; see the
     // `compose_merges_*` tests below.
     let (intermediate, input_sm) = three_line_inputs();
 
     let eager = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm.clone()))),
     )
     .unwrap();
 
     let lazy_instrumented = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions { input_source_map: Some(input_sm), ..InstrumentOptions::default() },
+        &InstrumentOptions::default().with_input_source_map(Some(InputSourceMap::new(input_sm))),
     )
     .unwrap();
-    let lazy = remap_coverage_with_options(
+    let lazy = remap_coverage(
         &lazy_instrumented.coverage_map,
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("lazy remap succeeds");
 
@@ -143,22 +141,22 @@ fn eager_and_lazy_for_map(
     let eager = instrument(
         generated,
         "mod.ts",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm.clone()))),
     )
     .unwrap();
     let lazy_instrumented = instrument(
         generated,
         "mod.ts",
-        &InstrumentOptions { input_source_map: Some(input_sm), ..InstrumentOptions::default() },
+        &InstrumentOptions::default().with_input_source_map(Some(InputSourceMap::new(input_sm))),
     )
     .unwrap();
     let mut map = BTreeMap::new();
     map.insert("mod.ts".to_string(), lazy_instrumented.coverage_map);
-    let mut lazy = remap_coverage_map_with_options(&map, RemapOptions { drop_unmapped: true });
+    let mut lazy = remap_coverage_map(
+        &map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    );
     (eager, lazy.remove("src/app.ts"))
 }
 
@@ -260,29 +258,28 @@ fn compose_merges_logical_branches_fold_single_truthy_entry() {
     let eager = instrument(
         generated,
         "mod.ts",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            report_logic: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default()
+            .with_input_source_map(Some(composed_input(input_sm.clone())))
+            .with_report_logic(true),
     )
     .unwrap();
     let lazy_instrumented = instrument(
         generated,
         "mod.ts",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm),
-            report_logic: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default()
+            .with_input_source_map(Some(InputSourceMap::new(input_sm)))
+            .with_report_logic(true),
     )
     .unwrap();
     let mut map = BTreeMap::new();
     map.insert("mod.ts".to_string(), lazy_instrumented.coverage_map);
-    let lazy = remap_coverage_map_with_options(&map, RemapOptions { drop_unmapped: true })
-        .remove("src/app.ts")
-        .expect("lazy remap lands on the original path");
+    let lazy = remap_coverage_map(
+        &map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .remove("src/app.ts")
+    .expect("lazy remap lands on the original path");
 
     assert_eq!(
         serde_json::to_value(&eager.coverage_map.b_t).unwrap(),
@@ -479,6 +476,38 @@ fn compose_drops_all_arms_unmapped_branch_and_renumbers() {
 }
 
 #[test]
+fn compose_drops_an_if_with_only_an_implicit_else_left() {
+    // The Istanbul profile gives an implicit `else` no location. When the `if`
+    // itself is unmapped, that arm alone must not keep the branch.
+    let generated = "if (a) {\n  b();\n}\nc();\n";
+    let options = InstrumentOptions::default()
+        .with_compat(Some(CompatProfile::Istanbul))
+        .with_input_source_map(Some(composed_input(line_anchored_partial_map(
+            &[2, 4],
+            4,
+            generated,
+        ))));
+    let eager = instrument(generated, "mod.ts", &options).unwrap();
+
+    assert_eq!(eager.coverage_map.statement_map.len(), 2, "both calls remap");
+    assert!(eager.coverage_map.branch_map.is_empty());
+    assert_no_dangling_branch_counters(&eager);
+}
+
+#[test]
+fn compose_merges_ifs_with_an_implicit_else() {
+    let generated = "if (a) b(); if (c) d();\n";
+    let options = InstrumentOptions::default()
+        .with_compat(Some(CompatProfile::Istanbul))
+        .with_input_source_map(Some(composed_input(line_anchored_map(1, generated))));
+    let eager = instrument(generated, "mod.ts", &options).unwrap();
+
+    assert_eq!(eager.coverage_map.branch_map.len(), 1, "both ifs remap to the full line");
+    assert_eq!(eager.coverage_map.b["0"].len(), 2);
+    assert!(!eager.code.contains(".b[1]"));
+}
+
+#[test]
 fn compose_cross_type_branch_fold_keeps_optional_chain_helper() {
     // A logical chain and an optional-chain link on one anchored line fold
     // onto a single entry, and the fold key ignores branch_type (matching
@@ -503,53 +532,6 @@ fn compose_cross_type_branch_fold_keeps_optional_chain_helper() {
         "the optional-chain helper definition must survive the type-erasing fold"
     );
     assert!(eager.code.matches("_oc(").count() >= 2, "the wrapped link still calls the helper");
-}
-
-#[test]
-fn compose_function_fold_conflict_drops_overlay() {
-    // Two arrows fold onto one decl under the line-anchored map, but their
-    // identities differ (names `f` / `g`, distinct generated decl columns). The
-    // deferred merge detects the conflict and drops the whole overlay; the
-    // eager path must record the conflict at fold time and drop it the same
-    // way, so both overlays are `None`.
-    let generated = "const f = () => 1, g = () => 2;\n";
-    let input_sm = line_anchored_map(generated.lines().count(), generated);
-    let eager = instrument(
-        generated,
-        "mod.ts",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            function_identity_overlay: true,
-            ..InstrumentOptions::default()
-        },
-    )
-    .unwrap();
-    let lazy_instrumented = instrument(
-        generated,
-        "mod.ts",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm),
-            function_identity_overlay: true,
-            ..InstrumentOptions::default()
-        },
-    )
-    .unwrap();
-    let lazy = remap_coverage_map_with_options(
-        &BTreeMap::from([("mod.ts".to_string(), lazy_instrumented.coverage_map)]),
-        RemapOptions { drop_unmapped: true },
-    )
-    .remove("src/app.ts")
-    .expect("lazy remap lands on the original path");
-
-    assert!(
-        eager.coverage_map.x_fallow_function_map.is_none(),
-        "the eager fold of two differing identities drops the overlay"
-    );
-    assert!(
-        lazy.x_fallow_function_map.is_none(),
-        "the deferred merge also drops the overlay on the identity conflict"
-    );
 }
 
 /// Intermediate JS whose first statement maps back to `src/app.ts` but whose
@@ -591,11 +573,7 @@ fn compose_input_source_map_drops_unmapped_positions() {
     let eager = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm.clone()))),
     )
     .unwrap();
     assert_eq!(eager.coverage_map.path, "src/app.ts");
@@ -614,8 +592,12 @@ fn compose_input_source_map_drops_unmapped_positions() {
     // The bug shape, made explicit: WITHOUT dropping (the lazy default), the
     // unmapped statements are kept at their generated line numbers, which exceed
     // the original file's line count.
-    let lazy_kept =
-        remap_coverage(&plain_with_map(&intermediate, &input_sm)).expect("lazy remap succeeds");
+    let lazy_kept = remap_coverage(
+        &plain_with_map(&intermediate, &input_sm),
+        SourceMaps::Embedded,
+        RemapOptions::new(),
+    )
+    .expect("lazy remap succeeds");
     assert!(
         lazy_kept.statement_map.values().any(|loc| loc.start.line > original_line_count),
         "the keep-default lazy path strands unmapped statements past end-of-file"
@@ -623,9 +605,10 @@ fn compose_input_source_map_drops_unmapped_positions() {
 
     // The eager result equals the lazy path with `drop_unmapped`, which is the
     // drop policy both paths follow.
-    let lazy_dropped = remap_coverage_with_options(
+    let lazy_dropped = remap_coverage(
         &plain_with_map(&intermediate, &input_sm),
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("lazy drop remap succeeds");
     assert_eq!(
@@ -655,7 +638,7 @@ fn mapping_after_statement_inputs() -> (String, String) {
 fn compose_input_source_map_keeps_entries_deferred_drop_keeps() {
     // `getMapping` resolves a statement whose generated column precedes its
     // line's first mapping forward to that mapping, so both the eager gate and
-    // the deferred `remap_coverage_with_options(.., { drop_unmapped: true })`
+    // the deferred `remap_coverage` with `drop_unmapped: true`
     // path keep it.
     let (intermediate, input_sm) = mapping_after_statement_inputs();
 
@@ -667,17 +650,14 @@ fn compose_input_source_map_keeps_entries_deferred_drop_keeps() {
     let eager = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm.clone()))),
     )
     .unwrap();
 
-    let deferred = remap_coverage_with_options(
+    let deferred = remap_coverage(
         &plain_with_map(&intermediate, &input_sm),
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("deferred drop remap succeeds");
 
@@ -693,7 +673,7 @@ fn compose_input_source_map_keeps_entries_deferred_drop_keeps() {
         "eager compose keeps the col-0 statement whose line maps at col 2"
     );
 
-    // The eager result is byte-identical to the deferred drop path, so
+    // The eager result equals the result of the deferred drop path, so
     // `remapCoverageMap` on it is a no-op for this shape.
     assert_eq!(
         serde_json::to_value(&eager.coverage_map).unwrap(),
@@ -710,16 +690,13 @@ fn compose_input_source_map_uses_a_later_resolved_source_for_the_drop_gate() {
     let eager = instrument(
         intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.to_string()),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm))),
     )
     .expect("eager instrumentation succeeds");
-    let deferred = remap_coverage_with_options(
+    let deferred = remap_coverage(
         &plain_with_map(intermediate, input_sm),
-        RemapOptions { drop_unmapped: true },
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
     )
     .expect("deferred remap accepts the later source");
 
@@ -738,10 +715,7 @@ fn plain_with_map(intermediate: &str, input_sm: &str) -> FileCoverage {
     instrument(
         intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.to_string()),
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(InputSourceMap::new(input_sm))),
     )
     .unwrap()
     .coverage_map
@@ -802,11 +776,7 @@ fn compose_input_source_map_emits_no_dangling_counters() {
     let eager = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm))),
     )
     .unwrap();
 
@@ -845,11 +815,7 @@ fn compose_input_source_map_keeps_mapped_branch_consistent() {
     let eager = instrument(
         intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm))),
     )
     .unwrap();
     assert_eq!(eager.coverage_map.branch_map.len(), 1, "mapped branch is kept");
@@ -869,11 +835,7 @@ fn compose_input_source_map_bakes_original_positions_into_preamble() {
     let composed = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm.clone()))),
     )
     .unwrap();
     assert!(
@@ -884,7 +846,7 @@ fn compose_input_source_map_bakes_original_positions_into_preamble() {
     let lazy = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions { input_source_map: Some(input_sm), ..InstrumentOptions::default() },
+        &InstrumentOptions::default().with_input_source_map(Some(InputSourceMap::new(input_sm))),
     )
     .unwrap();
     assert!(
@@ -894,22 +856,12 @@ fn compose_input_source_map_bakes_original_positions_into_preamble() {
 }
 
 #[test]
-fn compose_input_source_map_no_op_without_input_map() {
-    // compose_input_source_map is gated on input_source_map being set; with no
-    // map there is nothing to compose, so the result is the plain generated map.
-    let opts = InstrumentOptions { compose_input_source_map: true, ..InstrumentOptions::default() };
-    let result = instrument("const x = 1;", "intermediate.js", &opts).unwrap();
-    assert_eq!(result.coverage_map.path, "intermediate.js", "no map -> path unchanged");
-    assert!(result.coverage_map.input_source_map.is_none());
-}
-
-#[test]
 fn compose_input_source_map_off_keeps_embedded_map() {
     // Default (flag off) preserves the legacy behavior: the input map stays
     // embedded for downstream remap and positions remain generated.
     let (intermediate, input_sm) = three_line_inputs();
     let opts =
-        InstrumentOptions { input_source_map: Some(input_sm), ..InstrumentOptions::default() };
+        InstrumentOptions::default().with_input_source_map(Some(InputSourceMap::new(input_sm)));
     let result = instrument(&intermediate, "intermediate.js", &opts).unwrap();
     assert_eq!(result.coverage_map.path, "intermediate.js");
     assert!(
@@ -924,11 +876,7 @@ fn compose_input_source_map_unusable_map_backs_off() {
     // None; eager compose must back off and leave the embedded map in place so
     // the lazy remap path is still available.
     let input_sm = r#"{"version":3,"sources":[],"mappings":"","names":[]}"#;
-    let opts = InstrumentOptions {
-        input_source_map: Some(input_sm.to_string()),
-        compose_input_source_map: true,
-        ..InstrumentOptions::default()
-    };
+    let opts = InstrumentOptions::default().with_input_source_map(Some(composed_input(input_sm)));
     let result = instrument("const x = 1;", "intermediate.js", &opts).unwrap();
     assert_eq!(result.coverage_map.path, "intermediate.js", "unusable map -> path unchanged");
     assert!(
@@ -938,95 +886,9 @@ fn compose_input_source_map_unusable_map_backs_off() {
 }
 
 #[test]
-fn compose_input_source_map_preserves_function_identity_overlay() {
-    // The function-identity overlay is built before composition and the remap
-    // pipeline does not rewrite it, so the eager overlay must equal the overlay
-    // produced by instrument-then-remap. This keeps the `fallow:fn:<hex>` join
-    // keys stable across the eager and lazy paths. The lazy side uses the same
-    // `drop_unmapped: true` policy the eager path applies, so the parity
-    // assertion stays symmetric; the identity map here maps every position, so
-    // nothing is dropped on either side.
-    let intermediate = "function add(a, b) {\n  return a + b;\n}\n";
-    let original_ts = "function add(a: number, b: number): number {\n  return a + b;\n}\n";
-    let input_sm = format!(
-        r#"{{"version":3,"sources":["src/app.ts"],"sourcesContent":[{original_ts:?}],"mappings":"AAAA;AACA;AACA","names":[]}}"#,
-    );
-
-    let eager = instrument(
-        intermediate,
-        "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm.clone()),
-            compose_input_source_map: true,
-            function_identity_overlay: true,
-            ..InstrumentOptions::default()
-        },
-    )
-    .unwrap();
-
-    let lazy_instrumented = instrument(
-        intermediate,
-        "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm),
-            function_identity_overlay: true,
-            ..InstrumentOptions::default()
-        },
-    )
-    .unwrap();
-    let lazy = remap_coverage_with_options(
-        &lazy_instrumented.coverage_map,
-        RemapOptions { drop_unmapped: true },
-    )
-    .expect("lazy remap succeeds");
-
-    assert!(eager.coverage_map.x_fallow_function_map.is_some(), "overlay survives eager compose");
-    assert_eq!(
-        serde_json::to_value(&eager.coverage_map.x_fallow_function_map).unwrap(),
-        serde_json::to_value(&lazy.x_fallow_function_map).unwrap(),
-        "overlay must be identical across eager and lazy paths"
-    );
-}
-
-#[test]
-fn compose_input_source_map_prunes_overlay_for_dropped_functions() {
-    // When eager compose drops an unmapped function, its
-    // `x_fallow_functionMap` entry drops with it, keeping the overlay 1:1 with
-    // `fnMap`. The input map only maps generated line 1, so `drop` (line 2) is
-    // pruned while `keep` (line 1) survives.
-    let intermediate = "function keep() { return 1; }\nfunction drop() { return 2; }\n";
-    let original_ts = "export function keep() { return 1; }\n"; // one line
-    let input_sm = format!(
-        r#"{{"version":3,"sources":["src/app.ts"],"sourcesContent":[{original_ts:?}],"mappings":"AAAA","names":[]}}"#,
-    );
-
-    let eager = instrument(
-        intermediate,
-        "intermediate.js",
-        &InstrumentOptions {
-            input_source_map: Some(input_sm),
-            compose_input_source_map: true,
-            function_identity_overlay: true,
-            ..InstrumentOptions::default()
-        },
-    )
-    .unwrap();
-
-    let fn_names: Vec<&str> = eager.coverage_map.fn_map.values().map(|f| f.name.as_str()).collect();
-    assert_eq!(fn_names, vec!["keep"], "the unmapped function is dropped from fnMap");
-
-    let overlay = eager.coverage_map.x_fallow_function_map.expect("overlay survives eager compose");
-    assert_eq!(
-        overlay.keys().collect::<Vec<_>>(),
-        eager.coverage_map.fn_map.keys().collect::<Vec<_>>(),
-        "overlay stays 1:1 with fnMap; the dropped function leaves no orphan entry",
-    );
-}
-
-#[test]
 fn compose_input_source_map_does_not_double_compose_output_source_map() {
     // The coverage map and the output `source_map` are independent artifacts.
-    // `compose_input_source_map` rewrites the coverage map, while the output
+    // `InputMapCoverage::Compose` rewrites the coverage map, while the output
     // source map (instrumented JS to original source) is composed once by
     // `finalize_source_map` whatever the flag says. AST-emitted coverage setup
     // can occupy a different number of generated lines when its embedded map
@@ -1036,23 +898,18 @@ fn compose_input_source_map_does_not_double_compose_output_source_map() {
     let without_compose = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            source_map: true,
-            input_source_map: Some(input_sm.clone()),
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default()
+            .with_source_map(true)
+            .with_input_source_map(Some(InputSourceMap::new(input_sm.clone()))),
     )
     .unwrap();
 
     let with_compose = instrument(
         &intermediate,
         "intermediate.js",
-        &InstrumentOptions {
-            source_map: true,
-            input_source_map: Some(input_sm),
-            compose_input_source_map: true,
-            ..InstrumentOptions::default()
-        },
+        &InstrumentOptions::default()
+            .with_source_map(true)
+            .with_input_source_map(Some(composed_input(input_sm))),
     )
     .unwrap();
 
@@ -1090,16 +947,75 @@ fn instrument_crate_reexports_deferred_remap_and_store_apis() {
         .unwrap()
         .coverage_map;
 
-    let remapped_one =
-        remap_coverage_with_loader(&plain, |_| Some(input_sm.clone())).expect("loader remap");
+    let remapped_one = remap_coverage(
+        &plain,
+        SourceMaps::Loader(&|_| Some(input_sm.clone())),
+        RemapOptions::new(),
+    )
+    .expect("loader remap");
     assert_eq!(remapped_one.path, "src/app.ts");
 
     let map = BTreeMap::from([("intermediate.js".to_string(), plain)]);
-    let remapped_map = remap_coverage_map_with_loader(&map, |_| Some(input_sm.clone()));
+    let remapped_map = remap_coverage_map(
+        &map,
+        SourceMaps::Loader(&|_| Some(input_sm.clone())),
+        RemapOptions::new(),
+    );
     assert!(remapped_map.contains_key("src/app.ts"));
-    assert!(remap_coverage_map(&map).contains_key("intermediate.js"));
+    assert!(
+        remap_coverage_map(&map, SourceMaps::Embedded, RemapOptions::new())
+            .contains_key("intermediate.js")
+    );
 
     let mut store = SourceMapStore::new();
     store.add_map_json("intermediate.js", &input_sm);
-    assert!(store.transform_coverage_map(&map).contains_key("src/app.ts"));
+    assert!(
+        remap_coverage_map(&map, SourceMaps::Store(&store), RemapOptions::new())
+            .contains_key("src/app.ts")
+    );
+}
+
+/// Istanbul names and records everything first and remaps later, so a dropped
+/// function still takes a number, and an `if` keeps its implicit `else` only
+/// together with its consequent.
+#[test]
+fn compose_matches_the_deferred_remap_of_strict_istanbul_coverage() {
+    let generated = "\
+helper(() => 1);
+const user = [1].map((n) => n);
+function f(a) {
+  /* istanbul ignore if */
+  if (a) { return 1; }
+  if (user) { return 2; }
+}
+";
+    let input_sm = line_anchored_partial_map(&[2, 3, 4, 5, 6, 7], 7, generated);
+    let strict = |input| {
+        InstrumentOptions::default()
+            .with_compat(Some(CompatProfile::Istanbul))
+            .with_input_source_map(Some(input))
+    };
+    let eager = strict(composed_input(input_sm.clone()));
+    let eager = instrument(generated, "intermediate.js", &eager).unwrap().coverage_map;
+    let raw = strict(InputSourceMap::new(input_sm));
+    let raw = instrument(generated, "intermediate.js", &raw).unwrap().coverage_map;
+    let map = BTreeMap::from([("intermediate.js".to_string(), raw)]);
+    let lazy = remap_coverage_map(
+        &map,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .remove("src/app.ts")
+    .expect("the mapped lines stay");
+
+    let names = |coverage: &FileCoverage| {
+        coverage.fn_map.values().map(|entry| entry.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&eager), ["(anonymous_1)", "f"]);
+    assert_eq!(names(&eager), names(&lazy));
+    assert_eq!(eager.branch_map.len(), 1, "only the second if is a branch");
+    assert_eq!(
+        serde_json::to_value(&eager.branch_map).unwrap(),
+        serde_json::to_value(&lazy.branch_map).unwrap(),
+    );
 }

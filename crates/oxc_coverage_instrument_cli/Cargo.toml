@@ -1,10 +1,9 @@
 [package]
 name = "oxc_coverage_instrument_cli"
-version = "0.2.0"
+version.workspace = true
 authors.workspace = true
 edition.workspace = true
 description = "CLI for Istanbul-compatible coverage instrumentation and reporting, built on Oxc (unofficial)"
-homepage.workspace = true
 keywords.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -24,11 +23,11 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-oxc_coverage_instrument = { workspace = true }
-oxc_coverage_report = { workspace = true }
-# `Format::Html` and `html::HtmlOptions` are used unconditionally, so the
-# reporter crate's optional `html` feature is a hard requirement here.
-oxc_coverage_reports = { workspace = true, features = ["html"] }
+# `--wall-time` is an unconditional flag of the binary.
+fallow_coverage_extensions = { workspace = true }
+oxc_coverage_instrument = { workspace = true, features = ["typescript"] }
+# `--format html` is an unconditional value of the binary, with highlighted source.
+oxc_coverage_reports = { workspace = true, features = ["html", "highlight"] }
 oxc_coverage_types = { workspace = true }
 
 serde_json = { workspace = true }

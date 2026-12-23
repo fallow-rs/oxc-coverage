@@ -1,26 +1,17 @@
 //! Standalone position-remap predicate for the eager instrument-time drop gate.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeMap};
 
 use oxc_coverage_types::{FileCoverage, Location, Position};
 use srcmap_sourcemap::SourceMap;
 
 use crate::{
-    apply::apply_source_map_single_result_with_caches,
+    apply::{apply_source_map_single_result_with_caches, apply_source_map_to_map_with_caches},
     context::{RemapCaches, RemapContext},
     get_mapping::{get_mapped_location_cached, get_mapping_location_cached},
-    options::RemapOptions,
+    options::{RangeEnds, RemapOptions},
     sources::has_resolved_source,
 };
-
-/// Generated-line adjustment applied before output-map composition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GeneratedLineShift {
-    /// First generated line whose mappings move down.
-    pub first_following_line: u32,
-    /// Number of generated lines inserted before `first_following_line`.
-    pub line_delta: u32,
-}
 
 /// A prepared, parsed `inputSourceMap` with reusable lookup caches.
 ///
@@ -52,9 +43,16 @@ impl PositionRemapper {
         Some(Self { sm, caches: RefCell::new(RemapCaches::default()) })
     }
 
+    /// Resolve range ends with `range_ends` in every lookup of this remapper.
+    #[must_use]
+    pub fn with_range_ends(mut self, range_ends: RangeEnds) -> Self {
+        self.caches = RefCell::new(RemapCaches::new(range_ends));
+        self
+    }
+
     /// Whether an istanbul `Location` survives `getMapping` resolution, that is
-    /// whether `remap_coverage_with_options(.., RemapOptions { drop_unmapped:
-    /// true })` would keep the entry.
+    /// whether [`crate::remap_coverage`] with
+    /// [`RemapOptions::drop_unmapped`] would keep the entry.
     ///
     /// The eager AST-level drop gate consults this so it agrees with the
     /// deferred prune by construction: both ask `get_mapping_location`, so a
@@ -107,6 +105,18 @@ impl PositionRemapper {
         )
     }
 
+    /// Remap one coverage object to every original source of this source map,
+    /// as [`crate::remap_coverage_to_map`] does.
+    #[must_use]
+    pub fn remap_coverage_to_map(
+        &self,
+        coverage: &FileCoverage,
+        options: RemapOptions,
+    ) -> Option<BTreeMap<String, FileCoverage>> {
+        let mut caches = self.caches.borrow_mut();
+        apply_source_map_to_map_with_caches(coverage, &self.sm, options, true, &mut caches)
+    }
+
     /// `true` when the istanbul position (1-based `line`, 0-based UTF-16
     /// `column`) has a direct greatest-lower-bound mapping, or is the
     /// `line == 0` sentinel.
@@ -125,39 +135,12 @@ impl PositionRemapper {
 #[must_use]
 pub fn finalize_generated_source_map(
     output_json: &str,
-    shift: Option<GeneratedLineShift>,
     prepared_input: Option<&PositionRemapper>,
     input_source_map_json: Option<&str>,
 ) -> String {
-    let Ok(mut output_sm) = SourceMap::from_json(output_json) else {
+    let Ok(output_sm) = SourceMap::from_json(output_json) else {
         return output_json.to_string();
     };
-    if let Some(shift) = shift {
-        let mappings = output_sm
-            .all_mappings()
-            .iter()
-            .copied()
-            .map(|mut mapping| {
-                if mapping.generated_line >= shift.first_following_line {
-                    mapping.generated_line =
-                        mapping.generated_line.saturating_add(shift.line_delta);
-                }
-                mapping
-            })
-            .collect();
-        output_sm = SourceMap::from_parts_with_extensions(
-            output_sm.file.clone(),
-            output_sm.source_root.clone(),
-            output_sm.sources.clone(),
-            output_sm.sources_content.clone(),
-            output_sm.names.clone(),
-            mappings,
-            output_sm.ignore_list.clone(),
-            output_sm.debug_id.clone(),
-            output_sm.scopes.clone(),
-            output_sm.extensions.clone(),
-        );
-    }
 
     let parsed_input = if prepared_input.is_none() {
         input_source_map_json.and_then(|json| SourceMap::from_json(json).ok())

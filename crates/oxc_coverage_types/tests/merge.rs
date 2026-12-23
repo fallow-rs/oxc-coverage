@@ -107,6 +107,21 @@ fn statement_id_named_start_keeps_unknown_end_column() {
 }
 
 #[test]
+fn a_column_above_the_u32_range_is_not_an_unknown_column() {
+    let parse = |column: &str, hits: u32| -> MergeableCoverageMap {
+        serde_json::from_str(&format!(
+            r#"{{"/a.js":{{"path":"/a.js","statementMap":{{"0":{{"start":{{"line":1,"column":0}},"end":{{"line":1,"column":{column}}}}}}},"fnMap":{{}},"branchMap":{{}},"s":{{"0":{hits}}},"f":{{}},"b":{{}}}}}}"#,
+        ))
+        .unwrap()
+    };
+    let mut merged = parse("5000000000", 2);
+    merge_coverage_map(&mut merged, &parse("7", 3), UnknownColumns::Null);
+    // The first statement contains the second one, so the second one adds its hits.
+    let hits: Vec<u32> = merged.into_coverage_map()["/a.js"].s.values().copied().collect();
+    assert_eq!(hits, [2, 5]);
+}
+
+#[test]
 fn anonymous_u64_max_collision_does_not_panic() {
     let a: MergeableCoverageMap = serde_json::from_str(
         r#"{"/a.js":{"path":"/a.js","statementMap":{},"fnMap":{"0":{"name":"(anonymous_18446744073709551615)","line":1,"decl":{"start":{"line":1,"column":0},"end":{"line":1,"column":1}},"loc":{"start":{"line":1,"column":2},"end":{"line":1,"column":9}}}},"branchMap":{},"s":{},"f":{"0":1},"b":{}}}"#,

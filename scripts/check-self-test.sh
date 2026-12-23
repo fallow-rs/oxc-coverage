@@ -352,7 +352,6 @@ write_fake_surface_fixture() {
     "writeFileSync(new URL('../browser.js', import.meta.url), 'selector\\n');" \
     >"$napi_dir/scripts/patch-browser-loader.mjs"
   : >"$napi_dir/scripts/patch-wasi-browser-shim.mjs"
-  : >"$napi_dir/scripts/patch-wasi-emnapi-plugins.mjs"
   printf '%s\n' \
     "import { copyFileSync, readFileSync } from 'node:fs';" \
     "const root = new URL('../', import.meta.url);" \
@@ -478,6 +477,35 @@ $ROOT||test -p oxc_coverage_instrument --features ast-api --doc
 $ROOT||clippy -p oxc_coverage_instrument --features ast-api --all-targets -- -D warnings
 $ROOT|-D warnings|doc -p oxc_coverage_instrument --features ast-api --no-deps --document-private-items" \
   "ast-api cargo commands"
+
+mkdir -p "$TMP/matrix-bin"
+cp "$TMP/ast-bin/cargo" "$TMP/matrix-bin/cargo"
+# shellcheck disable=SC2016
+printf '%s\n' '#!/bin/sh' 'printf "%s||node %s\n" "$PWD" "$*" >>"$FAKE_AST_CARGO_LOG"' \
+  >"$TMP/matrix-bin/node"
+chmod +x "$TMP/matrix-bin/node"
+FAKE_AST_CARGO_LOG="$TMP/matrix-cargo.log" PATH="$TMP/matrix-bin:/usr/bin:/bin" \
+  "$CHECK" feature-matrix >"$TMP/feature-matrix.log" 2>&1
+assert_equal "$(<"$TMP/matrix-cargo.log")" "$ROOT||node scripts/check-feature-boundaries.test.mjs
+$ROOT||test -p oxc_coverage_instrument --no-default-features --all-targets
+$ROOT||test -p oxc_coverage_instrument --no-default-features --doc
+$ROOT||clippy -p oxc_coverage_instrument --no-default-features --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --no-default-features --no-deps --document-private-items
+$ROOT||test -p oxc_coverage_instrument --all-targets
+$ROOT||test -p oxc_coverage_instrument --doc
+$ROOT||clippy -p oxc_coverage_instrument --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --no-deps --document-private-items
+$ROOT||test -p oxc_coverage_instrument --no-default-features --features ast-api --all-targets
+$ROOT||test -p oxc_coverage_instrument --no-default-features --features ast-api --doc
+$ROOT||clippy -p oxc_coverage_instrument --no-default-features --features ast-api --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --no-default-features --features ast-api --no-deps --document-private-items
+$ROOT||test -p oxc_coverage_instrument --features ast-api --all-targets
+$ROOT||test -p oxc_coverage_instrument --features ast-api --doc
+$ROOT||clippy -p oxc_coverage_instrument --features ast-api --all-targets -- -D warnings
+$ROOT|-D warnings|doc -p oxc_coverage_instrument --features ast-api --no-deps --document-private-items
+$ROOT||clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings
+$ROOT||node scripts/check-feature-boundaries.mjs" \
+  "feature-matrix commands"
 
 stale_root="$TMP/stale-napi-root"
 stale_napi="$stale_root/crates/oxc_coverage_instrument_napi"
@@ -617,6 +645,7 @@ expected_profiles=(
   doc-test
   rust-doc
   ast-api
+  feature-matrix
   typos
   version-sync
   napi-test
@@ -654,9 +683,11 @@ assert_equal "$actual_list" "$expected_list" "profile inventory"
 sed -n '/^run_all_local() {$/,/^}$/p' "$CHECK" >"$TMP/all-local-body.log"
 assert_contains "$TMP/all-local-body.log" "run_self_test"
 assert_contains "$TMP/all-local-body.log" "run_ast_api"
+assert_contains "$TMP/all-local-body.log" "run_feature_matrix"
 assert_contains "$TMP/all-local-body.log" "run_real_world_gates"
 
 sed -n '/^run_version_sync() {$/,/^}$/p' "$CHECK" >"$TMP/version-sync-body.log"
+assert_contains "$TMP/version-sync-body.log" "./scripts/version.py check"
 assert_contains \
   "$TMP/version-sync-body.log" \
   "node scripts/npm-pack-surface-check.mjs --metadata-only"
@@ -667,6 +698,9 @@ if ! workflow_check_has_linux_profile_step "$workflow" "Verification runner self
 fi
 if ! workflow_check_has_linux_profile_step "$workflow" "Check experimental AST API" "ast-api"; then
   fail "CI check job is missing the Linux-only ast-api profile"
+fi
+if ! workflow_check_has_linux_profile_step "$workflow" "Check feature matrix" "feature-matrix"; then
+  fail "CI check job is missing the Linux-only feature-matrix profile"
 fi
 if ! workflow_real_world_job_is_gated "$workflow"; then
   fail "CI real-world-parity job is missing manifest-keyed preparation or repository gates"

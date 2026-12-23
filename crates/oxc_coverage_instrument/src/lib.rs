@@ -39,15 +39,32 @@
 //! An experimental host-owned AST entry point is available with the `ast-api`
 //! crate feature. The default feature set exposes only the source-to-source API.
 //!
+//! ## Cargo features
+//!
+//! The default build is core coverage and the TypeScript strip pass. Set
+//! `default-features = false` for core coverage alone, without the
+//! `oxc_transformer` dependency.
+//!
+//! | Feature | Adds |
+//! |:--------|:-----|
+//! | `typescript` (default) | `InstrumentOptions::typescript`, `TypeScriptOptions`, and `DecoratorMode`. Adds the `oxc_transformer` dependency. |
+//! | `ast-api` | The experimental host-owned AST entry point and the extension API. |
+//!
+//! A feature adds fields to [`InstrumentOptions`]. Features are additive: the
+//! struct is `#[non_exhaustive]`, so callers build it from
+//! [`InstrumentOptions::default`] with the `with_*` methods, and a new field
+//! breaks no caller.
+//!
 //! ### Composing an input source map
 //!
-//! [`InstrumentOptions::compose_input_source_map`] folds
+//! [`InputMapCoverage::Compose`] folds the
 //! [`InstrumentOptions::input_source_map`] into the coverage map during
-//! instrumentation instead of embedding it for downstream composition.
+//! instrumentation. The default, [`InputMapCoverage::Embed`], stores the input
+//! map on the coverage map for downstream composition.
 //!
 //! The resulting [`FileCoverage`] (and the `coverageData` literal baked into
-//! the instrumented code's preamble, hence the runtime coverage variable)
-//! carries original-source positions, is re-keyed by the original source
+//! the coverage setup of the instrumented code, hence the runtime coverage
+//! variable) carries original-source positions, is re-keyed by the original source
 //! `path`, and has no `inputSourceMap` field. A subsequent [`remap_coverage`]
 //! / `remapCoverageMap` on the result is a no-op. This trades the
 //! per-collection remap round-trip (instrument, then walk every entry through
@@ -61,19 +78,26 @@
 //! is then a pure remap of the surviving positions, and never emits past-EOF
 //! entries.
 //!
-//! If the input map is unusable (declares no source, fails to parse) the gate
-//! is off and the embedded `inputSourceMap` is left in place so the lazy remap
-//! path still works.
+//! Some input maps cannot compose. The coverage map then keeps the path and the
+//! positions of the input code, and the instrumenter returns no error:
+//!
+//! - Valid JSON that is not a usable source map, for example a map without a
+//!   source: the coverage map gets the JSON as `inputSourceMap`, and each entry
+//!   stays.
+//! - A source map with several sources, whose mappings do not lead to exactly
+//!   one of them: the coverage map gets the `inputSourceMap`, for a later remap.
+//!   Entries without a mapping are dropped.
+//! - Text that is not JSON: the coverage map has no `inputSourceMap`.
 //!
 //! ### TypeScript and decorators
 //!
-//! [`InstrumentOptions::strip_typescript`] runs `oxc_transformer`'s
+//! `InstrumentOptions::typescript` (default crate feature `typescript`) runs `oxc_transformer`'s
 //! TypeScript-strip pass on the parsed AST before coverage instrumentation.
 //! Set it when passing raw TypeScript that has not been pre-transformed by
 //! Babel / tsc / esbuild. The output is instrumented JavaScript whose
-//! `statementMap` / `branchMap` positions reference the original TypeScript
-//! byte offsets, because surviving AST nodes retain their `Span` through the
-//! strip pass. **If it is left off and raw TypeScript is passed, the output
+//! `statementMap` / `branchMap` positions are lines and UTF-16 columns of the
+//! original TypeScript source, because surviving AST nodes retain their `Span`
+//! through the strip pass. **If it is left off and raw TypeScript is passed, the output
 //! contains TypeScript syntax and is not executable as JavaScript** (no error
 //! is returned). JSX is preserved verbatim on `.tsx` files: the codegen pass
 //! emits it unchanged.
@@ -82,12 +106,12 @@
 //! alike) flows through unchanged. NestJS / Angular / TypeORM users who need
 //! `@Injectable()` / `@Controller()` classes lowered into `_decorate(...)`
 //! calls, with or without `design:type` / `design:paramtypes` metadata, set
-//! [`InstrumentOptions::decorator_mode`] to [`DecoratorMode::Experimental`] or
-//! [`DecoratorMode::ExperimentalWithMetadata`].
+//! `TypeScriptOptions::decorators` to `DecoratorMode::Experimental` or
+//! `DecoratorMode::ExperimentalWithMetadata`.
 //!
-//! [`InstrumentOptions::strict_null_checks`] is only consulted under
-//! [`DecoratorMode::ExperimentalWithMetadata`], where it decides how a
-//! nullable union is written into the emitted `design:type` metadata. With
+//! The `strict_null_checks` field of
+//! `DecoratorMode::ExperimentalWithMetadata` decides how a nullable union is
+//! written into the emitted `design:type` metadata. With
 //! `true`, `foo: string | null` emits `Object`, matching what `tsc` does under
 //! `strictNullChecks`. With `false`, `null` and `undefined` are elided from
 //! the union first, so the same property emits `String`. Getting this wrong is
@@ -109,7 +133,7 @@
 //! take precedence; only the `(anonymous_N)` fallback is replaced. Because the
 //! name comes from the callee it is stable across rebuilds, where the
 //! `(anonymous_N)` counter renumbers as unrelated functions are added, which
-//! matters for downstream tools that key function identity on the name.
+//! matters for downstream tools that use the name to find a function again.
 //!
 //! Only the callee is used, never a sibling string argument such as a route
 //! path or a test description: the traversal ancestor for an argument position
@@ -135,62 +159,44 @@
 //! no counter and no other entry of the coverage map. The strict Istanbul
 //! profile ignores it.
 //!
-//! ### Wall-time instrumentation
-//!
-//! [`InstrumentOptions::wall_time`] turns on per-function wall-time sampling.
-//! When unset, the instrumenter emits identical code and coverage maps.
-//!
-//! Each wrapped function checks an inline `Int32Array` countdown. Unsampled
-//! calls do not read a clock or allocate an object. Sampled calls update
-//! `globalThis.__fallow_wall_time__[path]` with monotonic totals keyed by the
-//! `fnMap` ids from `globalThis.__coverage__`:
-//! `{ path, hash, sampleRate, sampleEvery, f: { [id]: { samples, totalMs, selfMs, maxTotalMs, histogram } } }`.
-//!
-//! - **Total time (`totalMs`)**: measures elapsed wall time from entry to
-//!   return or throw. For `async` functions and non-async functions that
-//!   return a native `Promise`, measurement continues until settlement.
-//! - **Self time (`selfMs`)**: measures active synchronous time. It excludes
-//!   nested sampled calls (including cross-file calls) and awaited idle time.
-//!   An `async` function with `for await` or `await using` records `totalMs`
-//!   and `0` `selfMs` to keep the sync stack balanced.
-//! - **Histogram (`histogram`)**: counts sampled calls by total time in 16
-//!   log2 buckets. Bucket `0` counts calls below 0.25 ms, bucket `k` counts
-//!   calls in `[2^(k-3), 2^(k-2))` ms, and bucket `15` counts calls of
-//!   4096 ms or more.
-//! - **Skipped functions**: the instrumenter skips generators (`function*`,
-//!   `async function*`) and pragma-ignored functions. It also skips bodies
-//!   whose top-level function declarations collide with a parameter, a `var`,
-//!   another function declaration, or a direct `eval` call.
-//!
 //! ## References
 //!
 //! - <https://github.com/istanbuljs/istanbuljs/tree/istanbul-lib-instrument-v6.0.3/packages/istanbul-lib-instrument>
 
-mod arrow_body;
+mod adapter;
 mod coverage_builder;
+mod coverage_json;
+mod extension;
+mod input_source_map;
 mod instrument;
-mod pragma;
 mod source_text;
-mod transform;
+#[cfg(feature = "typescript")]
+mod typescript;
 mod v8_to_istanbul;
+mod vite_code;
 
+#[cfg(feature = "ast-api")]
+pub use extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
+pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
-    CompatProfile, DecoratorMode, InstrumentError, InstrumentOptions, InstrumentResult,
-    InstrumentSourceType, WALL_TIME_VARIABLE, WallTimeOptions, instrument,
+    CompatProfile, InstrumentError, InstrumentOptions, InstrumentResult, InstrumentSourceType,
+    instrument,
 };
 #[cfg(feature = "ast-api")]
-pub use instrument::{InstrumentProgramResult, instrument_program};
+pub use instrument::{
+    InstrumentProgramResult, instrument_program, instrument_program_with, instrument_with,
+};
 pub use oxc_coverage_source_maps::{
-    PositionRemapper, RemapOptions, SourceMapStore, remap_coverage, remap_coverage_map,
-    remap_coverage_map_with_loader, remap_coverage_map_with_loader_and_options,
-    remap_coverage_map_with_options, remap_coverage_with_loader,
-    remap_coverage_with_loader_and_options, remap_coverage_with_options,
+    PositionRemapper, RangeEnds, RemapOptions, SourceMapStore, SourceMaps, remap_coverage,
+    remap_coverage_map, remap_coverage_to_map,
 };
 pub use oxc_coverage_types::{
     BranchEntry, CoverageMapValidationError, FileCoverage, FnEntry, Location, Position,
     UnhandledPragma, parse_coverage_map, parse_coverage_map_validated,
 };
+#[cfg(feature = "typescript")]
+pub use typescript::{DecoratorMode, TypeScriptOptions};
 pub use v8_to_istanbul::{
-    V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, v8_to_istanbul,
-    v8_to_istanbul_with_loader,
+    V8CoverageRange, V8FunctionCoverage, V8ToIstanbulError, V8ToIstanbulOptions, v8_to_istanbul,
+    v8_to_istanbul_with_loader, v8_to_istanbul_with_options,
 };

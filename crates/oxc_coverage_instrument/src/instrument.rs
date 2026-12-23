@@ -1,34 +1,34 @@
 //! Top-level instrumentation API.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use oxc_allocator::Allocator;
-use oxc_ast::{
-    AstKind,
-    ast::{Expression, Program, Statement},
-    builder::AstBuilder,
-};
+use oxc_ast::{AstKind, ast::Program};
 use oxc_ast_visit::Visit;
 use oxc_codegen::{Codegen, CodegenOptions};
-use oxc_coverage_types::{FileCoverage, UnhandledPragma};
+use oxc_coverage_source_maps::RangeEnds;
+use oxc_coverage_transform::{
+    self as kernel, CoverageBindings, CoverageJson, CoverageMetadata, PragmaMap, PreExpandedArrows,
+    SetupInputs, TransformInput, TransformOutput, djb31_hex, insert_coverage_setup,
+    instrument_counters, pre_expand_concise_arrow_bodies,
+};
+use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, UnhandledPragma};
 use oxc_coverage_v8::ClassMemberSpans;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_semantic::{Scoping, SemanticBuilder};
-use oxc_span::{GetSpan, SPAN, SourceType, Span};
-use oxc_transformer::{
-    DecoratorOptions, JsxOptions, TransformOptions, Transformer, TypeScriptOptions,
-};
-use oxc_traverse::traverse_mut;
+use oxc_span::{GetSpan, SourceType, Span};
 
-use crate::arrow_body::{PreExpandedArrows, pre_expand_concise_arrow_bodies};
-use crate::coverage_builder::{CoverageMaps, build_file_coverage, build_function_identity_map};
-use crate::pragma::PragmaMap;
-use crate::transform::{
-    CoverageState, CoverageTransform, PreambleInputs, TransformInit, WALL_TIME_BINDING_SUFFIXES,
-    WallTimePreambleInputs, append_wall_time_helpers, djb31_hex, generate_cov_fn_name,
-    generate_preamble_source,
-};
+use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
+use crate::coverage_builder::build_file_coverage;
+use crate::coverage_json::coverage_json;
+use crate::extension::{CoverageMapFacts, InstrumentExtension, SetupSite, TransformSite};
+use crate::input_source_map::{InputMapCoverage, InputSourceMap};
+use crate::source_text::LineIndex;
+#[cfg(feature = "typescript")]
+use crate::typescript::{TypeScriptOptions, strip_typescript};
+use crate::v8_to_istanbul::V8ToIstanbulOptions;
+use crate::vite_code::ViteCode;
 
 /// Parser source type supplied explicitly by an embedding host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,13 @@ pub enum CompatProfile {
 }
 
 /// Options for the `instrument` function.
+///
+/// Start from [`InstrumentOptions::default`] and chain the `with_*` methods,
+/// one for each field. The fields are public, so `options.report_logic = true`
+/// also works. The struct is `#[non_exhaustive]`: a crate feature can add a
+/// field, and the caller still compiles.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct InstrumentOptions {
     /// Optional compatibility preset. Defaults to the native Oxc behavior.
     pub compat: Option<CompatProfile>,
@@ -83,20 +89,12 @@ pub struct InstrumentOptions {
     pub coverage_variable: String,
     /// Whether to generate a source map for the instrumented output.
     pub source_map: bool,
-    /// Input source map JSON string from a prior transformation (e.g., TypeScript -> JS).
-    /// When provided, this is stored on the `FileCoverage` as `inputSourceMap` so
-    /// downstream tools (nyc, istanbul-reports) can chain back to the original source.
-    pub input_source_map: Option<String>,
-    /// When true AND [`InstrumentOptions::input_source_map`] is set, compose the
-    /// input source map into the coverage map during instrumentation instead of
-    /// embedding it for downstream composition. Has no effect when
-    /// `input_source_map` is `None`.
+    /// The source map of an earlier transform of the input, and what to do with
+    /// it: embed it in the coverage map or compose the two, and chain the
+    /// output source map through it or not.
     ///
-    /// See [Composing an input source map](crate#composing-an-input-source-map)
-    /// for what this changes about the emitted map and counters.
-    ///
-    /// Defaults to `false`.
-    pub compose_input_source_map: bool,
+    /// Defaults to `None`, for an input that no earlier transform produced.
+    pub input_source_map: Option<InputSourceMap>,
     /// When true, adds truthy-value tracking (`bT`) for logical expression operands.
     /// This enables nyc-style logic coverage that tracks not just which branch was
     /// taken, but whether each operand evaluated to a truthy value.
@@ -108,9 +106,9 @@ pub struct InstrumentOptions {
     /// instrumentation cannot detach the method from its `this` value.
     ///
     /// Set to false to leave optional chains native: no `cov_fn_oc` helper is
-    /// emitted and no `optional-chain` branch is registered. This matches
-    /// `istanbul-lib-instrument` byte-for-byte on `?.` and avoids the
-    /// per-operand helper-call overhead in optional-chain-dense hot paths.
+    /// emitted and no `optional-chain` branch is registered.
+    /// `istanbul-lib-instrument` also records no branch for `?.`. This avoids
+    /// the per-operand helper-call overhead in optional-chain-dense hot paths.
     /// Statement, function, and other branch coverage are unaffected.
     ///
     /// Defaults to `true`.
@@ -119,51 +117,21 @@ pub struct InstrumentOptions {
     /// Matches Istanbul's `ignoreClassMethods` behavior for class methods and
     /// named function expressions with a matching id.
     pub ignore_class_methods: Vec<String>,
-    /// When true, run `oxc_transformer`'s TypeScript-strip pass on the parsed
-    /// AST before coverage instrumentation. Set this when passing raw
-    /// TypeScript source that has not been pre-transformed by Babel / tsc /
-    /// esbuild.
+    /// Remove TypeScript syntax before coverage instrumentation, with
+    /// `oxc_transformer`'s TypeScript-strip pass. `None` leaves the program as
+    /// the parser gives it. Set this when passing raw TypeScript source that
+    /// has not been pre-transformed by Babel / tsc / esbuild.
     ///
     /// See [TypeScript and decorators](crate#typescript-and-decorators) for the
     /// positions the stripped output reports and what happens to raw TypeScript
     /// when this is left off.
     ///
-    /// Defaults to `false`, for callers that supply JavaScript already
+    /// Defaults to `None`, for callers that supply JavaScript already
     /// transformed by Babel / tsc / esbuild.
-    pub strip_typescript: bool,
-    /// How decorator syntax is handled by the strip pass. See
-    /// [`DecoratorMode`] for the variants and their semantics. Has no effect
-    /// unless `strip_typescript` is also true.
     ///
-    /// Defaults to [`DecoratorMode::PassThrough`]: decorator syntax flows
-    /// through verbatim and a downstream tool is responsible for lowering it.
-    pub decorator_mode: DecoratorMode,
-    /// Whether the source is compiled under [`strictNullChecks`]. Only
-    /// consulted when `decorator_mode` is
-    /// [`DecoratorMode::ExperimentalWithMetadata`], where it decides how a
-    /// nullable union is written into the emitted `design:type` metadata.
-    ///
-    /// See [TypeScript and decorators](crate#typescript-and-decorators) for the
-    /// consumers that read that metadata and why a mismatch is silent.
-    ///
-    /// Defaults to `true`, matching both the oxc default and `tsc` under
-    /// `strict`.
-    ///
-    /// [`strictNullChecks`]: https://www.typescriptlang.org/tsconfig#strictNullChecks
-    pub strict_null_checks: bool,
-    /// When true, attach an optional `x_fallow_functionMap` overlay to the
-    /// resulting `FileCoverage`. The overlay carries a stable
-    /// `fallow:fn:<hex>` identity per function, keyed by the same ids as
-    /// `fnMap`, derived from `(path, name, decl span, loc span)`. Standard
-    /// Istanbul consumers ignore the `x_`-prefixed field; downstream
-    /// code-quality tools (Fallow et al.) use it to join AST inventories,
-    /// runtime coverage, and source-mapped positions across runs without
-    /// reconstructing identity from `(path, name, line, column)` after the
-    /// fact.
-    ///
-    /// Defaults to `false`, which keeps the serialized map to the fields
-    /// Istanbul consumers expect.
-    pub function_identity_overlay: bool,
+    /// Available with the `typescript` crate feature, a default feature.
+    #[cfg(feature = "typescript")]
+    pub typescript: Option<TypeScriptOptions>,
     /// When true, give a name to a function/arrow expression that is a direct
     /// argument of a call or `new` expression and has no other inferable name,
     /// derived from the callee: `arr.map(x => x)` gives `"map"`.
@@ -183,125 +151,6 @@ pub struct InstrumentOptions {
     /// The strict Istanbul profile ignores this option. Defaults to `false`,
     /// which keeps the `istanbul-lib-instrument` shape.
     pub if_consequent_location: bool,
-    /// Opt-in per-function wall-time instrumentation. When set, eligible
-    /// function bodies are wrapped to sample total wall time and self time
-    /// into `globalThis.__fallow_wall_time__[path]`.
-    ///
-    /// Defaults to `None`, which emits no timing wrapper or helper.
-    pub wall_time: Option<WallTimeOptions>,
-}
-
-/// Global variable name used to store per-file wall-time aggregates.
-pub const WALL_TIME_VARIABLE: &str = "__fallow_wall_time__";
-
-/// Options for opt-in per-function wall-time instrumentation.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WallTimeOptions {
-    /// Fraction of calls sampled per function, in `(0.0, 1.0]`.
-    ///
-    /// Defaults to `0.01` (1 in 100 calls). Set to `1.0` to sample every call.
-    pub sample_rate: f64,
-}
-
-impl WallTimeOptions {
-    /// Default sampling rate (1 in 100 calls).
-    pub const DEFAULT_SAMPLE_RATE: f64 = 0.01;
-
-    /// Create wall-time options with an explicit per-call sample rate.
-    #[must_use]
-    pub const fn new(sample_rate: f64) -> Self {
-        Self { sample_rate }
-    }
-
-    /// Validate `sample_rate` and convert it to an integer stride in
-    /// `1..=i32::MAX`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InstrumentError::InvalidWallTimeSampleRate`] when
-    /// `sample_rate` is not finite, outside `(0.0, 1.0]`, or smaller than
-    /// `1 / i32::MAX`.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "stride is validated finite and within 1.0..=f64::from(i32::MAX)"
-    )]
-    pub(crate) fn validated_sample_every(self) -> Result<u32, InstrumentError> {
-        let rate = self.sample_rate;
-        if !rate.is_finite() || rate <= 0.0 || rate > 1.0 {
-            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
-        }
-        let max_stride = f64::from(i32::MAX);
-        let stride = (1.0 / rate).round();
-        if !stride.is_finite() || stride < 1.0 || stride > max_stride {
-            return Err(InstrumentError::InvalidWallTimeSampleRate(rate));
-        }
-        Ok(stride as u32)
-    }
-}
-
-impl Default for WallTimeOptions {
-    fn default() -> Self {
-        Self { sample_rate: Self::DEFAULT_SAMPLE_RATE }
-    }
-}
-
-/// How `strip_typescript` handles decorator syntax.
-///
-/// The Rust API uses a single enum so invalid combinations (e.g. "emit
-/// metadata without lowering decorators") are unrepresentable; the
-/// upstream `oxc_transformer` decorator pass is gated on legacy-mode being
-/// on, and metadata emission is only meaningful when lowering is active.
-///
-/// The napi surface keeps the two-optional-boolean shape
-/// (`experimentalDecorators` + `emitDecoratorMetadata`) familiar from
-/// `tsconfig.json` and reconstructs this enum on the adapter side,
-/// returning a JS `Error` for the invalid combination instead of silently
-/// promoting it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DecoratorMode {
-    /// Decorator syntax flows through verbatim. A downstream tool (Babel,
-    /// tsc, esbuild) is expected to lower it.
-    #[default]
-    PassThrough,
-    /// Lower TypeScript `experimentalDecorators` syntax (the
-    /// `@Injectable()` / `@Controller()` style used by NestJS, Angular,
-    /// class-validator, TypeORM) into runtime `_decorate(...)` calls. No
-    /// `design:type` / `design:paramtypes` / `design:returntype` metadata
-    /// is emitted. Mirrors `experimentalDecorators: true` +
-    /// `emitDecoratorMetadata: false` in `tsconfig.json`.
-    ///
-    /// The transformer emits ES module imports from
-    /// `@oxc-project/runtime/helpers/*` at the top of the file; consumers
-    /// must install `@oxc-project/runtime` (or provide an equivalent
-    /// shim). See the README for details and troubleshooting.
-    Experimental,
-    /// Lower experimental decorators AND emit TypeScript-style decorator
-    /// metadata (`design:type`, `design:paramtypes`, `design:returntype`)
-    /// as `_decorateMetadata(...)` calls alongside each decorated class /
-    /// method / property / accessor. Required for NestJS dependency
-    /// injection, TypeORM column type inference, and class-validator's
-    /// metadata-driven validation. Mirrors `experimentalDecorators: true`
-    /// + `emitDecoratorMetadata: true` in `tsconfig.json`.
-    ///
-    /// Same `@oxc-project/runtime` requirement as [`Self::Experimental`].
-    ExperimentalWithMetadata,
-}
-
-impl DecoratorMode {
-    /// Whether legacy decorator lowering should be enabled on the upstream
-    /// transformer (i.e. `DecoratorOptions::legacy`).
-    #[must_use]
-    pub const fn legacy(self) -> bool {
-        matches!(self, Self::Experimental | Self::ExperimentalWithMetadata)
-    }
-
-    /// Whether `design:type` / `design:paramtypes` / `design:returntype`
-    /// metadata should be emitted alongside lowered decorators.
-    #[must_use]
-    pub const fn emit_metadata(self) -> bool {
-        matches!(self, Self::ExperimentalWithMetadata)
-    }
 }
 
 impl Default for InstrumentOptions {
@@ -312,31 +161,26 @@ impl Default for InstrumentOptions {
             coverage_variable: "__coverage__".to_string(),
             source_map: false,
             input_source_map: None,
-            compose_input_source_map: false,
             report_logic: false,
             track_optional_chain: true,
             ignore_class_methods: Vec::new(),
-            strip_typescript: false,
-            decorator_mode: DecoratorMode::PassThrough,
-            strict_null_checks: true,
-            function_identity_overlay: false,
+            #[cfg(feature = "typescript")]
+            typescript: None,
             name_callback_arguments: false,
             if_consequent_location: false,
-            wall_time: None,
         }
     }
 }
 
 /// Consuming builder over [`InstrumentOptions::default`], one method per field.
 ///
-/// Struct-literal construction stays available, but it breaks whenever a new
-/// option is added; chaining off `default()` does not.
-///
 /// ```
-/// use oxc_coverage_instrument::InstrumentOptions;
+/// use oxc_coverage_instrument::{InputSourceMap, InstrumentOptions};
 ///
 /// let options = InstrumentOptions::default()
 ///     .with_coverage_variable("__my_coverage__".to_string())
+///     .with_source_map(true)
+///     .with_input_source_map(Some(InputSourceMap::new(r#"{"version":3}"#)))
 ///     .with_report_logic(true);
 ///
 /// assert_eq!(options.coverage_variable, "__my_coverage__");
@@ -373,15 +217,8 @@ impl InstrumentOptions {
 
     /// Set [`InstrumentOptions::input_source_map`].
     #[must_use]
-    pub fn with_input_source_map(mut self, input_source_map: Option<String>) -> Self {
+    pub fn with_input_source_map(mut self, input_source_map: Option<InputSourceMap>) -> Self {
         self.input_source_map = input_source_map;
-        self
-    }
-
-    /// Set [`InstrumentOptions::compose_input_source_map`].
-    #[must_use]
-    pub fn with_compose_input_source_map(mut self, compose: bool) -> Self {
-        self.compose_input_source_map = compose;
         self
     }
 
@@ -406,31 +243,11 @@ impl InstrumentOptions {
         self
     }
 
-    /// Set [`InstrumentOptions::strip_typescript`].
+    /// Set [`InstrumentOptions::typescript`].
+    #[cfg(feature = "typescript")]
     #[must_use]
-    pub fn with_strip_typescript(mut self, strip: bool) -> Self {
-        self.strip_typescript = strip;
-        self
-    }
-
-    /// Set [`InstrumentOptions::decorator_mode`].
-    #[must_use]
-    pub fn with_decorator_mode(mut self, mode: DecoratorMode) -> Self {
-        self.decorator_mode = mode;
-        self
-    }
-
-    /// Set [`InstrumentOptions::strict_null_checks`].
-    #[must_use]
-    pub fn with_strict_null_checks(mut self, strict_null_checks: bool) -> Self {
-        self.strict_null_checks = strict_null_checks;
-        self
-    }
-
-    /// Set [`InstrumentOptions::function_identity_overlay`].
-    #[must_use]
-    pub fn with_function_identity_overlay(mut self, overlay: bool) -> Self {
-        self.function_identity_overlay = overlay;
+    pub const fn with_typescript(mut self, typescript: Option<TypeScriptOptions>) -> Self {
+        self.typescript = typescript;
         self
     }
 
@@ -447,13 +264,6 @@ impl InstrumentOptions {
         self.if_consequent_location = if_consequent_location;
         self
     }
-
-    /// Set [`InstrumentOptions::wall_time`].
-    #[must_use]
-    pub const fn with_wall_time(mut self, wall_time: Option<WallTimeOptions>) -> Self {
-        self.wall_time = wall_time;
-        self
-    }
 }
 
 /// Result of instrumenting a source file.
@@ -467,11 +277,13 @@ pub struct InstrumentResult {
     pub code: String,
     /// Istanbul-compatible coverage map for this file.
     pub coverage_map: FileCoverage,
-    /// Pre-serialized JSON of `coverage_map`. Produced once internally for the
-    /// preamble's `coverageData` literal and the hash guard, then exposed here
-    /// so language bindings (napi-rs, etc.) and downstream JSON sinks can avoid
-    /// a second serialization of the same `BTreeMap` tree.
-    pub coverage_map_json: String,
+    /// The text of [`InstrumentResult::coverage_map_json`].
+    coverage_map_json: String,
+    /// The hash of [`InstrumentResult::coverage_map_json`] that the
+    /// instrumented code stores as `hash` on the runtime coverage object. The
+    /// pair of path and hash identifies the coverage map that a set of runtime
+    /// counters belongs to.
+    pub coverage_hash: String,
     /// Output source map JSON string (only present if `InstrumentOptions::source_map` is true).
     pub source_map: Option<String>,
     /// Unhandled pragma comments found during instrumentation.
@@ -480,27 +292,87 @@ pub struct InstrumentResult {
     pub unhandled_pragmas: Vec<UnhandledPragma>,
 }
 
+impl InstrumentResult {
+    /// The JSON text of the initial coverage map, in which each counter is
+    /// zero. [`InstrumentResult::coverage_hash`] is the hash of this text.
+    ///
+    /// The setup of the instrumented code holds the same data. It passes the
+    /// text to `JSON.parse`. When the program declares its own `JSON`, the
+    /// setup normally holds an object literal. A file with an ignore-file
+    /// comment has no setup.
+    ///
+    /// The instrumenter serializes the map one time. A caller that needs JSON
+    /// can use this text and does not serialize `coverage_map` again. A later
+    /// change of the public `coverage_map` field does not change this text.
+    ///
+    /// ```
+    /// use oxc_coverage_instrument::{InstrumentOptions, instrument, parse_coverage_map};
+    ///
+    /// let result = instrument("run();", "run.js", &InstrumentOptions::default())?;
+    /// let map = parse_coverage_map(&format!(r#"{{"run.js":{}}}"#, result.coverage_map_json()))?;
+    ///
+    /// assert_eq!(map["run.js"].s.len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn coverage_map_json(&self) -> &str {
+        &self.coverage_map_json
+    }
+
+    /// The text of [`InstrumentResult::coverage_map_json`], without a copy.
+    #[must_use]
+    pub fn into_coverage_map_json(self) -> String {
+        self.coverage_map_json
+    }
+}
+
 /// Result of the experimental AST-level instrumentation entry point.
 ///
-/// The program contains coverage counters after the call, but not the coverage
-/// setup preamble. A host must insert or emit `preamble` after the source's
-/// hashbang and directive prologue, then update semantic state for that new
-/// declaration. `scoping` describes the counter-mutated program before that
-/// host-owned insertion.
+/// After the call, the program contains the coverage counters and, at the
+/// start of its body, the coverage setup that declares the bindings the
+/// counters call. `scoping` describes that program, so a host can run the
+/// next transform, or print the program, without a new semantic pass.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct InstrumentProgramResult {
-    /// Semantic scoping returned by `oxc_traverse` after counter injection.
+    /// Semantic scoping of the instrumented program. Every scope, symbol and
+    /// reference that the instrumentation adds is registered.
+    ///
+    /// With an extension that adds nodes without semantic data, this is the
+    /// result of a new semantic pass over the instrumented program. The ids
+    /// then differ from the ids of the scoping the host passed in.
     pub scoping: Scoping,
     /// Istanbul-compatible coverage metadata for the mutated program.
     pub coverage_map: FileCoverage,
-    /// Pre-serialized form of `coverage_map` used by the setup preamble.
-    pub coverage_map_json: String,
-    /// Coverage setup source to insert after hashbang and directives. `None`
-    /// when an ignore-file pragma suppresses the whole program.
-    pub preamble: Option<String>,
+    /// The text of [`InstrumentProgramResult::coverage_map_json`].
+    coverage_map_json: String,
+    /// The hash of the coverage map JSON that the setup stores as `hash` on the
+    /// runtime coverage object.
+    pub coverage_hash: String,
+    /// `false` when an ignore-file pragma suppresses the whole program. The
+    /// program is then unchanged and `coverage_map` is empty.
+    pub instrumented: bool,
     /// Coverage pragma comments that were found but not handled.
     pub unhandled_pragmas: Vec<UnhandledPragma>,
+}
+
+#[cfg(feature = "ast-api")]
+impl InstrumentProgramResult {
+    /// The JSON text of the initial coverage map, in which each counter is
+    /// zero. [`InstrumentProgramResult::coverage_hash`] is the hash of this
+    /// text.
+    ///
+    /// The setup holds the same data. It passes the text to `JSON.parse`. When
+    /// the program declares its own `JSON`, the setup normally holds an object
+    /// literal. A program that is not [`InstrumentProgramResult::instrumented`] has no
+    /// setup.
+    ///
+    /// A later change of the public `coverage_map` field does not change this
+    /// text.
+    #[must_use]
+    pub fn coverage_map_json(&self) -> &str {
+        &self.coverage_map_json
+    }
 }
 
 /// Check whether a string is a valid JavaScript identifier (ASCII subset).
@@ -538,7 +410,50 @@ fn is_safe_coverage_variable(s: &str) -> bool {
 /// numbers, all with first-party serde implementations that cannot fail at
 /// runtime, so the serialization is infallible.
 fn serialize_coverage_map(coverage_map: &FileCoverage) -> String {
-    serde_json::to_string(coverage_map).expect("FileCoverage serializes to JSON infallibly")
+    let json = coverage_json(coverage_map);
+    debug_assert_eq!(
+        Some(&json),
+        serde_json::to_string(coverage_map).ok().as_ref(),
+        "the coverage JSON writer and serde_json give different text"
+    );
+    json
+}
+
+/// True when the JSON text of `coverage` can have a character that needs an
+/// escape in a template literal: a backslash, a backtick, a `$`, or a carriage
+/// return.
+///
+/// Such a character comes only from a string. The JSON writer adds a backslash
+/// for a quote, a backslash, or a control character, and it writes a backtick
+/// and a `$` as they are. Locations and counters are numbers, and each map key
+/// is a decimal counter id. The coverage setup then needs no pass over the
+/// JSON text, which is the largest part of the output for a large file.
+///
+/// Each pattern names every field, so a new field does not compile until this
+/// function classifies it.
+fn may_need_template_escape(coverage: &FileCoverage) -> bool {
+    fn can_escape(text: &str) -> bool {
+        text.bytes().any(|byte| byte < 0x20 || matches!(byte, b'"' | b'\\' | b'`' | b'$'))
+    }
+    let FileCoverage {
+        path,
+        statement_map: _,
+        fn_map,
+        branch_map,
+        s: _,
+        f: _,
+        b: _,
+        b_t: _,
+        input_source_map,
+        x_fallow_function_map,
+    } = coverage;
+    input_source_map.is_some()
+        || x_fallow_function_map.is_some()
+        || can_escape(path)
+        || fn_map.values().any(|FnEntry { name, line: _, decl: _, loc: _ }| can_escape(name))
+        || branch_map.values().any(|BranchEntry { branch_type, loc: _, line: _, locations: _ }| {
+            can_escape(branch_type)
+        })
 }
 
 /// Instrument a JavaScript/TypeScript source file for coverage collection.
@@ -552,15 +467,10 @@ fn serialize_coverage_map(coverage_map: &FileCoverage) -> String {
 /// - [`InstrumentError::InvalidCoverageVariable`] if
 ///   [`InstrumentOptions::coverage_variable`] is not a safe standalone
 ///   JavaScript identifier
-/// - [`InstrumentError::InvalidWallTimeSampleRate`] if
-///   [`InstrumentOptions::wall_time`] has a non-finite rate, a rate outside
-///   `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
 /// - [`InstrumentError::ParseError`] if `source` cannot be parsed
-/// - [`InstrumentError::TransformError`] if
-///   [`InstrumentOptions::strip_typescript`] is set and the strip pass reports
-///   an error
-/// - [`InstrumentError::PreambleError`] if the generated coverage setup cannot
-///   be placed after the directive prologue
+/// - [`InstrumentError::TransformError`] (`typescript` feature) if
+///   `InstrumentOptions::typescript` is set and the strip pass reports an
+///   error
 ///
 /// # Example
 ///
@@ -579,10 +489,59 @@ pub fn instrument(
     filename: &str,
     options: &InstrumentOptions,
 ) -> Result<InstrumentResult, InstrumentError> {
-    validate_coverage_variable(options)?;
-    validate_wall_time_options(options)?;
     let allocator = Allocator::default();
-    let mut parsed = parse_program(&allocator, source, filename, options.source_type)?;
+    instrument_with(&allocator, source, filename, options, ())
+}
+
+/// Instrument a source file as [`instrument`] does, with an extension.
+///
+/// `allocator` is the arena of the program. The caller owns it, so
+/// `extension` can keep arena data for the run. An allocator per call is
+/// enough. The host calls `extension` as [`InstrumentExtension`] specifies.
+///
+/// # Errors
+///
+/// The errors of [`instrument`]. An extension cannot fail, so check its options
+/// before this call.
+///
+/// # Example
+///
+/// An extension that records the name of each function:
+///
+/// ```
+/// # #[cfg(feature = "ast-api")]
+/// # {
+/// use oxc_allocator::Allocator;
+/// use oxc_coverage_instrument::{
+///     CoverageMapFacts, FileCoverage, InstrumentExtension, InstrumentOptions, instrument_with,
+/// };
+///
+/// struct FunctionNames<'n>(&'n mut Vec<String>);
+///
+/// impl InstrumentExtension<'_> for FunctionNames<'_> {
+///     fn coverage_map(&mut self, coverage_map: &mut FileCoverage, _facts: CoverageMapFacts) {
+///         self.0.extend(coverage_map.fn_map.values().map(|entry| entry.name.clone()));
+///     }
+/// }
+///
+/// let mut names = Vec::new();
+/// let allocator = Allocator::default();
+/// let options = InstrumentOptions::default();
+/// let source = "function add(a, b) { return a + b; }";
+/// instrument_with(&allocator, source, "add.js", &options, FunctionNames(&mut names)).unwrap();
+///
+/// assert_eq!(names, ["add"]);
+/// # }
+/// ```
+pub fn instrument_with<'a, E: InstrumentExtension<'a>>(
+    allocator: &'a Allocator,
+    source: &'a str,
+    filename: &str,
+    options: &InstrumentOptions,
+    extension: E,
+) -> Result<InstrumentResult, InstrumentError> {
+    validate_coverage_variable(options)?;
+    let mut parsed = parse_program(allocator, source, filename, options.source_type)?;
     let prepared_input_source_map = prepare_input_source_map(options);
 
     let (pragmas, unhandled_pragmas) = PragmaMap::from_program(
@@ -590,12 +549,12 @@ pub fn instrument(
         source,
         options.compat == Some(CompatProfile::Istanbul),
     );
-    // The strip pass inside `prepare_scoping` rewrites the body of a concise
-    // arrow whose expression is a TypeScript wrapper (`(x: number) => x as T`)
-    // down to the inner expression, which is all the span that survives. Giving
-    // those bodies their block wrapper here, while the spans are still the ones
-    // the source wrote, keeps the arrow's `fnMap` `loc` and its statement entry
-    // whole. Nothing else between parse and traverse moves a span, so the
+    // The strip pass rewrites the body of a concise arrow whose expression is a
+    // TypeScript wrapper (`(x: number) => x as T`) down to the inner
+    // expression, which is all the span that survives. Giving those bodies
+    // their block wrapper here, while the spans are still the ones the source
+    // wrote, keeps the arrow's `fnMap` `loc` and its statement entry whole.
+    // Nothing else between parse and traverse moves a span, so the
     // non-stripping paths leave the wrapping to the traverse itself.
     //
     // Wrapping is only half of the shape change: the `return` that keeps the
@@ -604,14 +563,21 @@ pub fn instrument(
     // `instrument_program_with_pragmas` before that traverse, so wrapping there
     // would emit `(x) => { x; }` and silently return `undefined`. The gate below
     // mirrors that early return: pre-expand only when the traverse will follow.
-    let pre_expanded_arrows = if options.strip_typescript && !pragmas.ignore_file {
-        pre_expand_concise_arrow_bodies(&allocator, &mut parsed.program)
+    let strips_typescript = strips_typescript(options);
+    let pre_expanded_arrows = if strips_typescript && !pragmas.ignore_file {
+        pre_expand_concise_arrow_bodies(allocator, &mut parsed.program)
     } else {
         PreExpandedArrows::default()
     };
-    let scoping = prepare_scoping(&allocator, filename, &mut parsed.program, options)?;
+    #[cfg(feature = "typescript")]
+    let scoping = match options.typescript {
+        Some(typescript) => strip_typescript(allocator, filename, &mut parsed.program, typescript)?,
+        None => build_scoping(&parsed.program),
+    };
+    #[cfg(not(feature = "typescript"))]
+    let scoping = build_scoping(&parsed.program);
     let program_result = instrument_program_with_pragmas(InstrumentProgramInput {
-        allocator: &allocator,
+        allocator,
         program: &mut parsed.program,
         scoping,
         pragmas,
@@ -621,60 +587,40 @@ pub fn instrument(
         filename,
         options,
         prepared_input_source_map: prepared_input_source_map.as_ref(),
+        extension,
+        host_owns_scoping: false,
     })?;
     let InstrumentProgramResult {
         scoping,
         coverage_map,
         coverage_map_json,
-        preamble,
+        coverage_hash,
+        instrumented,
         unhandled_pragmas,
     } = program_result;
 
-    let Some(preamble) = preamble else {
-        if !options.strip_typescript {
-            return Ok(InstrumentResult {
-                code: source.to_string(),
-                coverage_map,
-                coverage_map_json,
-                source_map: None,
-                unhandled_pragmas,
-            });
-        }
-        let emitted = emit_code(EmitInputs {
-            allocator: &allocator,
-            program: &mut parsed.program,
-            scoping,
-            source,
-            filename,
-            preamble: None,
-            options,
-        })?;
+    if !instrumented && !strips_typescript {
         return Ok(InstrumentResult {
-            code: emitted.code,
+            code: source.to_string(),
             coverage_map,
             coverage_map_json,
+            coverage_hash,
             source_map: None,
             unhandled_pragmas,
         });
-    };
-    let emitted = emit_code(EmitInputs {
-        allocator: &allocator,
-        program: &mut parsed.program,
+    }
+    let emitted = emit_code(
+        &parsed.program,
         scoping,
         source,
-        filename,
-        preamble: Some(&preamble),
-        options,
-    })?;
+        (instrumented && options.source_map).then_some(filename),
+    );
     let source_map = emitted.source_map.as_deref().map(|sm| {
+        let chained = options.input_source_map.as_ref().filter(|input| input.chain_output);
         oxc_coverage_source_maps::finalize_generated_source_map(
             sm,
-            emitted.preamble_shift.map(|shift| oxc_coverage_source_maps::GeneratedLineShift {
-                first_following_line: shift.first_following_line,
-                line_delta: shift.line_delta,
-            }),
-            prepared_input_source_map.as_ref(),
-            options.input_source_map.as_deref(),
+            prepared_input_source_map.as_ref().filter(|_| chained.is_some()),
+            chained.map(|input| input.json.as_str()),
         )
     });
 
@@ -682,17 +628,36 @@ pub fn instrument(
         code: emitted.code,
         coverage_map,
         coverage_map_json,
+        coverage_hash,
         source_map,
         unhandled_pragmas,
     })
 }
 
-struct InstrumentProgramInput<'src, 'arena, 'a> {
+/// Give each unhandled pragma the line and column of its comment.
+fn locate_unhandled_pragmas(
+    lines: &LineIndex,
+    pragmas: Vec<kernel::UnhandledPragma>,
+) -> Vec<UnhandledPragma> {
+    pragmas
+        .into_iter()
+        .map(|pragma| {
+            let position = lines.position(pragma.span.start);
+            UnhandledPragma {
+                comment: pragma.comment,
+                line: position.line,
+                column: position.column,
+            }
+        })
+        .collect()
+}
+
+struct InstrumentProgramInput<'src, 'arena, 'a, E> {
     allocator: &'arena Allocator,
     program: &'a mut Program<'arena>,
     scoping: Scoping,
     pragmas: PragmaMap,
-    unhandled_pragmas: Vec<UnhandledPragma>,
+    unhandled_pragmas: Vec<kernel::UnhandledPragma>,
     /// Arrows whose concise body was already wrapped in a block before a
     /// span-rewriting pass ran. Empty when no such pass ran.
     pre_expanded_arrows: PreExpandedArrows,
@@ -700,10 +665,15 @@ struct InstrumentProgramInput<'src, 'arena, 'a> {
     filename: &'a str,
     options: &'a InstrumentOptions,
     prepared_input_source_map: Option<&'src oxc_coverage_source_maps::PositionRemapper>,
+    extension: E,
+    /// Whether the caller gives the returned scoping to a host. An extension
+    /// can add nodes without semantic data. The host then gets the scoping of
+    /// a new semantic pass.
+    host_owns_scoping: bool,
 }
 
-fn instrument_program_with_pragmas(
-    input: InstrumentProgramInput<'_, '_, '_>,
+fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
+    input: InstrumentProgramInput<'_, 'arena, '_, E>,
 ) -> Result<InstrumentProgramResult, InstrumentError> {
     let InstrumentProgramInput {
         allocator,
@@ -716,9 +686,10 @@ fn instrument_program_with_pragmas(
         filename,
         options,
         prepared_input_source_map,
+        mut extension,
+        host_owns_scoping,
     } = input;
     validate_coverage_variable(options)?;
-    validate_wall_time_options(options)?;
     if pragmas.ignore_file {
         // This return skips the traverse, and the traverse is what turns a
         // wrapped concise arrow body back into a `return`. Any caller that
@@ -729,56 +700,130 @@ fn instrument_program_with_pragmas(
             "concise arrow bodies were pre-expanded before an ignore-file return, \
              which skips the traverse that forms their `return`"
         );
+        // An ignored file is often a large generated one, and it has no
+        // coverage location. Only an unhandled pragma needs the line index.
+        let unhandled_pragmas = if unhandled_pragmas.is_empty() {
+            Vec::new()
+        } else {
+            locate_unhandled_pragmas(&LineIndex::new(source), unhandled_pragmas)
+        };
         let coverage_map = empty_coverage(filename);
         let coverage_map_json = serialize_coverage_map(&coverage_map);
+        let coverage_hash = djb31_hex(&coverage_map_json);
         return Ok(InstrumentProgramResult {
             scoping,
             coverage_map,
             coverage_map_json,
-            preamble: None,
+            coverage_hash,
+            instrumented: false,
             unhandled_pragmas,
         });
     }
 
-    let cov_fn_base = generate_cov_fn_name(filename);
-    let cov_fn_name = resolve_cov_fn_name(&cov_fn_base, &scoping, options.wall_time.is_some());
-    let (transform, scoping) = run_coverage_transform(CoverageTransformRun {
+    let lines = LineIndex::new(source);
+    let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
+    let suffixes = extension.reserved_binding_suffixes();
+    assert!(!suffixes.contains(&""), "an extension cannot reserve the empty suffix");
+    let bindings = CoverageBindings::resolve(filename, &scoping, suffixes);
+    extension.begin(allocator, &TransformSite { coverage_function: bindings.coverage_function() });
+    let eager_remapper =
+        prepared_input_source_map.filter(|_| composed_range_ends(options).is_some());
+    let hooks = SatelliteHooks {
+        eager: eager_remapper.map(|remapper| EagerGate::new(remapper, &lines)),
+        extension,
+    };
+    let TransformOutput { mut scoping, metadata, setup, hooks } = instrument_counters(
         allocator,
         program,
         scoping,
-        pragmas,
-        pre_expanded_arrows,
-        source,
-        cov_fn_name: &cov_fn_name,
-        options,
-        eager_remapper: options
-            .compose_input_source_map
-            .then_some(prepared_input_source_map)
-            .flatten(),
-    });
-    let needs_optional_chain_helper = transform.used_optional_chain_helper;
-    let transform_fn_count = transform.fn_map.len();
-    let coverage_map =
-        finalize_coverage_map(filename, transform, options, prepared_input_source_map);
-    let (coverage_map_json, preamble) = build_instrument_preamble(
-        &coverage_map,
-        options,
-        &cov_fn_name,
-        needs_optional_chain_helper,
-        transform_fn_count,
-    )?;
+        TransformInput {
+            pragmas,
+            pre_expanded_arrows,
+            bindings: &bindings,
+            options: kernel_options(options),
+        },
+        hooks,
+    );
+    let SatelliteHooks { eager, mut extension } = hooks;
+    let transform_fn_count = metadata.functions.len();
+    let mut coverage_map = file_coverage(filename, metadata, &lines);
+    // Before the composition, so the extension reads the positions in
+    // `source`, as it does when a caller instruments and then remaps. The
+    // remap does not rewrite extension data.
+    extension.coverage_map(
+        &mut coverage_map,
+        CoverageMapFacts {
+            conflicting_function_fold: eager.is_some_and(|eager| eager.conflicting_function_fold),
+        },
+    );
+    let coverage_map = compose_coverage_map(coverage_map, options, prepared_input_source_map);
+    // Serialize once and reuse it for the hash guard and the coverage data of
+    // the setup.
+    let coverage_map_json = serialize_coverage_map(&coverage_map);
+    let coverage_hash = djb31_hex(&coverage_map_json);
+    let coverage_json = if may_need_template_escape(&coverage_map) {
+        CoverageJson::new(&coverage_map_json)
+    } else {
+        CoverageJson::without_template_escapes(&coverage_map_json)
+    };
+    let index = insert_coverage_setup(
+        allocator,
+        program,
+        &mut scoping,
+        &setup,
+        &SetupInputs {
+            path: &coverage_map.path,
+            hash: &coverage_hash,
+            coverage_variable: &options.coverage_variable,
+            coverage_json,
+        },
+    );
+    let scoping_is_stale = extension.after_setup(
+        allocator,
+        program,
+        &SetupSite {
+            index,
+            path: &coverage_map.path,
+            coverage_hash: &coverage_hash,
+            coverage_function: bindings.coverage_function(),
+            function_count: transform_fn_count.max(coverage_map.fn_map.len()),
+            scoping: &scoping,
+        },
+    );
+    if scoping_is_stale && host_owns_scoping {
+        scoping = build_scoping(program);
+    }
 
     Ok(InstrumentProgramResult {
         scoping,
         coverage_map,
         coverage_map_json,
-        preamble: Some(preamble),
+        coverage_hash,
+        instrumented: true,
         unhandled_pragmas,
     })
 }
 
-/// Inject coverage counters into a host-owned Oxc program without parsing or
-/// code generation.
+/// The transform semantics that `options` select for instrumentation.
+fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
+    let istanbul_compat = options.compat == Some(CompatProfile::Istanbul);
+    kernel::TransformOptions {
+        report_logic: options.report_logic,
+        track_optional_chain: options.track_optional_chain && !istanbul_compat,
+        track_logical_assignment: !istanbul_compat,
+        istanbul_compat,
+        ignore_class_methods: options.ignore_class_methods.clone(),
+        name_callback_arguments: options.name_callback_arguments,
+        if_consequent_location: options.if_consequent_location && !istanbul_compat,
+        // Istanbul gives a private method no fnMap entry.
+        record_private_methods: false,
+        // Only the V8 path reads the arm bodies.
+        record_arm_bodies: false,
+    }
+}
+
+/// Instrument a host-owned Oxc program in place, without parsing or code
+/// generation.
 ///
 /// The supplied `scoping` must describe `program`, and every program span must
 /// refer to `source_text`. The host remains responsible for TypeScript or JSX
@@ -786,22 +831,22 @@ fn instrument_program_with_pragmas(
 /// those phases here. Coverage-shape, source-map composition and naming options
 /// still apply.
 ///
-/// The returned `preamble` is source metadata rather than an AST fragment. It
-/// must be inserted or emitted after the program's hashbang and directives.
-/// Rebuild semantic state after inserting it, because it declares the binding
-/// referenced by the injected counters.
+/// The function adds the coverage counters and inserts the coverage setup at
+/// the start of the program body, after the hashbang and the directives. The
+/// setup nodes have empty spans, so a printer emits no source-map segment for
+/// them and the mappings of the original nodes need no adjustment. The
+/// returned scoping describes the instrumented program.
 ///
 /// # Errors
 ///
 /// - [`InstrumentError::InvalidCoverageVariable`] when the configured
 ///   coverage variable is not a safe standalone JavaScript identifier
-/// - [`InstrumentError::InvalidWallTimeSampleRate`] when
-///   [`InstrumentOptions::wall_time`] has an invalid sample rate
 ///
 /// # Example
 ///
 /// ```
 /// use oxc_allocator::Allocator;
+/// use oxc_codegen::Codegen;
 /// use oxc_coverage_instrument::{InstrumentOptions, instrument_program};
 /// use oxc_parser::Parser;
 /// use oxc_semantic::SemanticBuilder;
@@ -821,8 +866,10 @@ fn instrument_program_with_pragmas(
 ///     &InstrumentOptions::default(),
 /// )?;
 ///
-/// assert!(result.preamble.is_some());
+/// assert!(result.instrumented);
 /// assert_eq!(result.coverage_map.fn_map["0"].name, "answer");
+/// let code = Codegen::new().with_scoping(Some(result.scoping)).build(&parsed.program).code;
+/// assert!(code.starts_with("function cov_"));
 /// # Ok::<(), oxc_coverage_instrument::InstrumentError>(())
 /// ```
 #[cfg(feature = "ast-api")]
@@ -833,6 +880,31 @@ pub fn instrument_program<'arena>(
     source_text: &str,
     filename: &str,
     options: &InstrumentOptions,
+) -> Result<InstrumentProgramResult, InstrumentError> {
+    instrument_program_with(allocator, program, scoping, source_text, filename, options, ())
+}
+
+/// Instrument a host-owned Oxc program as [`instrument_program`] does, with an
+/// extension.
+///
+/// The host calls `extension` as [`InstrumentExtension`] specifies. The
+/// returned scoping describes the program with the nodes of the extension.
+/// When [`InstrumentExtension::after_setup`] returns `true`, the scoping is the
+/// result of a new semantic pass, so the ids differ from the ids of `scoping`.
+///
+/// # Errors
+///
+/// The errors of [`instrument_program`]. An extension cannot fail, so check its
+/// options before this call.
+#[cfg(feature = "ast-api")]
+pub fn instrument_program_with<'arena, E: InstrumentExtension<'arena>>(
+    allocator: &'arena Allocator,
+    program: &mut Program<'arena>,
+    scoping: Scoping,
+    source_text: &str,
+    filename: &str,
+    options: &InstrumentOptions,
+    extension: E,
 ) -> Result<InstrumentProgramResult, InstrumentError> {
     let (pragmas, unhandled_pragmas) = PragmaMap::from_program(
         program,
@@ -854,50 +926,9 @@ pub fn instrument_program<'arena>(
         filename,
         options,
         prepared_input_source_map: prepared_input_source_map.as_ref(),
+        extension,
+        host_owns_scoping: true,
     })
-}
-
-const COVERAGE_BINDING_SUFFIXES: [&str; 4] = ["", "_bt", "_oc", "_temp"];
-
-fn resolve_cov_fn_name(base: &str, scoping: &Scoping, wall_time: bool) -> String {
-    if coverage_binding_is_available(base, scoping, wall_time) {
-        return base.to_string();
-    }
-
-    let mut suffix = 1_u32;
-    loop {
-        let candidate = format!("{base}_{suffix}");
-        if coverage_binding_is_available(&candidate, scoping, wall_time) {
-            return candidate;
-        }
-        suffix = suffix.checked_add(1).expect("coverage binding suffix space exhausted");
-    }
-}
-
-fn coverage_binding_is_available(candidate: &str, scoping: &Scoping, wall_time: bool) -> bool {
-    let symbol_conflicts = |symbol: &str| {
-        COVERAGE_BINDING_SUFFIXES
-            .iter()
-            .any(|suffix| symbol_is_coverage_binding(symbol, candidate, suffix))
-            || (wall_time
-                && WALL_TIME_BINDING_SUFFIXES
-                    .iter()
-                    .any(|suffix| symbol_is_coverage_binding(symbol, candidate, suffix)))
-    };
-    let declared_names_available = scoping
-        .iter_bindings()
-        .all(|(_, bindings)| bindings.keys().all(|symbol| !symbol_conflicts(symbol.as_str())));
-    declared_names_available
-        && scoping
-            .root_unresolved_references()
-            .keys()
-            .all(|symbol| !symbol_conflicts(symbol.as_str()))
-}
-
-fn symbol_is_coverage_binding(symbol: &str, candidate: &str, suffix: &str) -> bool {
-    symbol.len() == candidate.len().saturating_add(suffix.len())
-        && symbol.starts_with(candidate)
-        && symbol.ends_with(suffix)
 }
 
 fn validate_coverage_variable(options: &InstrumentOptions) -> Result<(), InstrumentError> {
@@ -907,168 +938,21 @@ fn validate_coverage_variable(options: &InstrumentOptions) -> Result<(), Instrum
     Err(InstrumentError::InvalidCoverageVariable(options.coverage_variable.clone()))
 }
 
-fn validate_wall_time_options(options: &InstrumentOptions) -> Result<(), InstrumentError> {
-    if let Some(wall_time) = options.wall_time {
-        let _ = wall_time.validated_sample_every()?;
-    }
-    Ok(())
+/// The scopes, symbols and references of `program`.
+fn build_scoping(program: &Program<'_>) -> Scoping {
+    SemanticBuilder::new().build(program).semantic.into_scoping()
 }
 
-fn prepare_scoping<'arena>(
-    allocator: &'arena Allocator,
-    filename: &str,
-    program: &mut Program<'arena>,
-    options: &InstrumentOptions,
-) -> Result<Scoping, InstrumentError> {
-    // `with_enum_eval` pre-computes TypeScript enum member values into `Scoping`.
-    // Since oxc 0.140 the transformer asserts on it when lowering an `enum`, so
-    // this is required on the scoping handed to `strip_typescript_pass` below.
-    // The V8-collect path builds its own scoping for the traverse pass only, and
-    // never reaches the transformer, so it does not pay for enum evaluation.
-    let scoping =
-        SemanticBuilder::new().with_enum_eval(true).build(program).semantic.into_scoping();
-    if !options.strip_typescript {
-        return Ok(scoping);
-    }
-    strip_typescript_pass(allocator, filename, program, scoping, options)
+/// Whether the TypeScript strip pass runs for `options`.
+#[cfg(feature = "typescript")]
+const fn strips_typescript(options: &InstrumentOptions) -> bool {
+    options.typescript.is_some()
 }
 
-struct CoverageTransformRun<'src, 'arena, 'a> {
-    allocator: &'arena Allocator,
-    program: &'a mut Program<'arena>,
-    scoping: Scoping,
-    pragmas: PragmaMap,
-    pre_expanded_arrows: PreExpandedArrows,
-    source: &'src str,
-    cov_fn_name: &'src str,
-    options: &'a InstrumentOptions,
-    eager_remapper: Option<&'src oxc_coverage_source_maps::PositionRemapper>,
-}
-
-fn run_coverage_transform<'src, 'arena>(
-    input: CoverageTransformRun<'src, 'arena, '_>,
-) -> (CoverageTransform<'src, 'arena>, Scoping) {
-    let CoverageTransformRun {
-        allocator,
-        program,
-        scoping,
-        pragmas,
-        pre_expanded_arrows,
-        source,
-        cov_fn_name,
-        options,
-        eager_remapper,
-    } = input;
-    let mut transform = CoverageTransform::new(TransformInit {
-        allocator,
-        source,
-        cov_fn_name,
-        report_logic: options.report_logic,
-        track_optional_chain: options.track_optional_chain
-            && options.compat != Some(CompatProfile::Istanbul),
-        istanbul_compat: options.compat == Some(CompatProfile::Istanbul),
-        ignore_class_methods: options.ignore_class_methods.clone(),
-        name_callback_arguments: options.name_callback_arguments,
-        if_consequent_location: options.if_consequent_location
-            && options.compat != Some(CompatProfile::Istanbul),
-        // Istanbul gives a private method no fnMap entry.
-        record_private_methods: false,
-        pre_expanded_arrows,
-        eager_remapper,
-        wall_time: options.wall_time.is_some(),
-    });
-    let state = CoverageState { pragmas };
-    let scoping = traverse_mut(&mut transform, allocator, program, scoping, state);
-    (transform, scoping)
-}
-
-fn build_instrument_preamble(
-    coverage_map: &FileCoverage,
-    options: &InstrumentOptions,
-    cov_fn_name: &str,
-    // Whether the transform wrapped any optional-chain link, so the preamble
-    // declares the `cov_fn_oc` helper.
-    needs_optional_chain_helper: bool,
-    transform_fn_count: usize,
-) -> Result<(String, String), InstrumentError> {
-    // Serialize once and reuse it for both the hash guard and the coverageData
-    // literal.
-    let coverage_json = serialize_coverage_map(coverage_map);
-    let coverage_hash = djb31_hex(&coverage_json);
-    let mut preamble = generate_preamble_source(&PreambleInputs {
-        coverage: coverage_map,
-        coverage_json: &coverage_json,
-        coverage_hash: &coverage_hash,
-        coverage_var: &options.coverage_variable,
-        cov_fn_name,
-        report_logic: options.report_logic,
-        needs_optional_chain_helper,
-    });
-    if let Some(wall_time) = options.wall_time {
-        let sample_every = wall_time.validated_sample_every()?;
-        append_wall_time_helpers(
-            &mut preamble,
-            &WallTimePreambleInputs {
-                path: &coverage_map.path,
-                coverage_hash: &coverage_hash,
-                cov_fn_name,
-                function_count: transform_fn_count.max(coverage_map.fn_map.len()),
-                sample_every,
-            },
-        );
-    }
-    Ok((coverage_json, preamble))
-}
-
-/// Run `oxc_transformer`'s TypeScript-strip pass on the parsed program in
-/// place. Returns the updated `Scoping` produced by the transformer (the
-/// semantic state changes as type-only nodes are removed). Surviving nodes
-/// retain their original `Span` values, so positions still refer to the
-/// original TypeScript source offsets.
-///
-/// # Errors
-///
-/// Returns [`InstrumentError::TransformError`] if the transformer reports a
-/// diagnostic at error severity.
-fn strip_typescript_pass<'arena>(
-    allocator: &'arena Allocator,
-    filename: &str,
-    program: &mut Program<'arena>,
-    scoping: Scoping,
-    options: &InstrumentOptions,
-) -> Result<Scoping, InstrumentError> {
-    // `JsxOptions::default()` calls `JsxOptions::enable()`, which would
-    // rewrite `<div>` to `React.createElement` / `_jsx` on `.tsx` input.
-    // Strip-pass only removes type syntax; JSX must round-trip unchanged
-    // so codegen can emit it verbatim. Pin the JSX pass off explicitly.
-    // `typescript` is also listed explicitly so a future change to
-    // `TransformOptions::default()` cannot silently alter the strip pass.
-    //
-    // `decorator` defaults to `legacy: false, emit_decorator_metadata: false`,
-    // which makes the decorator pass a no-op (syntax flows through verbatim).
-    // Callers can opt into legacy lowering and metadata emission via
-    // `InstrumentOptions::decorator_mode`, and control how nullable unions are
-    // written into that metadata via `InstrumentOptions::strict_null_checks`.
-    let transform_options = TransformOptions {
-        typescript: TypeScriptOptions::default(),
-        jsx: JsxOptions::disable(),
-        decorator: DecoratorOptions {
-            legacy: options.decorator_mode.legacy(),
-            emit_decorator_metadata: options.decorator_mode.emit_metadata(),
-            strict_null_checks: options.strict_null_checks,
-        },
-        ..TransformOptions::default()
-    };
-    let transformer = Transformer::new(allocator, Path::new(filename), &transform_options);
-    let ret = transformer.build_with_scoping(scoping, program);
-    // `diagnostics` carries warnings as well as errors, so gate on error
-    // severity: a warning-only transform is not a failure.
-    if ret.diagnostics.has_errors() {
-        return Err(InstrumentError::TransformError(
-            ret.diagnostics.errors().map(|e| format!("{e}")).collect::<Vec<_>>(),
-        ));
-    }
-    Ok(ret.scoping)
+/// A build without the `typescript` feature has no strip pass.
+#[cfg(not(feature = "typescript"))]
+const fn strips_typescript(_options: &InstrumentOptions) -> bool {
+    false
 }
 
 fn parse_program<'a>(
@@ -1083,7 +967,8 @@ fn parse_program<'a>(
         InstrumentSourceType::into_oxc,
     );
     let parsed = Parser::new(allocator, source, source_type).parse();
-    // As in `strip_typescript_pass`: gate on error severity, not on any diagnostic.
+    // `diagnostics` carries warnings as well as errors, so gate on error
+    // severity.
     if parsed.diagnostics.has_errors() {
         Err(InstrumentError::ParseError(
             parsed.diagnostics.errors().map(|e| format!("{e}")).collect::<Vec<_>>().join("; "),
@@ -1096,70 +981,66 @@ fn parse_program<'a>(
 /// A `FileCoverage` with every map empty, for a source suppressed by
 /// `/* istanbul ignore file */`.
 fn empty_coverage(filename: &str) -> FileCoverage {
-    build_file_coverage(CoverageMaps {
-        path: filename.to_string(),
-        statement_locs: Vec::new(),
-        fn_entries: Vec::new(),
-        branch_entries: Vec::new(),
-        logical_branch_ids: Vec::new(),
-    })
+    build_file_coverage(
+        filename.to_string(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        &[],
+    )
 }
 
-fn build_coverage_map(filename: &str, transform: CoverageTransform<'_, '_>) -> FileCoverage {
-    build_file_coverage(CoverageMaps {
-        path: filename.to_string(),
-        statement_locs: transform.statement_map,
-        fn_entries: transform.fn_map,
-        branch_entries: transform.branch_map,
-        logical_branch_ids: transform.logical_branch_ids,
-    })
-}
-
+/// Parse the input source map when a composition reads it: the composition of
+/// the coverage map, or that of the output source map.
 fn prepare_input_source_map(
     options: &InstrumentOptions,
 ) -> Option<oxc_coverage_source_maps::PositionRemapper> {
-    if !options.compose_input_source_map && !options.source_map {
+    let input = options.input_source_map.as_ref()?;
+    let range_ends = composed_range_ends(options);
+    let composes_output = options.source_map && input.chain_output;
+    if range_ends.is_none() && !composes_output {
         return None;
     }
-    options
-        .input_source_map
-        .as_deref()
-        .and_then(oxc_coverage_source_maps::PositionRemapper::from_json)
+    let remapper = oxc_coverage_source_maps::PositionRemapper::from_json(&input.json)?;
+    Some(match range_ends {
+        Some(range_ends) => remapper.with_range_ends(range_ends),
+        None => remapper,
+    })
 }
 
-fn finalize_coverage_map(
-    filename: &str,
-    transform: CoverageTransform<'_, '_>,
+/// The range-end rule of [`InputMapCoverage::Compose`], or `None` when the
+/// options compose no input map into the coverage map.
+const fn composed_range_ends(options: &InstrumentOptions) -> Option<RangeEnds> {
+    match &options.input_source_map {
+        Some(InputSourceMap { coverage: InputMapCoverage::Compose { range_ends }, .. }) => {
+            Some(*range_ends)
+        }
+        _ => None,
+    }
+}
+
+/// Compose `coverage_map` with the input source map for
+/// [`InputMapCoverage::Compose`], and embed the input map otherwise.
+fn compose_coverage_map(
+    mut coverage_map: FileCoverage,
     options: &InstrumentOptions,
     prepared_input_source_map: Option<&oxc_coverage_source_maps::PositionRemapper>,
 ) -> FileCoverage {
-    let overlay_conflict = transform.eager_function_overlay_conflict;
-    let mut coverage_map = build_coverage_map(filename, transform);
-    if options.function_identity_overlay {
-        // Dropped before composition, so the composed result is overlay-free
-        // the way the deferred `merge_functions` conflict rule leaves it.
-        coverage_map.x_fallow_function_map = (!overlay_conflict)
-            .then(|| build_function_identity_map(&coverage_map.path, &coverage_map.fn_map));
-    }
-
     // Fold the embedded `inputSourceMap` in before the map is serialized into
-    // the preamble's `coverageData` literal, so the runtime `__coverage__`
+    // the coverage data of the setup, so the runtime `__coverage__`
     // ships original-source positions and a later `remap_coverage` is a no-op.
-    // Ordered after the function-identity overlay so the overlay's ids stay
-    // derived from pre-remap positions, which is what instrument-then-remap
-    // produces (the remap pipeline does not rewrite the overlay). An unusable
-    // input map yields `None` here, leaving the embedded map in place for the
-    // lazy remap path.
-    if options.compose_input_source_map
-        && options.input_source_map.is_some()
+    // Ordered after the extension, which reads pre-remap positions. An input
+    // map that cannot compose yields `None` here. The code below then embeds
+    // it for the lazy remap path when its text is JSON.
+    if composed_range_ends(options).is_some()
         && let Some(composed) =
             prepared_input_source_map.and_then(|prepared| prepared.remap_coverage(&coverage_map))
     {
         return composed;
     }
 
-    if let Some(input_sm) = options.input_source_map.as_deref() {
-        coverage_map.input_source_map = serde_json::from_str(input_sm).ok();
+    if let Some(input) = &options.input_source_map {
+        coverage_map.input_source_map = serde_json::from_str(&input.json).ok();
     }
 
     coverage_map
@@ -1185,9 +1066,9 @@ pub struct V8CollectResult {
 }
 
 /// Parse, scan pragmas, traverse the AST, and build the `FileCoverage` map
-/// without performing codegen, preamble emission, or coverage-map JSON
+/// without performing codegen, coverage setup insertion, or coverage-map JSON
 /// serialization. This is the visit-only path `v8_to_istanbul` uses; the
-/// codegen + preamble + hash work that `instrument()` performs is dead work
+/// codegen + setup + hash work that `instrument()` performs is dead work
 /// when the caller only needs the location maps to intersect against V8
 /// UTF-16 ranges.
 ///
@@ -1197,11 +1078,12 @@ pub struct V8CollectResult {
 pub fn collect_for_v8_to_istanbul(
     source: &str,
     filename: &str,
+    options: &V8ToIstanbulOptions,
 ) -> Result<V8CollectResult, InstrumentError> {
     let allocator = Allocator::default();
-    let mut parsed = parse_program(&allocator, source, filename, None)?;
+    let mut parsed = parse_program(&allocator, source, filename, options.source_type)?;
 
-    let (pragmas, _unhandled_pragmas) = PragmaMap::from_program(&parsed.program, source, false);
+    let (mut pragmas, _unhandled_pragmas) = PragmaMap::from_program(&parsed.program, source, false);
     if pragmas.ignore_file {
         return Ok(V8CollectResult {
             coverage_map: empty_coverage(filename),
@@ -1210,52 +1092,81 @@ pub fn collect_for_v8_to_istanbul(
         });
     }
 
-    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
-    let cov_fn_name = generate_cov_fn_name(filename);
+    let mut vite_code = if options.ignore_vite_code {
+        ViteCode::collect(&parsed.program)
+    } else {
+        ViteCode::default()
+    };
+    pragmas.ignore_ranges(std::mem::take(&mut vite_code.ignored));
+    let scoping = build_scoping(&parsed.program);
     let class_members = ClassMemberCollector::collect(&parsed.program);
 
-    let mut transform = CoverageTransform::new(TransformInit {
-        allocator: &allocator,
-        source,
-        cov_fn_name: &cov_fn_name,
-        report_logic: false,
-        // V8-collect builds the location maps that V8 UTF-16 ranges intersect
-        // against, so optional-chain branches stay tracked (the default); this
-        // path emits no runtime helper, only the maps.
-        track_optional_chain: true,
-        istanbul_compat: false,
-        ignore_class_methods: Vec::new(),
-        // V8-collect has no options to wire, so it keeps Istanbul naming for
-        // callback arguments. The fnMap names do reach consumers: a caller can
-        // match a function entry on its name, line, decl, and loc.
-        name_callback_arguments: false,
-        // V8-collect has no options to wire. `v8_to_istanbul` resolves arm 0
-        // through the body side-table, so the location shape does not change
-        // the counts.
-        if_consequent_location: false,
+    // This path prints no code, so the generated names need no collision
+    // check against the bindings of the program.
+    let bindings = CoverageBindings::unchecked(filename);
+    let transform_options = kernel::TransformOptions {
+        // This path emits no runtime helper, only the location maps that V8
+        // UTF-16 ranges intersect against.
+        track_optional_chain: options.track_optional_chain,
+        track_logical_assignment: options.track_logical_assignment,
+        ignore_class_methods: options.ignore_class_methods.clone(),
         // V8 reports a function range for a private method, so the method
         // needs its own fnMap entry. Without it, a consumer cannot match that
         // range to the method.
         record_private_methods: true,
-        // V8-collect parses and traverses in one step, with no strip pass in
-        // between, so no arrow body is wrapped ahead of the traverse.
-        pre_expanded_arrows: PreExpandedArrows::default(),
-        // V8-collect never composes an input source map; gate is a no-op.
-        eager_remapper: None,
-        // V8-collect emits no code, so it adds no wall-time wrapper.
-        wall_time: false,
-    });
-    let state = CoverageState { pragmas };
-    let _scoping = traverse_mut(&mut transform, &allocator, &mut parsed.program, scoping, state);
+        // `v8_to_istanbul` resolves arm 0 of an `if` through the arm bodies,
+        // so the location shape does not change the counts.
+        record_arm_bodies: true,
+        // The other semantics keep their defaults: Istanbul naming for callback arguments, whose fnMap
+        // names reach consumers that match a function entry on its name, and
+        // the whole `if` as the location of arm 0.
+        ..kernel::TransformOptions::default()
+    };
+    let TransformOutput { metadata, .. } = instrument_counters(
+        &allocator,
+        &mut parsed.program,
+        scoping,
+        TransformInput {
+            pragmas,
+            // V8-collect parses and traverses in one step, with no strip pass
+            // in between, so no arrow body is wrapped ahead of the traverse.
+            pre_expanded_arrows: PreExpandedArrows::default(),
+            bindings: &bindings,
+            options: transform_options,
+        },
+        // V8-collect composes no input source map and emits no code.
+        SatelliteHooks { eager: None, extension: () },
+    );
 
-    // Built before `branch_map` moves into `build_file_coverage`, which drops
-    // branches with no locations but assigns ids from the pre-filter
-    // `enumerate` index. The keys here use that same index, so they line up
-    // with the surviving entries.
-    let arm_body_byte_spans = collect_arm_body_byte_spans(&transform);
-
-    let coverage_map = build_coverage_map(filename, transform);
+    // A branch with no arm gets no entry in the coverage map, but keeps its
+    // id. The keys here use the same ids, so they match the entries that
+    // remain.
+    let arm_body_byte_spans = collect_arm_body_byte_spans(&metadata);
+    let lines = LineIndex::new(source);
+    let mut coverage_map = file_coverage(filename, metadata, &lines);
+    remove_vite_locations(&mut coverage_map, &lines, &vite_code);
     Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members })
+}
+
+/// The start and the end of a span, each as a line and a column.
+type LineColumnSpan = ((u32, u32), (u32, u32));
+
+/// Remove the statements and branches of `vite_code` from `coverage_map`.
+fn remove_vite_locations(coverage_map: &mut FileCoverage, lines: &LineIndex, vite_code: &ViteCode) {
+    if vite_code.statements.is_empty() && vite_code.branches.is_empty() {
+        return;
+    }
+    let key = |loc: &Location| -> LineColumnSpan {
+        ((loc.start.line, loc.start.column), (loc.end.line, loc.end.column))
+    };
+    let keys = |spans: &[Span]| -> Vec<LineColumnSpan> {
+        spans.iter().map(|span| key(&lines.location(*span))).collect()
+    };
+    let statements = keys(&vite_code.statements);
+    let branches = keys(&vite_code.branches);
+    coverage_map.statement_map.retain(|_, loc| !statements.contains(&key(loc)));
+    coverage_map.branch_map.retain(|_, branch| !branches.contains(&key(&branch.loc)));
+    coverage_map.prune_orphan_counters();
 }
 
 /// Collects the byte spans of the class member code that V8 runs in the
@@ -1312,51 +1223,34 @@ impl<'a> Visit<'a> for ClassMemberCollector {
     }
 }
 
-fn collect_arm_body_byte_spans(
-    transform: &CoverageTransform<'_, '_>,
-) -> BTreeMap<String, Vec<(u32, u32)>> {
-    let mut spans: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
-    for (idx, body_spans) in transform.branch_arm_body_byte_spans.iter().enumerate() {
-        let surviving =
-            transform.branch_map.get(idx).is_some_and(|entry| !entry.locations.is_empty());
-        if surviving {
-            spans.insert(idx.to_string(), body_spans.clone());
-        }
-    }
-    spans
-}
-
-struct EmitInputs<'a, 'arena> {
-    allocator: &'arena Allocator,
-    program: &'a mut Program<'arena>,
-    scoping: Scoping,
-    source: &'a str,
-    filename: &'a str,
-    preamble: Option<&'a str>,
-    options: &'a InstrumentOptions,
+fn collect_arm_body_byte_spans(metadata: &CoverageMetadata) -> BTreeMap<String, Vec<(u32, u32)>> {
+    metadata
+        .branch_arm_bodies
+        .iter()
+        .zip(&metadata.branches)
+        .enumerate()
+        .filter(|(_, (_, branch))| !branch.arms.is_empty())
+        .map(|(id, (bodies, _))| {
+            (id.to_string(), bodies.iter().map(|body| (body.start, body.end)).collect())
+        })
+        .collect()
 }
 
 struct EmitResult {
     code: String,
     source_map: Option<String>,
-    preamble_shift: Option<PreambleShift>,
 }
 
-#[derive(Clone, Copy)]
-struct PreambleShift {
-    first_following_line: u32,
-    line_delta: u32,
-}
-
-fn emit_code(inputs: EmitInputs<'_, '_>) -> Result<EmitResult, InstrumentError> {
-    let EmitInputs { allocator, program, scoping, source, filename, preamble, options } = inputs;
-    let preamble_marker = if preamble.is_some() {
-        Some(insert_preamble_marker(allocator, program, source)?)
-    } else {
-        None
-    };
+/// Print `program`. `source_map_path` is the source name of the source map,
+/// and `None` when the caller wants no source map.
+fn emit_code(
+    program: &Program<'_>,
+    scoping: Scoping,
+    source: &str,
+    source_map_path: Option<&str>,
+) -> EmitResult {
     let codegen_options = CodegenOptions {
-        source_map_path: if options.source_map { Some(PathBuf::from(filename)) } else { None },
+        source_map_path: source_map_path.map(PathBuf::from),
         ..CodegenOptions::default()
     };
     let codegen_ret = Codegen::new()
@@ -1364,82 +1258,7 @@ fn emit_code(inputs: EmitInputs<'_, '_>) -> Result<EmitResult, InstrumentError> 
         .with_source_text(source)
         .with_scoping(Some(scoping))
         .build(program);
-    let source_map = codegen_ret.map.map(|sm| sm.to_json_string());
-    let Some(preamble) = preamble else {
-        return Ok(EmitResult { code: codegen_ret.code, source_map, preamble_shift: None });
-    };
-    let marker = preamble_marker.ok_or_else(|| {
-        InstrumentError::PreambleError("coverage setup has no insertion marker".to_string())
-    })?;
-    let (code, preamble_shift) = replace_preamble_marker(&codegen_ret.code, marker, preamble)?;
-    Ok(EmitResult { code, source_map, preamble_shift: Some(preamble_shift) })
-}
-
-const PREAMBLE_MARKER_BASE: &str = "__oxc_coverage_preamble_marker__";
-
-fn insert_preamble_marker<'arena>(
-    allocator: &'arena Allocator,
-    program: &mut Program<'arena>,
-    source: &str,
-) -> Result<&'arena str, InstrumentError> {
-    let mut marker = PREAMBLE_MARKER_BASE.to_string();
-    let mut suffix = 0_u32;
-    while source.contains(&marker) {
-        suffix = suffix.checked_add(1).ok_or_else(|| {
-            InstrumentError::PreambleError("insertion marker suffix exceeds u32".to_string())
-        })?;
-        marker = format!("{PREAMBLE_MARKER_BASE}_{suffix}");
-    }
-    let marker = allocator.alloc_str(&marker);
-    let ast = AstBuilder::new(allocator);
-    let expression = Expression::new_identifier(SPAN, marker, &ast);
-    let statement = Statement::new_expression_statement(SPAN, expression, &ast);
-    // Preserved comments can add output lines before a directive. Making the
-    // marker the first body statement lets codegen place it after every
-    // directive and any comments belonging to that prologue.
-    program.body.insert(0, statement);
-    Ok(marker)
-}
-
-fn replace_preamble_marker(
-    code: &str,
-    marker: &str,
-    preamble: &str,
-) -> Result<(String, PreambleShift), InstrumentError> {
-    let marker_statement = format!("{marker};");
-    let marker_start = code.find(&marker_statement).ok_or_else(|| {
-        InstrumentError::PreambleError("generated output omitted the insertion marker".to_string())
-    })?;
-    let mut marker_end = marker_start.saturating_add(marker_statement.len());
-    if code.as_bytes().get(marker_end) == Some(&b'\n') {
-        marker_end = marker_end.saturating_add(1);
-    }
-    let marker_line = u32::try_from(
-        code[..marker_start].bytes().filter(|byte| *byte == b'\n').count(),
-    )
-    .map_err(|_| InstrumentError::PreambleError("insertion line exceeds u32".to_string()))?;
-    let preamble_lines = u32::try_from(preamble.bytes().filter(|byte| *byte == b'\n').count())
-        .map_err(|_| InstrumentError::PreambleError("setup line count exceeds u32".to_string()))?;
-    if preamble_lines == 0 || !preamble.ends_with('\n') {
-        return Err(InstrumentError::PreambleError(
-            "generated coverage setup must end with a newline".to_string(),
-        ));
-    }
-    let mut output = String::with_capacity(
-        code.len()
-            .saturating_sub(marker_end.saturating_sub(marker_start))
-            .saturating_add(preamble.len()),
-    );
-    output.push_str(&code[..marker_start]);
-    output.push_str(preamble);
-    output.push_str(&code[marker_end..]);
-    Ok((
-        output,
-        PreambleShift {
-            first_following_line: marker_line.saturating_add(1),
-            line_delta: preamble_lines.saturating_sub(1),
-        },
-    ))
+    EmitResult { code: codegen_ret.code, source_map: codegen_ret.map.map(|sm| sm.to_json_string()) }
 }
 
 /// Error type for instrumentation failures.
@@ -1448,15 +1267,15 @@ fn replace_preamble_marker(
 pub enum InstrumentError {
     /// The source could not be parsed.
     ParseError(String),
-    /// The generated coverage setup could not be placed in the emitted output.
+    /// The instrumenter does not return this error: the coverage setup is part
+    /// of the AST, so no placement step can fail.
+    #[deprecated(note = "the instrumenter no longer returns this error")]
     PreambleError(String),
     /// The coverage variable is not a standalone safe JavaScript identifier.
     InvalidCoverageVariable(String),
-    /// The wall-time sample rate is outside `(0.0, 1.0]` or below the minimum
-    /// representable stride (`1 / i32::MAX`).
-    InvalidWallTimeSampleRate(f64),
     /// The TypeScript strip pass produced diagnostics. Only emitted when
-    /// `InstrumentOptions::strip_typescript` is enabled. The vector
+    /// `InstrumentOptions::typescript` is set, which needs the `typescript`
+    /// feature. The variant is in every build. The vector
     /// contains one entry per transformer diagnostic so callers can
     /// surface them individually instead of string-scraping a joined
     /// message.
@@ -1467,19 +1286,13 @@ impl std::fmt::Display for InstrumentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ParseError(msg) => write!(f, "parse error: {msg}"),
+            #[expect(deprecated, reason = "the variant stays printable until it is removed")]
             Self::PreambleError(msg) => write!(f, "coverage preamble error: {msg}"),
             Self::TransformError(msgs) => write!(f, "transform error: {}", msgs.join("; ")),
             Self::InvalidCoverageVariable(name) => {
                 write!(
                     f,
                     "invalid coverage variable: {name:?} must be a standalone JavaScript identifier that is not inherited from Object.prototype"
-                )
-            }
-            Self::InvalidWallTimeSampleRate(rate) => {
-                write!(
-                    f,
-                    "invalid wall-time sample rate: {rate} must be a finite number in (0, 1] with stride at most {}",
-                    i32::MAX
                 )
             }
         }

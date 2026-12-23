@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_source_maps::{RemapOptions, remap_coverage_to_map_with_options};
+use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage_to_map};
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry};
 use srcmap_generator::SourceMapGenerator;
 
@@ -82,9 +82,12 @@ fn line_indexed_coverage() -> FileCoverage {
 
 fn remapped() -> FileCoverage {
     let coverage = line_indexed_coverage();
-    let mut remapped =
-        remap_coverage_to_map_with_options(&coverage, RemapOptions { drop_unmapped: true })
-            .expect("single-source identity map remaps");
+    let mut remapped = remap_coverage_to_map(
+        &coverage,
+        SourceMaps::Embedded,
+        RemapOptions::new().with_drop_unmapped(true),
+    )
+    .expect("single-source identity map remaps");
     assert_eq!(remapped.len(), 1, "identity map resolves to one source");
     remapped.remove(SRC_PATH).expect("remapped src/app.ts")
 }

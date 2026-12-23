@@ -26,12 +26,13 @@ rust-test               primitive    Full workspace targets
 doc-test                primitive    Workspace documentation tests
 rust-doc                primitive    Documentation warnings
 ast-api                 aggregate    Experimental AST API tests, lint, and docs
+feature-matrix          aggregate    Feature sets of the instrumenter, and the core and extension boundaries
 typos                   primitive    Repository spelling
-version-sync            primitive    Internal version pins
+version-sync            primitive    One version for the crates and npm packages, and release topology
 napi-test               primitive    Native Node binding tests
 wasi-shim-test          primitive    Generated WASI shim patch behavior
 browser-loader-test     primitive    Browser loader package selection
-istanbul-diff-strict    primitive    Strict Istanbul byte-for-byte comparison
+istanbul-diff-strict    primitive    Strict Istanbul coverage-map comparison
 istanbul-diff-default   primitive    Default profile documented-delta comparison
 istanbul-diff           aggregate    Both coverage profile comparisons
 prepare-package-surface preparation  Build generated WASI package artifacts
@@ -201,6 +202,50 @@ run_ast_api() {
   RUSTDOCFLAGS="-D warnings" cargo doc -p oxc_coverage_instrument --features ast-api --no-deps --document-private-items
 }
 
+# Tests, lints, and documents the instrumenter with the feature arguments that
+# the caller passes.
+check_instrumenter_features() {
+  local instrumenter=(-p oxc_coverage_instrument "$@")
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} --all-targets"
+  cargo test "${instrumenter[@]}" --all-targets
+  echo "[check:feature-matrix] cargo test ${instrumenter[*]} --doc"
+  cargo test "${instrumenter[@]}" --doc
+  echo "[check:feature-matrix] cargo clippy ${instrumenter[*]} --all-targets -- -D warnings"
+  cargo clippy "${instrumenter[@]}" --all-targets -- -D warnings
+  echo "[check:feature-matrix] RUSTDOCFLAGS='-D warnings' cargo doc ${instrumenter[*]} --no-deps --document-private-items"
+  RUSTDOCFLAGS="-D warnings" cargo doc "${instrumenter[@]}" --no-deps --document-private-items
+}
+
+# The workspace profiles build the instrumenter with the features that the CLI
+# and the extensions enable, so they never compile the core feature set. This
+# profile builds the instrumenter alone: core, the default build, and each of
+# them with `ast-api`. It also builds the extensions without the TypeScript
+# pass. It then proves that no feature set of the instrumenter reaches a crate
+# or code of the extensions.
+run_feature_matrix() {
+  require_tool cargo "Install Rust using rustup, including the clippy component."
+  require_tool node "Install Node.js 26."
+
+  echo "[check:feature-matrix] node scripts/check-feature-boundaries.test.mjs"
+  node scripts/check-feature-boundaries.test.mjs
+
+  check_instrumenter_features --no-default-features
+  check_instrumenter_features
+
+  # `ast-api` without the default feature, so without `oxc_transformer`.
+  check_instrumenter_features --no-default-features --features ast-api
+
+  # `--all-features` also enables `codspeed`. That feature builds the benchmark
+  # target, which runs only under `cargo codspeed`.
+  check_instrumenter_features --features ast-api
+
+  echo "[check:feature-matrix] cargo clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings"
+  cargo clippy -p fallow_coverage_extensions --no-default-features --all-targets -- -D warnings
+
+  echo "[check:feature-matrix] node scripts/check-feature-boundaries.mjs"
+  node scripts/check-feature-boundaries.mjs
+}
+
 run_typos() {
   local optional="${1:-0}"
   if ! command -v typos >/dev/null 2>&1; then
@@ -223,10 +268,10 @@ run_typos() {
 run_version_sync() {
   require_python_311
   require_tool node "Install Node.js 26."
-  echo "[check:version-sync] ./scripts/check-version-sync.sh --mode=pins"
-  ./scripts/check-version-sync.sh --mode=pins
-  echo "[check:version-sync] node scripts/check-version-sync.test.mjs"
-  node scripts/check-version-sync.test.mjs
+  echo "[check:version-sync] ./scripts/version.py check"
+  ./scripts/version.py check
+  echo "[check:version-sync] node scripts/version.test.mjs"
+  node scripts/version.test.mjs
   echo "[check:version-sync] node scripts/release-workflow-policy.test.mjs"
   node scripts/release-workflow-policy.test.mjs
   echo "[check:version-sync] node scripts/npm-pack-surface-check.mjs --metadata-only"
@@ -469,6 +514,7 @@ run_all_local() {
   run_self_test
   run_rust
   run_ast_api
+  run_feature_matrix
   run_rust_check
   run_rust_test_fast
   run_typos
@@ -508,6 +554,7 @@ case "$profile" in
   doc-test) run_doc_test ;;
   rust-doc) run_rust_doc ;;
   ast-api) run_ast_api ;;
+  feature-matrix) run_feature_matrix ;;
   typos) run_typos ;;
   version-sync) run_version_sync ;;
   napi-test) run_napi_test ;;

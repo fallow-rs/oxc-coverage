@@ -11,6 +11,6 @@ BSD-3-Clause license.
 Run it after building the N-API binding:
 
 ```sh
-npm --prefix napi run build:debug
+npm --prefix crates/oxc_coverage_instrument_napi run build:debug
 node scripts/istanbul-upstream-specs.mjs
 ```

@@ -1,10 +1,9 @@
 [package]
 name = "oxc_coverage_instrument_napi"
-version = "0.2.0"
+version.workspace = true
 authors.workspace = true
 edition.workspace = true
 description = "Node.js bindings for oxc-coverage-instrument"
-homepage.workspace = true
 keywords.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -25,18 +24,26 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
-oxc_coverage_instrument = { workspace = true }
-oxc_coverage_report = { workspace = true }
+# The npm package is the full distribution: it carries the TypeScript strip pass
+# (`stripTypescript`) and the Fallow extensions (`functionIdentityOverlay`,
+# `wallTime`) next to core coverage.
+fallow_coverage_extensions = { workspace = true }
+oxc_coverage_instrument = { workspace = true, features = ["typescript"] }
 oxc_coverage_reports = { workspace = true }
+oxc_coverage_source_maps = { workspace = true }
+oxc_coverage_types = { workspace = true }
+oxc_coverage_v8 = { workspace = true }
 
 napi = { workspace = true }
 napi-derive = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+rustc-hash = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 
-# The html reporter writes a directory tree and embeds the syntax-highlighting
-# grammars. The WebAssembly binding has to stay under its size ceiling, so only
-# the native bindings carry it.
+# The html reporter writes a directory tree. The WebAssembly binding has to stay
+# under its size ceiling, so only the native bindings carry the reporter. They do
+# not enable `highlight`, which embeds the syntax grammars, so the pages show
+# escaped source text. The CLI enables it.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 oxc_coverage_reports = { workspace = true, features = ["html"] }
 

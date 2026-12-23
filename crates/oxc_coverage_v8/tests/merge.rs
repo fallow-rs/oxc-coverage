@@ -144,14 +144,21 @@ fn ignores_invalid_child_ranges_without_recursing_infinitely() {
     assert_eq!(merged_inv[0].ranges.len(), 1);
     assert_eq!(merged_inv[0].ranges[0].count, 2);
 
-    let crossing = [func("cross", vec![range(0, 10, 1), range(2, 6, 0), range(4, 8, 0)], true)];
+    let crossing = [func(
+        "cross",
+        vec![range(0, 10, 1), range(2, 6, 0), range(4, 8, 0), range(4, 5, 3)],
+        true,
+    )];
     let merged_cross = merge_script_functions(&[&crossing, &crossing]);
     assert_eq!(merged_cross.len(), 1);
-    assert_eq!(merged_cross[0].ranges.len(), 2);
+    assert_eq!(merged_cross[0].ranges.len(), 3);
     assert_eq!(merged_cross[0].ranges[0].count, 2);
     assert_eq!(merged_cross[0].ranges[1].start_offset, 2);
     assert_eq!(merged_cross[0].ranges[1].end_offset, 6);
     assert_eq!(merged_cross[0].ranges[1].count, 0);
+    assert_eq!(merged_cross[0].ranges[2].start_offset, 4);
+    assert_eq!(merged_cross[0].ranges[2].end_offset, 5);
+    assert_eq!(merged_cross[0].ranges[2].count, 6);
 
     let unsorted_a = [func("u", vec![range(6, 8, 0), range(0, 10, 1), range(2, 4, 0)], true)];
     let unsorted_b = [func("u", vec![range(2, 4, 1), range(0, 10, 1)], true)];

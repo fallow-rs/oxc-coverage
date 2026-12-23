@@ -47,6 +47,10 @@ jobs:
             cache_key: instrument
             package: oxc_coverage_instrument
             bench: instrument
+          - label: transform kernel
+            cache_key: transform-kernel
+            package: oxc_coverage_transform
+            bench: ast_kernel
           - label: source maps
             cache_key: source-maps
             package: oxc_coverage_source_maps
@@ -63,6 +67,7 @@ jobs:
             cache_key: reports-html
             package: oxc_coverage_reports
             bench: html
+            features: codspeed,highlight
           - label: reports formats
             cache_key: reports-formats
             package: oxc_coverage_reports
@@ -77,7 +82,7 @@ jobs:
           cache-key: bench-${{ matrix.cache_key }}
 
       - name: Install cargo-codspeed
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-codspeed@4.7.0
 
@@ -86,10 +91,11 @@ jobs:
           RUSTFLAGS: "-C debuginfo=1 -C strip=none -g --cfg codspeed"
           PACKAGE: ${{ matrix.package }}
           BENCH: ${{ matrix.bench }}
+          FEATURES: ${{ matrix.features || 'codspeed' }}
         run: |
           # Cargo 1.100 puts bench binaries in the build directory, not in
           # target/release/deps. Take the path from the build output.
-          exe=$(cargo build --release -p "$PACKAGE" --bench "$BENCH" --features codspeed \
+          exe=$(cargo build --release -p "$PACKAGE" --bench "$BENCH" --features "$FEATURES" \
             --message-format=json-render-diagnostics \
             | jq -r --arg bench "$BENCH" 'select(.reason == "compiler-artifact" and .target.name == $bench and .executable != null) | .executable')
           test -n "$exe"
@@ -97,7 +103,7 @@ jobs:
           mv "$exe" "target/codspeed/analysis/$PACKAGE/"
 
       - name: Run benchmark shard
-        uses: CodSpeedHQ/action@af75f77f17a054769abefaa42fe8dc2975469b5f # v5.6.3
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: simulation
           run: cargo codspeed run ${{ matrix.bench }}

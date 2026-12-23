@@ -46,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 26.15.1
@@ -56,6 +56,13 @@ jobs:
 
       - name: Validate release metadata
         run: ./scripts/check.sh version-sync
+
+      # Every crate and npm package publishes at the workspace version, so a tag
+      # with another version would name a release that does not exist.
+      - name: Require the tag of the workspace version
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: ./scripts/version.py check --tag "${RELEASE_REF#refs/tags/}"
 
       - name: Validate exact npm install
         working-directory: crates/oxc_coverage_instrument_napi
@@ -138,7 +145,7 @@ jobs:
           targets: ${{ matrix.target }}
           cache-key: release-${{ matrix.target }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 26
@@ -149,7 +156,7 @@ jobs:
           version: 0.14.1
 
       - name: Install cargo-zigbuild
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         if: contains(matrix.target, 'musl')
         with:
           tool: cargo-zigbuild
@@ -161,13 +168,6 @@ jobs:
       - name: Build native binding
         working-directory: crates/oxc_coverage_instrument_napi
         run: ${{ matrix.build }}
-
-      # Load the emnapi plugins from @emnapi/core in the regenerated WASI
-      # loaders. See scripts/patch-wasi-emnapi-plugins.mjs.
-      - name: Patch emnapi plugins in WASI loaders
-        if: startsWith(matrix.target, 'wasm32-')
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-wasi-emnapi-plugins.mjs .
 
       - name: Patch single-threaded WASI artifacts
         if: matrix.target == 'wasm32-wasip1'
@@ -237,107 +237,47 @@ jobs:
         with:
           cache-key: release-publish-crate
 
-      # Before any publish runs: for each publishable crate whose local version
-      # is ALREADY on crates.io, diff local src/ against the published .crate.
-      # Drift means the crate changed without a version bump, and crates.io
-      # will not overwrite the published version. Fail loudly here so the
-      # missing bump is fixed instead of the crate silently being skipped.
-      - name: Verify no unbumped src drift on published crates
-        run: ./scripts/check-version-sync.sh --mode=published
+      # This runs before the first publish and before the job has a token. A
+      # crate that crates.io already has at this version must have the source of
+      # the tag. Such a crate gets no publish, which makes a second run safe.
+      - name: Select the crates to publish
+        id: unpublished
+        shell: bash
+        env:
+          # In dependency order. Trusted publishing cannot create a crate, so a
+          # crate that is new on crates.io fails the publish step.
+          # CONTRIBUTING.md has the first publish. A new crate goes as early as
+          # its dependencies permit, to fail the job before another crate is
+          # published.
+          CRATES: >-
+            oxc_coverage_transform
+            oxc_coverage_types
+            oxc_coverage_source_maps
+            oxc_coverage_v8
+            oxc_coverage_reports
+            oxc_coverage_instrument
+        run: |
+          set -euo pipefail
+          crates=$(./scripts/version.py unpublished "$CRATES")
+          echo "To publish: $crates"
+          echo "crates=$crates" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to crates.io
         id: crates_io_auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
-      # Publish in topological order:
-      #   oxc_coverage_types          (no internal deps)
-      #   oxc_coverage_source_maps    (depends on types)
-      #   oxc_coverage_v8             (depends on types)
-      #   oxc_coverage_report         (depends on types)
-      #   oxc_coverage_reports        (depends on report, source_maps, types)
-      #   oxc_coverage_instrument     (depends on types, source_maps, v8)
-      # Each publish skips ONLY when the exact version already exists on the
-      # crates.io index (idempotent re-run). Any other failure, notably a
-      # verify-build error from a stale companion version pin, fails the job
-      # loudly instead of being swallowed by a blanket `|| echo skipping`,
-      # which would let crates.io fall behind npm without failing the release.
-      - name: Publish oxc_coverage_types
-        run: |
-          set +e
-          out=$(cargo publish -p oxc_coverage_types --allow-dirty --no-verify 2>&1); code=$?
-          echo "$out"
-          [ $code -eq 0 ] && exit 0
-          if echo "$out" | grep -qiE "already (exists|uploaded)"; then
-            echo "::notice::oxc_coverage_types already published at this version, skipping"; exit 0
-          fi
-          echo "::error::oxc_coverage_types publish failed (not an already-published skip)"; exit 1
+      # Each error fails the job, so that crates.io cannot fall behind npm
+      # without a failed release.
+      - name: Publish crates in dependency order
+        shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
-
-      - name: Publish oxc_coverage_source_maps
+          UNPUBLISHED: ${{ steps.unpublished.outputs.crates }}
         run: |
-          set +e
-          out=$(cargo publish -p oxc_coverage_source_maps --allow-dirty --no-verify 2>&1); code=$?
-          echo "$out"
-          [ $code -eq 0 ] && exit 0
-          if echo "$out" | grep -qiE "already (exists|uploaded)"; then
-            echo "::notice::oxc_coverage_source_maps already published at this version, skipping"; exit 0
-          fi
-          echo "::error::oxc_coverage_source_maps publish failed (not an already-published skip)"; exit 1
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
-
-      - name: Publish oxc_coverage_v8
-        run: |
-          set +e
-          out=$(cargo publish -p oxc_coverage_v8 --allow-dirty --no-verify 2>&1); code=$?
-          echo "$out"
-          [ $code -eq 0 ] && exit 0
-          if echo "$out" | grep -qiE "already (exists|uploaded)"; then
-            echo "::notice::oxc_coverage_v8 already published at this version, skipping"; exit 0
-          fi
-          echo "::error::oxc_coverage_v8 publish failed (not an already-published skip)"; exit 1
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
-
-      - name: Publish oxc_coverage_report
-        run: |
-          set +e
-          out=$(cargo publish -p oxc_coverage_report --allow-dirty --no-verify 2>&1); code=$?
-          echo "$out"
-          [ $code -eq 0 ] && exit 0
-          if echo "$out" | grep -qiE "already (exists|uploaded)"; then
-            echo "::notice::oxc_coverage_report already published at this version, skipping"; exit 0
-          fi
-          echo "::error::oxc_coverage_report publish failed (not an already-published skip)"; exit 1
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
-
-      - name: Publish oxc_coverage_reports
-        run: |
-          set +e
-          out=$(cargo publish -p oxc_coverage_reports --allow-dirty --no-verify 2>&1); code=$?
-          echo "$out"
-          [ $code -eq 0 ] && exit 0
-          if echo "$out" | grep -qiE "already (exists|uploaded)"; then
-            echo "::notice::oxc_coverage_reports already published at this version, skipping"; exit 0
-          fi
-          echo "::error::oxc_coverage_reports publish failed (not an already-published skip)"; exit 1
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
-
-      - name: Publish oxc_coverage_instrument
-        run: |
-          set +e
-          out=$(cargo publish -p oxc_coverage_instrument --allow-dirty --no-verify 2>&1); code=$?
-          echo "$out"
-          [ $code -eq 0 ] && exit 0
-          if echo "$out" | grep -qiE "already (exists|uploaded)"; then
-            echo "::notice::oxc_coverage_instrument already published at this version, skipping"; exit 0
-          fi
-          echo "::error::oxc_coverage_instrument publish failed (not an already-published skip)"; exit 1
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
+          set -euo pipefail
+          for crate in $UNPUBLISHED; do
+            cargo publish -p "$crate" --allow-dirty --no-verify
+          done
 
   prepare-npm:
     name: Prepare npm tarballs
@@ -352,7 +292,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 26.15.1
@@ -444,26 +384,6 @@ jobs:
         working-directory: crates/oxc_coverage_instrument_napi
         run: node scripts/patch-browser-loader.mjs
 
-      - name: Update versions from tag
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: |
-          VERSION="${TAG_REF#refs/tags/v}"
-          for pkg in package.json npm/*/package.json; do
-            node -e "
-              const fs = require('fs');
-              const pkg = JSON.parse(fs.readFileSync('$pkg', 'utf8'));
-              pkg.version = '$VERSION';
-              if (pkg.optionalDependencies) {
-                for (const key of Object.keys(pkg.optionalDependencies)) {
-                  if (key.startsWith('@oxc-coverage-instrument/')) {
-                    pkg.optionalDependencies[key] = '$VERSION';
-                  }
-                }
-              }
-              fs.writeFileSync('$pkg', JSON.stringify(pkg, null, 2) + '\n');
-            "
-          done
-
       - name: Prepare root package
         working-directory: crates/oxc_coverage_instrument_napi
         run: npx napi pre-publish --no-gh-release -t npm --skip-optional-publish
@@ -512,7 +432,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 26.15.1

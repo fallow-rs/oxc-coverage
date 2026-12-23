@@ -1,60 +1,30 @@
-//! Crate-internal builder that converts the AST-traversal counter Vecs into
-//! the Istanbul-shaped `FileCoverage`.
+//! Crate-internal builder of the Istanbul-shaped `FileCoverage`.
 //!
 //! Lives on the instrument side (not in `oxc_coverage_types`) because the
-//! input shape (sequential `Vec<Location>` etc. keyed by counter id) is an
-//! implementation detail of the transform pass, not part of the public data
-//! model.
+//! sequential counter ids are an implementation detail of the transform pass,
+//! not part of the public data model.
 
-use std::{collections::BTreeMap, fmt::Write};
+use std::collections::BTreeMap;
 
-use sha2::{Digest, Sha256};
+use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location};
 
-use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, FunctionIdentity, Location};
-
-/// Inputs to [`build_file_coverage`], grouped so callers thread one value
-/// instead of five.
-pub struct CoverageMaps {
-    /// File path stored on the resulting `FileCoverage`.
-    pub path: String,
-    /// Statement spans collected during traversal, indexed by counter id.
-    pub statement_locs: Vec<Location>,
-    /// Function metadata (name, decl span, body span) indexed by counter id.
-    pub fn_entries: Vec<FnEntry>,
-    /// Branch metadata indexed by counter id; entries with empty `locations`
-    /// are dropped during map construction.
-    pub branch_entries: Vec<BranchEntry>,
-    /// Counter ids of branches that should also be tracked in the truthy
-    /// (`bT`) map; only populated when `report_logic` is on.
-    pub logical_branch_ids: Vec<usize>,
-}
-
-/// Convert sequential id-indexed Vecs collected during AST traversal into the
-/// Istanbul-shaped `FileCoverage`. The Vecs are converted once into the
-/// `BTreeMap<String, _>` here so the hot traversal path avoids per-add String
-/// allocations and tree rebalancing.
-pub fn build_file_coverage(maps: CoverageMaps) -> FileCoverage {
-    let CoverageMaps { path, statement_locs, fn_entries, branch_entries, logical_branch_ids } =
-        maps;
-    let statement_map: BTreeMap<String, Location> =
-        statement_locs.into_iter().enumerate().map(|(i, loc)| (i.to_string(), loc)).collect();
-    let fn_map: BTreeMap<String, FnEntry> =
-        fn_entries.into_iter().enumerate().map(|(i, e)| (i.to_string(), e)).collect();
-    // Drop branches that never got any path locations (e.g. both `if` arms
-    // suppressed by pragmas). Original ids are preserved so generated
-    // counter ids still line up with the public maps.
-    let branch_map: BTreeMap<String, BranchEntry> = branch_entries
-        .into_iter()
-        .enumerate()
-        .filter(|(_, entry)| !entry.locations.is_empty())
-        .map(|(i, entry)| (i.to_string(), entry))
-        .collect();
-
+/// Build the Istanbul-shaped `FileCoverage` from its three location maps, with
+/// every hit count zero.
+///
+/// `logical_branch_ids` are the branches that also count truthy values (`bT`).
+/// It is empty unless `report_logic` is on.
+pub fn build_file_coverage(
+    path: String,
+    statement_map: BTreeMap<String, Location>,
+    fn_map: BTreeMap<String, FnEntry>,
+    branch_map: BTreeMap<String, BranchEntry>,
+    logical_branch_ids: &[usize],
+) -> FileCoverage {
     let s = statement_map.keys().map(|k| (k.clone(), 0)).collect();
     let f = fn_map.keys().map(|k| (k.clone(), 0)).collect();
     let b =
         branch_map.iter().map(|(k, entry)| (k.clone(), vec![0; entry.locations.len()])).collect();
-    let b_t = build_truthy_hit_map(&branch_map, &logical_branch_ids);
+    let b_t = build_truthy_hit_map(&branch_map, logical_branch_ids);
 
     FileCoverage {
         path,
@@ -68,6 +38,51 @@ pub fn build_file_coverage(maps: CoverageMaps) -> FileCoverage {
         input_source_map: None,
         x_fallow_function_map: None,
     }
+}
+
+/// The ids below `count` in the order of their decimal strings:
+/// `0, 1, 10, 100, 11, ..., 2, 20, ...`.
+fn ids_in_key_order(count: usize) -> impl Iterator<Item = usize> {
+    let last = count.saturating_sub(1);
+    let mut next = 1_usize;
+    (0..count).map(move |position| {
+        if position == 0 {
+            return 0;
+        }
+        let id = next;
+        if next.saturating_mul(10) <= last {
+            next = next.saturating_mul(10);
+        } else {
+            if next >= last {
+                next /= 10;
+            }
+            next = next.saturating_add(1);
+            while next.is_multiple_of(10) {
+                next /= 10;
+            }
+        }
+        id
+    })
+}
+
+/// Collect `entry(id)` for each id below `count`, with the id as a decimal
+/// string for the key. An id without an entry gets no key, and the other ids
+/// stay as they are, so they still match the counters in the program.
+///
+/// A `BTreeMap` sorts the entries that it collects. The id order is not the
+/// string order (`10` sorts before `9`), so entries in id order cost a merge
+/// sort with string comparisons. Entries in string order cost one comparison
+/// each.
+pub fn keyed_by_id<T>(
+    count: usize,
+    mut entry: impl FnMut(usize) -> Option<T>,
+) -> BTreeMap<String, T> {
+    ids_in_key_order(count)
+        .filter_map(|id| {
+            let entry = entry(id)?;
+            Some((id.to_string(), entry))
+        })
+        .collect()
 }
 
 /// Build the optional truthy (`bT`) hit map: one zeroed hit Vec per logical
@@ -93,135 +108,17 @@ fn build_truthy_hit_map(
     )
 }
 
-/// Compute the optional `x_fallow_functionMap` overlay from a populated
-/// `fn_map`. Each entry's id is `fallow:fn:<8 hex>` derived from
-/// `SHA-256(path + name + start_line + "function")` truncated to the first
-/// 4 bytes. The byte-equal formula lives in `fallow-cov-protocol` as
-/// `function_identity_id`; matching it lets the overlay serve as a
-/// cross-surface join key against V8 / Istanbul / source-mapped findings
-/// in the fallow ecosystem (protocol invariant: "two producers observing
-/// the same function with different positional fidelity MUST produce the
-/// same `stable_id`").
-///
-/// `decl.start.line` is the canonical line input. A rename or moving the
-/// function to a different line changes the id; a body edit on the same
-/// line does not. Columns survive on the overlay's `decl` / `loc` fields
-/// for display and same-line disambiguation, but stay out of the hash so
-/// positional fidelity differences between producers cannot fork the join
-/// key.
-///
-/// The path enters the hash verbatim from the `filename` argument passed
-/// to `instrument()`; consumers that need stable ids across tools must
-/// normalise paths first (`./app.js`, `app.js`, and `/abs/repo/app.js`
-/// all hash differently).
-pub fn build_function_identity_map(
-    path: &str,
-    fn_map: &BTreeMap<String, FnEntry>,
-) -> BTreeMap<String, FunctionIdentity> {
-    fn_map
-        .iter()
-        .map(|(key, entry)| {
-            (
-                key.clone(),
-                FunctionIdentity {
-                    id: function_identity_id(path, entry),
-                    name: entry.name.clone(),
-                    path: path.to_string(),
-                    decl: entry.decl.clone(),
-                    loc: entry.loc.clone(),
-                },
-            )
-        })
-        .collect()
-}
-
-/// Compute the `fallow:fn:<8 hex>` id for a single `(path, FnEntry)` pair.
-/// Bit-equal to `fallow_cov_protocol::function_identity_id(path, name,
-/// start_line)`; see [`build_function_identity_map`] for the rationale.
-fn function_identity_id(path: &str, entry: &FnEntry) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(path.as_bytes());
-    hasher.update(entry.name.as_bytes());
-    hasher.update(entry.decl.start.line.to_string().as_bytes());
-    hasher.update(b"function");
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity("fallow:fn:".len() + 8);
-    hex.push_str("fallow:fn:");
-    for byte in &digest[..4] {
-        // `{:02x}` keeps the leading zero on bytes < 0x10 so the suffix is
-        // always exactly 8 hex chars, which the protocol's wire contract
-        // requires.
-        write!(&mut hex, "{byte:02x}").expect("writing to String is infallible");
-    }
-    hex
-}
-
 #[cfg(test)]
 mod tests {
-    use std::fmt::Write;
-
-    use sha2::{Digest, Sha256};
-
-    use oxc_coverage_types::{FnEntry, Location, Position};
-
-    use super::function_identity_id;
-
-    fn entry(name: &str, start_line: u32) -> FnEntry {
-        let pos = |line, column| Position { line, column };
-        FnEntry {
-            name: name.to_string(),
-            line: start_line,
-            decl: Location { start: pos(start_line, 0), end: pos(start_line, 10) },
-            loc: Location { start: pos(start_line, 0), end: pos(start_line, 10) },
-        }
-    }
-
-    /// `fallow_cov_protocol::function_identity_id`, reimplemented here so the
-    /// byte-equality assertion below needs no dependency on the protocol crate
-    /// (which would cycle if the protocol ever depended on
-    /// `oxc_coverage_types`). Drift between this and the canonical formula
-    /// breaks the cross-surface join; change both together.
-    fn protocol_function_identity_id(file: &str, name: &str, start_line: u32) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(file.as_bytes());
-        hasher.update(name.as_bytes());
-        hasher.update(start_line.to_string().as_bytes());
-        hasher.update(b"function");
-        let digest = hasher.finalize();
-        let mut out = String::from("fallow:fn:");
-        for byte in &digest[..4] {
-            write!(&mut out, "{byte:02x}").unwrap();
-        }
-        out
-    }
+    use super::ids_in_key_order;
 
     #[test]
-    fn function_identity_id_matches_fallow_cov_protocol() {
-        for (path, name, line) in [
-            ("src/app.ts", "handler", 1u32),
-            ("src/app.ts", "handler", 42),
-            ("a/b/c.ts", "(anonymous_0)", 7),
-            ("computed.ts", "x|y", 3),
-        ] {
-            let ours = function_identity_id(path, &entry(name, line));
-            let theirs = protocol_function_identity_id(path, name, line);
-            assert_eq!(
-                ours, theirs,
-                "x_fallow_functionMap.id must match fallow-cov-protocol \
-                 function_identity_id({path:?}, {name:?}, {line})",
-            );
+    fn ids_in_key_order_match_the_order_of_the_decimal_strings() {
+        for count in (0..=1234).chain([9_999, 10_000, 10_001]) {
+            let mut expected: Vec<String> = (0..count).map(|id: usize| id.to_string()).collect();
+            expected.sort();
+            let actual: Vec<String> = ids_in_key_order(count).map(|id| id.to_string()).collect();
+            assert_eq!(actual, expected, "count {count}");
         }
-    }
-
-    #[test]
-    fn function_identity_id_has_fixed_8_hex_suffix() {
-        let id = function_identity_id("src/app.ts", &entry("handler", 1));
-        assert_eq!(id.len(), "fallow:fn:".len() + 8, "got {id:?}");
-        assert!(id.starts_with("fallow:fn:"));
-        let hex = &id["fallow:fn:".len()..];
-        assert!(
-            hex.chars().all(|c| c.is_ascii_hexdigit() && (c.is_ascii_digit() || c.is_lowercase())),
-            "suffix must be lowercase hex: {hex:?}",
-        );
     }
 }

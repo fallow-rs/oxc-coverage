@@ -1,19 +1,19 @@
-//! File detail page: the highlighted source view with its per-line hit
+//! File detail page: the source view with its per-line hit
 //! gutter, branch notes, and the notice shown when the source file
 //! cannot be read from disk.
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use oxc_coverage_report::ReportNode;
 use oxc_coverage_types::FileCoverage;
 
 use super::RenderContext;
 use super::highlight;
 use super::line_coverage::{BranchSummary, compute_branched_lines, compute_fn_lines};
-use super::page::{SummaryHeaderInput, render_page, render_summary_header};
+use super::page::{PageInput, SummaryHeaderInput, render_page, render_summary_header};
+use super::wall_time::render_file_section;
+use crate::ReportNode;
 use crate::escape::html_text;
 use crate::projection::line_hits;
 
@@ -38,6 +38,10 @@ pub(super) fn render_detail(
         threshold: ctx.options.green_threshold(),
     }));
     body.push_str("    <div class=\"pad1\">\n");
+    let wall_time = ctx.wall_time.and_then(|index| render_file_section(index, &coverage.path));
+    if let Some(section) = &wall_time {
+        body.push_str(section);
+    }
     body.push_str(
         "      <div class=\"detail-actions\">\n        <button type=\"button\" class=\"btn-ghost\" id=\"cov-next-uncovered\" aria-label=\"Jump to next uncovered line\" disabled>Next uncovered</button>\n      </div>\n",
     );
@@ -47,12 +51,18 @@ pub(super) fn render_detail(
         &statement_lines,
         &branched_lines,
         &fn_lines,
+        ctx.wall_time.into_iter().flat_map(|index| index.lines(&coverage.path)),
     ));
     body.push_str("    </div>\n");
     body.push_str(
         "    <div class=\"copy-toast\" id=\"cov-copy-toast\" role=\"status\" aria-atomic=\"true\"></div>\n",
     );
-    render_page(&title, depth, &body)
+    render_page(&PageInput {
+        title: &title,
+        depth,
+        body: &body,
+        has_wall_time: wall_time.is_some(),
+    })
 }
 
 fn render_detail_source(
@@ -61,19 +71,21 @@ fn render_detail_source(
     line_hits: &BTreeMap<u32, u32>,
     branched_lines: &BTreeMap<u32, BranchSummary>,
     fn_lines: &BTreeMap<u32, u32>,
+    timed_lines: impl Iterator<Item = u32>,
 ) -> String {
     let mut out = String::new();
     match source {
         Ok(text) => {
-            let highlighted = highlight::highlight_lines(&text, Path::new(coverage_path));
+            let source_lines = highlight::highlight_lines(&text, Path::new(coverage_path));
             out.push_str("      <table class=\"source\">\n");
-            out.push_str(&render_source_table(&highlighted, line_hits, branched_lines, fn_lines));
+            out.push_str(&render_source_table(&source_lines, line_hits, branched_lines, fn_lines));
             out.push_str("      </table>\n");
         }
         Err(missing) => {
             out.push_str(&render_source_unavailable_notice(&missing));
             out.push_str("      <table class=\"source\">\n");
-            out.push_str(&render_source_unavailable(line_hits));
+            let lines = line_hits.keys().copied().chain(timed_lines).collect();
+            out.push_str(&render_source_unavailable(&lines, line_hits));
             out.push_str("      </table>\n");
         }
     }
@@ -103,8 +115,8 @@ fn render_source_table(
     out
 }
 
-/// Render one source row. `src_html` is already escaped and may carry
-/// syntect `<span class="stok-...">` markup; do not re-escape.
+/// Render one source row. `src_html` is already escaped and may carry token
+/// `<span class="stok-...">` markup; do not re-escape.
 fn render_source_row(
     line_no: u32,
     src_html: &str,
@@ -218,24 +230,14 @@ fn render_source_unavailable_notice(missing: &MissingSource) -> String {
     )
 }
 
-fn render_source_unavailable(line_hits: &BTreeMap<u32, u32>) -> String {
+/// One row per line in `lines`, so links to those lines keep a target.
+fn render_source_unavailable(lines: &BTreeSet<u32>, line_hits: &BTreeMap<u32, u32>) -> String {
     let mut out = String::from(
         "        <thead><tr><th class=\"line-num\">Line</th><th class=\"hits\">Hits</th><th class=\"src\">Source</th></tr></thead>\n        <tbody>\n",
     );
-    for (line, hits) in line_hits {
-        let class = if *hits == 0 { "miss" } else { "hit" };
-        let glyph = severity_glyph(class);
-        let aria = row_aria_label(*line, class, None, None);
-        let _ = writeln!(
-            out,
-            "          <tr class=\"line {class}\" id=\"L{line}\" aria-label=\"{aria}\">\
-<td class=\"line-num\">\
-<button type=\"button\" class=\"line-anchor\" data-line=\"{line}\" aria-label=\"Copy link to line {line}\">{line}</button>\
-</td>\
-<td class=\"hits\">{glyph}{hits}x</td>\
-<td class=\"src\"><pre>(source unavailable)</pre></td>\
-</tr>",
-        );
+    for line in lines {
+        let hits = line_hits.get(line).copied();
+        out.push_str(&render_source_row(*line, "(source unavailable)", hits, None, None));
     }
     out.push_str("        </tbody>\n");
     out

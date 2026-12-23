@@ -17,7 +17,7 @@
 # Note on fairness:
 #   - "oxc (native)" = CLI binary, includes ~3ms process startup overhead
 #   - "oxc (napi)"   = Node.js N-API binding, apples-to-apples with other
-#                       Node.js tools (same process, no startup cost)
+#                       Node.js tools (timed inside the process, no startup cost)
 #   - "babel-plugin" = babel-plugin-istanbul via @babel/core
 #   - "swc (wasm)"   = swc-plugin-coverage-instrument, Rust compiled to WASM
 #                       running inside SWC's WASM sandbox, so not a native Rust
@@ -347,7 +347,7 @@ echo ""
 
 # ---------- Table 1: Node.js tools (apples-to-apples) ----------
 
-echo "## Node.js API comparison (all running in the same Node.js process)"
+echo "## Node.js API comparison (each tool timed inside its own Node.js process)"
 echo ""
 printf "| %-25s | %8s | %10s | %12s | %10s | %12s |\n" \
   "File" "Size" "oxc (napi)" "babel-plugin" "swc (wasm)" "istanbul-lib"

@@ -36,11 +36,11 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cow_utils::CowUtils as _;
-use oxc_coverage_report::{NodeKind, ReportNode, Visitor, walk};
 use oxc_coverage_types::FileCoverage;
 
 use crate::escape::xml_attr;
 use crate::projection::{branch_counts, branched_lines, line_hits, relative_source_path};
+use crate::{NodeKind, ReportNode, Visitor, walk};
 
 /// Write a Cobertura XML report to `out` with a timestamp of "now".
 ///

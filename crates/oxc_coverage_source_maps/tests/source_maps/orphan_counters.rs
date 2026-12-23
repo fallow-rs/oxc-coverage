@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use oxc_coverage_source_maps::{remap_coverage, remap_coverage_map_with_loader};
+use oxc_coverage_source_maps::{RemapOptions, SourceMaps, remap_coverage, remap_coverage_map};
 
 use crate::fixtures::{full_shape_file_coverage, identity_three_line_map};
 
@@ -24,7 +24,8 @@ fn remap_drops_preexisting_orphan_statement_counter() {
     fc.s.insert("1".to_string(), 0);
     assert!(!fc.statement_map.contains_key("1"), "precondition: orphan has no statementMap entry");
 
-    let remapped = remap_coverage(&fc).expect("identity remap succeeds");
+    let remapped = remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new())
+        .expect("identity remap succeeds");
     assert!(
         !remapped.s.contains_key("1"),
         "orphan `s` counter must be dropped so istanbul-lib-coverage can merge the result",
@@ -48,7 +49,7 @@ fn passthrough_entry_without_map_still_drops_orphan_counter() {
     let mut coverage_map = BTreeMap::new();
     coverage_map.insert(fc.path.clone(), fc);
 
-    let out = remap_coverage_map_with_loader(&coverage_map, |_| None);
+    let out = remap_coverage_map(&coverage_map, SourceMaps::Loader(&|_| None), RemapOptions::new());
     let entry = out.get("intermediate.js").expect("entry passes through under original key");
     assert!(!entry.f.contains_key("9"), "orphan `f` counter dropped on passthrough");
     for key in entry.f.keys() {

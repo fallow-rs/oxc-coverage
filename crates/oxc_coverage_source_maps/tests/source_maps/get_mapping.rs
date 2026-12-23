@@ -2,7 +2,9 @@
 //! greatest-lower-bound, ends resolve to the next original segment or the end
 //! of the original line.
 
-use oxc_coverage_source_maps::{RemapOptions, remap_coverage, remap_coverage_with_options};
+use oxc_coverage_source_maps::{
+    PositionRemapper, RangeEnds, RemapOptions, SourceMaps, remap_coverage,
+};
 use oxc_coverage_types::FileCoverage;
 use srcmap_generator::SourceMapGenerator;
 
@@ -43,7 +45,8 @@ fn get_mapping_widens_end_that_falls_between_segments() {
     // snaps it backward to the previous segment (orig col 0); getMapping widens
     // it to the next original segment (orig col 10).
     let fc = single_statement_coverage(two_segment_map(true), 1, 0, 1, 4);
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds");
     let loc = &remapped.statement_map["0"];
     assert_eq!((loc.start.line, loc.start.column), (1, 0), "start resolves to orig (1,0)");
     assert_eq!(
@@ -60,7 +63,8 @@ fn get_mapping_balloons_one_char_span_to_enclosing_segment() {
     // end-of-line (no segment follows), ballooning the marker to its enclosing
     // span rather than leaving a 1-char span.
     let fc = single_statement_coverage(two_segment_map(true), 1, 6, 1, 7);
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds");
     let loc = &remapped.statement_map["0"];
     assert_eq!((loc.start.line, loc.start.column), (1, 10), "start snaps to enclosing segment");
     assert_eq!(loc.end.column, 32, "end balloons to the original line's UTF-16 length");
@@ -71,7 +75,8 @@ fn get_mapping_clamps_end_of_line_from_sources_content() {
     // End col 20 is past the last segment with nothing after it: istanbul returns
     // column Infinity, which clamps to the original line's UTF-16 length (32).
     let fc = single_statement_coverage(two_segment_map(true), 1, 6, 1, 20);
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds");
     let loc = &remapped.statement_map["0"];
     assert_eq!((loc.start.line, loc.start.column), (1, 10));
     assert_eq!(loc.end.column, 32, "Infinity end clamps to the line's UTF-16 length");
@@ -82,7 +87,8 @@ fn get_mapping_end_of_line_without_content_falls_back_to_last_segment() {
     // Same map without sourcesContent: the Infinity end clamps to the rightmost
     // original column mapped on the line (10) instead of the true line length.
     let fc = single_statement_coverage(two_segment_map(false), 1, 0, 1, 20);
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds");
     let loc = &remapped.statement_map["0"];
     assert_eq!((loc.start.line, loc.start.column), (1, 0));
     assert_eq!(
@@ -99,7 +105,8 @@ fn get_mapping_mappings_only_handles_sparse_huge_original_line() {
     let map = serde_json::from_str(&generator.to_json()).expect("generated source map is valid");
     let fc = single_statement_coverage(map, 1, 0, 1, 2);
 
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds");
     let loc = &remapped.statement_map["0"];
     assert_eq!(loc.end.column, 17, "sparse mappings retain their greatest original column");
 }
@@ -116,10 +123,14 @@ fn get_mapping_rejects_original_column_at_u32_max() {
     let fc = single_statement_coverage(map, 1, 0, 1, 6);
 
     assert!(
-        remap_coverage_with_options(&fc, RemapOptions { drop_unmapped: true }).is_none(),
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new().with_drop_unmapped(true))
+            .is_none(),
         "drop mode does not remap through an invalid map",
     );
-    assert!(remap_coverage(&fc).is_none(), "default mode does not remap through an invalid map");
+    assert!(
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).is_none(),
+        "default mode does not remap through an invalid map"
+    );
 }
 
 #[test]
@@ -134,9 +145,9 @@ fn get_mapping_handles_original_column_below_u32_max() {
     let map = serde_json::from_str(&generator.to_json()).expect("generated source map is valid");
     let fc = single_statement_coverage(map, 1, 0, 1, 6);
 
-    for options in [RemapOptions { drop_unmapped: true }, RemapOptions::default()] {
-        let remapped =
-            remap_coverage_with_options(&fc, options).expect("the largest valid column remaps");
+    for options in [RemapOptions::new().with_drop_unmapped(true), RemapOptions::default()] {
+        let remapped = remap_coverage(&fc, SourceMaps::Embedded, options)
+            .expect("the largest valid column remaps");
         let loc = &remapped.statement_map["0"];
         assert_eq!((loc.start.line, loc.start.column), (1, 0), "start resolves to orig (1,0)");
         assert_eq!((loc.end.line, loc.end.column), (1, 12), "end clamps to the line length");
@@ -152,7 +163,8 @@ fn get_mapping_short_sources_content_falls_back_to_last_segment() {
     let map = serde_json::from_str(&generator.to_json()).expect("generated source map is valid");
     let fc = single_statement_coverage(map, 1, 0, 1, 2);
 
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds");
     let loc = &remapped.statement_map["0"];
     assert_eq!(
         loc.end.column, 23,
@@ -171,7 +183,8 @@ fn get_mapping_degenerate_span_recomputes_end() {
     ))
     .unwrap();
     let fc = single_statement_coverage(map, 1, 2, 1, 1);
-    let remapped = remap_coverage(&fc).expect("remap succeeds");
+    let remapped =
+        remap_coverage(&fc, SourceMaps::Embedded, RemapOptions::new()).expect("remap succeeds");
     let loc = &remapped.statement_map["0"];
     assert_eq!((loc.start.line, loc.start.column), (1, 5), "start resolves to orig (1,5)");
     assert_eq!(
@@ -185,7 +198,8 @@ fn get_mapping_degenerate_span_recomputes_end() {
 fn end_of_line_clamp_resolves_every_line_from_sources_content() {
     let lines = 4;
     let coverage = line_per_statement_coverage(lines, line_start_map(lines, true));
-    let remapped = remap_coverage(&coverage).expect("remap succeeds");
+    let remapped = remap_coverage(&coverage, SourceMaps::Embedded, RemapOptions::new())
+        .expect("remap succeeds");
 
     for line in 0..lines {
         let statement = &remapped.statement_map[&line.to_string()];
@@ -201,7 +215,8 @@ fn end_of_line_clamp_resolves_every_line_from_sources_content() {
 fn end_of_line_clamp_without_sources_content_uses_the_last_mapped_column() {
     let lines = 4;
     let coverage = line_per_statement_coverage(lines, line_start_map(lines, false));
-    let remapped = remap_coverage(&coverage).expect("remap succeeds");
+    let remapped = remap_coverage(&coverage, SourceMaps::Embedded, RemapOptions::new())
+        .expect("remap succeeds");
 
     for line in 0..lines {
         let statement = &remapped.statement_map[&line.to_string()];
@@ -210,5 +225,51 @@ fn end_of_line_clamp_without_sources_content_uses_the_last_mapped_column() {
             (line + 1, 0),
             "the only mapped original column on each line is 0",
         );
+    }
+}
+
+/// The expected ends are the output of `@vitest/istanbul-lib-source-maps` 2.1
+/// for the same map and ranges. It writes `null` for the column at the end of a
+/// line, where this crate writes the length of the line.
+#[test]
+fn exact_range_ends_match_the_vitest_source_maps_library() {
+    const CONTENT: &str = "const value = someFunction(1);           // tail";
+    // Generated line 1: columns 0, 10 and 20 map to original columns 0, 10 and
+    // 30. Generated line 2 has no mapping.
+    let map = serde_json::json!({
+        "version": 3,
+        "sources": [SRC_PATH],
+        "sourcesContent": [format!("{CONTENT}\n")],
+        "names": [],
+        "mappings": "AAAA,UAAU,UAAoB",
+    });
+    let end_of_line = u32::try_from(CONTENT.len()).expect("fixture fits in u32");
+    let remapped_end = |range_ends, (start_line, start_col, end_line, end_col)| {
+        let remapper =
+            PositionRemapper::from_json(&map.to_string()).unwrap().with_range_ends(range_ends);
+        let coverage = single_statement_coverage(
+            serde_json::Value::Null,
+            start_line,
+            start_col,
+            end_line,
+            end_col,
+        );
+        let files = remapper
+            .remap_coverage_to_map(&coverage, RemapOptions::new().with_drop_unmapped(true))
+            .unwrap_or_default();
+        let statement = files.get(SRC_PATH)?.statement_map.values().next()?;
+        Some((statement.end.line, statement.end.column))
+    };
+
+    // (range, exact end, end at the next token)
+    let cases = [
+        ((1, 0, 1, 4), Some((1, 4)), Some((1, 10))),
+        ((1, 0, 1, 15), Some((1, 30)), Some((1, 30))),
+        ((1, 0, 1, 10), Some((1, 10)), Some((1, 10))),
+        ((1, 10, 2, 3), Some((1, end_of_line)), None),
+    ];
+    for (range, exact, next_token) in cases {
+        assert_eq!(remapped_end(RangeEnds::Exact, range), exact, "exact end of {range:?}");
+        assert_eq!(remapped_end(RangeEnds::NextToken, range), next_token, "end of {range:?}");
     }
 }

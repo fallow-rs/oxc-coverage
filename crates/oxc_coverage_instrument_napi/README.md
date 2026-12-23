@@ -10,9 +10,10 @@ the [Oxc](https://oxc.rs) parser and exposed to Node.js through napi-rs.
 
 The `oxc-coverage-instrument` npm package wraps the native instrumenter. It
 exposes instrumentation, coverage remapping, V8-to-Istanbul conversion, coverage
-summaries, and the Istanbul reporters, plus ready-made adapters for Vitest's
-Istanbul provider, for `vite-plugin-istanbul`, and for `karma-coverage`, and a
-Babel plugin that replaces `babel-plugin-istanbul`.
+summaries, and the Istanbul reporters, plus two Vitest coverage providers,
+ready-made adapters for Vitest's Istanbul provider, for `vite-plugin-istanbul`,
+and for `karma-coverage`, and a Babel plugin that replaces
+`babel-plugin-istanbul`.
 
 ```bash
 npm install oxc-coverage-instrument
@@ -84,6 +85,83 @@ Vitest runs from another directory than its `root`, set
 `embedInputSourceMap: true` (Vitest 5.0) or `false` (Vitest 5.1 and newer).
 
 See `examples/vitest-typescript/` in the repository for a working project.
+
+### Vitest coverage provider
+
+The package also has two complete coverage providers. They replace
+`@vitest/coverage-istanbul` and `@vitest/coverage-v8`: the native code
+instruments or converts, merges, remaps, and writes most reports. They need
+Vitest 5.1 or newer and two Istanbul packages of Vitest:
+
+```bash
+npm install -D oxc-coverage-instrument @vitest/istanbul-lib-coverage @vitest/istanbul-lib-report
+```
+
+```typescript
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    coverage: {
+      provider: 'custom',
+      customProviderModule: 'oxc-coverage-instrument/vitest-provider',
+    }
+  }
+})
+```
+
+| `customProviderModule` | Replaces | Counts |
+|:--|:--|:--|
+| `oxc-coverage-instrument/vitest-provider` | `@vitest/coverage-istanbul` | Istanbul counters in the code. Works in browser mode. |
+| `oxc-coverage-instrument/vitest-provider/v8` | `@vitest/coverage-v8` | The coverage that V8 measures in Node.js. |
+
+The `coverage` options of Vitest work as before: `include`, `exclude`,
+`reporter`, `thresholds`, `watermarks`, `ignoreClassMethods`, and the other
+shared options. `thresholds.autoUpdate` also needs the `magicast` package.
+
+Each worker writes only its counters. The main process keeps the location maps
+in native memory and adds the counters there, so no coverage map crosses into
+JavaScript before the reports.
+
+**Reports.** The `json`, `json-summary`, `lcovonly`, `cobertura`, and
+`native-html` reports are native. `lcov` is the native `lcovonly` plus the HTML
+report of Vitest. `text`, `text-summary`, `html`, and all other reporters come
+from `@vitest/istanbul-lib-report`.
+
+The native `lcovonly` writes `anonymous_0` for `(anonymous_0)`, and `-` for a
+branch in code that never ran. The native `json-summary` has no `branchesTrue`
+entry.
+
+`native-html` writes the HTML report of this package. Its source view has no
+syntax colors.
+
+A native report uses `@vitest/istanbul-lib-report` instead, and logs a line, in
+these cases:
+
+- The reporter has an option that the native version does not support, for
+  example `skipEmpty`.
+- `native-html` has watermarks that differ per metric, or a low watermark other
+  than 50.
+- `native-html` runs on the WebAssembly binding, which has no HTML reporter.
+
+**Differences from the Vitest providers.**
+
+- The `instrumenter` option has no effect. For the default profile, use
+  `createOxcInstrumenter` with `@vitest/coverage-istanbul`.
+- The V8 provider does not support browser mode or `coverage.ignoreNode`. Both
+  stop the run with an error.
+- The V8 provider reads `istanbul`, `v8`, `c8`, and `node:coverage` ignore
+  comments. For `node:coverage` it supports `ignore start`, `ignore stop`, and
+  `ignore next N`, but not `ignore if` and `ignore else`.
+- The V8 provider gives some functions a better name than
+  `@vitest/coverage-v8`, for example `label` in place of `(anonymous_0)`.
+
+Vitest loads a custom provider from `node_modules`. In a project that uses
+`happy-dom` or `jsdom`, a symlink to a package outside the project root does
+not work. Install the package from npm or from a tarball.
+
+See `examples/vitest-provider/` in the repository for a project that compares
+all four providers.
 
 ### Legacy decorators
 
@@ -409,20 +487,41 @@ import { writeHtmlReport } from 'oxc-coverage-instrument';
 writeHtmlReport(JSON.stringify(coverageMap), 'coverage/html', { rootDir: process.cwd() });
 ```
 
+`writeHtmlReport` returns the total metrics that the pages show, in the shape of
+`summarizeCoverage().total`. Use them for a threshold when the map carries an
+`inputSourceMap`.
+
+The pages show the source code without syntax colors. The html report of the
+`oxc-coverage-instrument` command line has syntax colors.
+
 The html reporter is only in the native bindings. The WebAssembly binding returns
 an error for `writeHtmlReport` and keeps the other reports.
 
 `createReport` and `summarizeCoverage` do not remap. Call `remapCoverageMap`
 first when the map carries an `inputSourceMap`.
 
+## Migration from `0.22`
+
+| Before | After |
+|:-------|:------|
+| `writeHtmlReport` writes source code with syntax colors (`stok-` classes) | `writeHtmlReport` writes source code without syntax colors. The command line writes the report with syntax colors. |
+
+The npm package does not contain the command line.
+[Install it from Git](https://github.com/fallow-rs/oxc-coverage#rust-and-the-command-line),
+then give it the coverage file. `--root` is the directory of your project:
+
+```bash
+oxc-coverage-instrument report --format html --root /repo coverage-final.json --output-dir coverage/
+```
+
 ## Architecture
 
-The package is a napi-rs binding over `oxc_coverage_instrument`,
-`oxc_coverage_report`, and `oxc_coverage_reports`; all instrumentation,
-remapping, conversion, and reporting logic lives in Rust, and the
-JavaScript layer only marshals options and JSON. Coverage maps cross the boundary
-as JSON strings rather than as object graphs, which keeps one serialization
-format between the native and WebAssembly bindings.
+The package is a napi-rs binding over `oxc_coverage_instrument` and
+`oxc_coverage_reports`. The instrumentation, remapping, conversion, and reporters
+of the binding are Rust code. The integrations for Vitest, Babel, and Karma are
+JavaScript code on top of the binding.
+Coverage maps cross the boundary as JSON strings rather than as object graphs,
+which keeps one serialization format between the native and WebAssembly bindings.
 
 ### Runtime matrix
 
@@ -444,8 +543,8 @@ binary is available, or explicitly through `NAPI_RS_FORCE_WASI`.
 | StackBlitz / WebContainer | partial | Newer WebContainer images load the wasm binding; older ones may fall through. Live smoke tracked in [#88](https://github.com/fallow-rs/oxc-coverage/issues/88). |
 
 `examples/wasm-node/` is an end-to-end Node smoke exercising native and WASM.
-`examples/cloudflare-workers/` compares Worker `FileCoverage` with native output
-byte for byte, without credentials.
+`examples/cloudflare-workers/` checks that the parsed `FileCoverage` of the Worker
+equals the native one, without credentials.
 
 `NAPI_RS_FORCE_WASI` opts out of the native binding even when one is available.
 Set it to `1` to prefer WASM and fall back to native if the WASM binding cannot

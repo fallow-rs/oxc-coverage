@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use oxc_coverage_report::{CoverageMap, ReportNode, summarize};
-use oxc_coverage_reports::Format;
+use oxc_coverage_reports::{CoverageMap, Format, ReportNode, summarize};
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position};
 
 const CASES: &[(&str, usize, u32)] = &[("small", 16, 80), ("large", 160, 160)];

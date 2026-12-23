@@ -1,7 +1,7 @@
 //! `PositionRemapper`, the eager instrument-time keep/drop predicate.
 
 use oxc_coverage_source_maps::{
-    GeneratedLineShift, PositionRemapper, finalize_generated_source_map, remap_coverage,
+    PositionRemapper, RemapOptions, SourceMaps, finalize_generated_source_map, remap_coverage,
 };
 
 use crate::fixtures::{full_shape_file_coverage, identity_three_line_map, loc};
@@ -56,7 +56,8 @@ fn prepared_map_reuses_the_same_remap_semantics() {
     prepared_input.input_source_map = None;
 
     let prepared = remapper.remap_coverage(&prepared_input).expect("prepared remap succeeds");
-    let embedded = remap_coverage(&embedded).expect("embedded remap succeeds");
+    let embedded = remap_coverage(&embedded, SourceMaps::Embedded, RemapOptions::new())
+        .expect("embedded remap succeeds");
     assert_eq!(
         serde_json::to_value(prepared).expect("prepared coverage serializes"),
         serde_json::to_value(embedded).expect("embedded coverage serializes"),
@@ -65,16 +66,14 @@ fn prepared_map_reuses_the_same_remap_semantics() {
 }
 
 #[test]
-fn prepared_map_composes_output_after_generated_line_shift() {
+fn prepared_map_composes_output_like_the_raw_input_map() {
     let input_json = serde_json::to_string(&identity_three_line_map(None))
         .expect("input map fixture serializes");
     let remapper = PositionRemapper::from_json(&input_json).expect("usable map");
     let output_json = r#"{"version":3,"sources":["intermediate.js"],"sourcesContent":["a\nb\nc\n"],"mappings":"AAAA;AACA;AACA","names":[]}"#;
-    let shift = GeneratedLineShift { first_following_line: 1, line_delta: 2 };
 
-    let prepared =
-        finalize_generated_source_map(output_json, Some(shift), Some(&remapper), Some("invalid"));
-    let raw = finalize_generated_source_map(output_json, Some(shift), None, Some(&input_json));
+    let prepared = finalize_generated_source_map(output_json, Some(&remapper), Some("invalid"));
+    let raw = finalize_generated_source_map(output_json, None, Some(&input_json));
 
     assert_eq!(prepared, raw, "prepared and raw composition paths must remain byte-equal");
 }
@@ -88,7 +87,7 @@ fn composed_map_traces_each_segment_to_the_original_source() {
     // col 2 -> intermediate(1,5), col 6 -> intermediate(1,9).
     let output_json = r#"{"version":3,"sources":["intermediate.js"],"sourcesContent":["const a = 1;\n"],"mappings":"AAAA,EAAK,IAAI","names":[]}"#;
 
-    let composed = finalize_generated_source_map(output_json, None, None, Some(input_json));
+    let composed = finalize_generated_source_map(output_json, None, Some(input_json));
     let composed: serde_json::Value = serde_json::from_str(&composed).expect("composed map parses");
 
     assert_eq!(composed["sources"], serde_json::json!(["src/app.ts"]));

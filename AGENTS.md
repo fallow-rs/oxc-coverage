@@ -11,12 +11,13 @@ and how to submit a change.
 
 | Crate | Published | Owns |
 |:------|:----------|:-----|
-| `crates/oxc_coverage_instrument` | crates.io | Parse, transform, codegen. The instrumenter itself. |
+| `crates/oxc_coverage_transform` | crates.io | The transform kernel: counters, coverage setup, ignore hints. An AST pass for any Oxc host. |
+| `crates/oxc_coverage_instrument` | crates.io | Parse, codegen, Istanbul output. The instrumenter itself, and the host of the kernel. |
+| `crates/fallow_coverage_extensions` | no | The Fallow extensions: wall-time sampling and the `x_fallow_functionMap` overlay. Uses the public extension API of the instrumenter. |
 | `crates/oxc_coverage_types` | crates.io | `FileCoverage`, `FnEntry`, `BranchEntry`, `Location`. |
 | `crates/oxc_coverage_source_maps` | crates.io | Remapping `FileCoverage` back through a source map. |
 | `crates/oxc_coverage_v8` | crates.io | V8 inspector range coverage to Istanbul. |
-| `crates/oxc_coverage_report` | crates.io | Summary metrics, report tree, visitor protocol. |
-| `crates/oxc_coverage_reports` | crates.io | `text`, `text-summary`, `json-summary`, `lcov`, `cobertura`, `html`. |
+| `crates/oxc_coverage_reports` | crates.io | Summary metrics, report tree, visitor protocol, and the reporters: `text`, `text-summary`, `json-summary`, `lcov`, `cobertura`, `html`. |
 | `crates/oxc_coverage_instrument_cli` | no | The `oxc-coverage-instrument` binary. |
 | `crates/oxc_coverage_instrument_napi` | npm | N-API binding and the published npm package. |
 
@@ -25,8 +26,39 @@ integration tests in `tests/`, benchmarks in `benches/`. The conformance corpus
 and its Istanbul reference output are in
 `crates/oxc_coverage_instrument/tests/conformance/`.
 
-Before you change `crates/oxc_coverage_instrument`, read
+Before you change `crates/oxc_coverage_instrument` or
+`crates/oxc_coverage_transform`, read
 `crates/oxc_coverage_instrument/AGENTS.md`.
+
+## Core coverage and extensions
+
+Core coverage is the Istanbul and V8 pipeline. The Fallow extensions are the
+`x_fallow_functionMap` overlay and wall-time sampling. They are in
+`crates/fallow_coverage_extensions`, which the CLI and the binding use.
+`oxc_coverage_instrument` has no extension. Its `ast-api` feature has the
+extension API: the `InstrumentExtension` trait, `instrument_with`, and
+`instrument_program_with`. Some extension code is outside the extensions crate:
+
+- The HTML reporter has the wall-time view in each build with the `html`
+  feature.
+- `FileCoverage` in `oxc_coverage_types` has `x_fallow_function_map` in each
+  build, and `oxc_coverage_source_maps` remaps and merges it.
+
+[ARCHITECTURE.md](ARCHITECTURE.md#core-coverage-and-extensions) has the rules.
+When you change either side:
+
+- Put extension code in `fallow_coverage_extensions`. Use only the public API of
+  the other crates.
+- Do not add an extension option, field, or branch to `oxc_coverage_instrument`.
+  When an extension needs more, add a general method or fact to
+  `InstrumentExtension`.
+- Do not add a dependency of `oxc_coverage_instrument` on a reporter crate or on
+  `fallow_coverage_extensions`.
+- Do not add a dependency or extension code to `oxc_coverage_transform`.
+- A workspace build enables `typescript` and `ast-api`. Only
+  `./scripts/check.sh feature-matrix` compiles the core build. Run it after each
+  change to `crates/oxc_coverage_instrument`, `crates/oxc_coverage_transform`,
+  `crates/fallow_coverage_extensions`, or a manifest.
 
 `crates/oxc_coverage_instrument_napi/package.json` is the published npm
 manifest. The root `package.json` is a private helper manifest for the scripts
@@ -56,8 +88,9 @@ used most often:
 ./scripts/check.sh fmt             # cargo fmt --all --check
 ./scripts/check.sh rust-doc        # cargo doc with RUSTDOCFLAGS=-D warnings
 ./scripts/check.sh ast-api         # feature tests, doctests, clippy, and rustdoc; separate from defaults
+./scripts/check.sh feature-matrix  # core and default builds, ast-api, and the boundary proof
 ./scripts/check.sh typos           # requires typos-cli
-./scripts/check.sh version-sync    # internal version pins and release topology
+./scripts/check.sh version-sync    # one version for the crates and npm packages, and release topology
 ./scripts/check.sh real-world-gates # both pinned production-source parity checks
 ./scripts/check.sh pre-push        # what the pre-push hook runs
 ./scripts/check.sh all-local       # every host-reproducible profile
@@ -71,8 +104,8 @@ binding. Rebuild the artifact after a revert or a branch switch.
 
 `all-local` needs Node.js 26, npm dependencies installed at the repository root,
 in the N-API crate, and in the Vitest example, plus `typos`, `cargo-audit`,
-`cargo-shear`, `actionlint`, and `uv`. Build the native N-API artifact and both
-generated WASI package surfaces first:
+`cargo-shear`, `actionlint`, `uv`, and Python 3.11 or newer. Build the native
+N-API artifact and both generated WASI package surfaces first:
 
 ```bash
 npm install
@@ -98,9 +131,10 @@ directly by `node`, not through a test runner.
 
 The conformance tests compare output against `istanbul-lib-instrument` on a
 shared fixture corpus. `./scripts/check.sh istanbul-diff` runs both profile
-gates over the same corpus: the strict profile must match Istanbul byte for
-byte, and the default profile may differ only through extensions documented in
-the README. The crate guide has the fixture steps.
+gates over the same corpus: the coverage-map fields of the strict profile must
+equal those of Istanbul, and the default profile may differ only through
+extensions documented in the README. The gates do not compare the instrumented
+code. The crate guide has the fixture steps.
 
 ## What only runs in CI
 
@@ -162,5 +196,4 @@ Write code comments, docs, commit messages, PR text, and changelog entries
 for a reader who did not see the session. Do not put the conversation, the
 prompt, discarded attempts, or the edit history into them. Describe the code
 as it is now. For a regression, state what breaks without the code, and link
-the issue. `scripts/check-comment-quality.mjs` blocks narration and history
-comments in the CI `Version Sync` job and in Claude edits.
+the issue.

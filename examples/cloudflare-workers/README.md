@@ -2,7 +2,7 @@
 
 Secret-free smoke scaffold for the single-threaded `wasm32-wasip1` binding in Cloudflare Workers. The Worker imports `oxc-coverage-instrument`, instruments a deterministic 100-line fixture, and returns the produced Istanbul `FileCoverage`.
 
-CI builds the native binding and the local single-threaded WASM artifact first, prepares a local `@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded` package from that artifact, bundles the Worker with Wrangler, then compares the Worker `FileCoverage` byte-for-byte with the native Node binding.
+CI builds the native binding and the local single-threaded WASM artifact first, prepares a local `@oxc-coverage-instrument/binding-wasm32-wasi-singlethreaded` package from that artifact, bundles the Worker with Wrangler, then checks that the parsed `FileCoverage` of the Worker equals that of the native Node binding.
 
 ## Run
 

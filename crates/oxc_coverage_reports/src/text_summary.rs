@@ -16,7 +16,7 @@
 
 use std::io;
 
-use oxc_coverage_report::{Metric, ReportNode};
+use crate::{Metric, ReportNode};
 
 const HEADER: &str =
     "=============================== Coverage summary ===============================";
@@ -59,7 +59,7 @@ fn format_pct(pct: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxc_coverage_report::summarize;
+    use crate::summarize;
     use oxc_coverage_types::parse_coverage_map;
 
     fn render(json: &str) -> String {

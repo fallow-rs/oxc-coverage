@@ -1,10 +1,9 @@
 [package]
 name = "oxc_coverage_instrument"
-version = "0.22.0"
+version.workspace = true
 authors.workspace = true
 categories = ["development-tools::testing", "web-programming"]
 edition.workspace = true
-homepage.workspace = true
 include = ["/README.md", "/benches", "/examples", "/src"]
 keywords.workspace = true
 license.workspace = true
@@ -17,11 +16,18 @@ description = "Istanbul-compatible JavaScript/TypeScript coverage instrumentatio
 workspace = true
 
 [features]
+# The default build is core coverage and the TypeScript strip pass.
+default = ["typescript"]
+# The host-owned AST entry point and the extension API.
 ast-api = []
 codspeed = ["criterion2/codspeed"]
+# `InstrumentOptions::typescript`, which removes TypeScript syntax before the
+# instrumentation. The only user of `oxc_transformer`.
+typescript = ["dep:oxc_transformer"]
 
 [dependencies]
 oxc_coverage_source_maps = { workspace = true }
+oxc_coverage_transform = { workspace = true }
 oxc_coverage_types = { workspace = true }
 oxc_coverage_v8 = { workspace = true }
 
@@ -32,17 +38,16 @@ oxc_codegen = { workspace = true }
 oxc_parser = { workspace = true }
 oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
-oxc_syntax = { workspace = true }
-oxc_transformer = { workspace = true }
+oxc_transformer = { workspace = true, optional = true }
 oxc_traverse = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 
 [dev-dependencies]
 cow-utils = { workspace = true }
 criterion2 = { workspace = true }
 insta = { workspace = true }
 oxc_sourcemap = { workspace = true }
+oxc_syntax = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
 
