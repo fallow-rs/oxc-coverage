@@ -431,6 +431,45 @@ mod markup {
         );
     }
 
+    #[test]
+    fn a_missed_branch_on_a_line_without_a_statement_is_uncovered() {
+        // One statement starts on line 1. The ternaries start on lines 2 to 4.
+        let dir = tempfile::TempDir::new().unwrap();
+        fs::write(dir.path().join("a.js"), "f(\n a ? 1 : 2,\n b ? 1 : 2,\n c ? 1 : 2);\n").unwrap();
+        let ternary = |id: u32, line: u32| {
+            let span = |column: u32| {
+                format!(
+                    r#"{{"start":{{"line":{line},"column":{column}}},"end":{{"line":{line},"column":{}}}}}"#,
+                    column + 1
+                )
+            };
+            format!(
+                r#""{id}":{{"loc":{},"line":{line},"type":"cond-expr","locations":[{},{}]}}"#,
+                span(1),
+                span(5),
+                span(9)
+            )
+        };
+        let json = format!(
+            r#"{{"a.js":{{"path":"a.js","statementMap":{{"0":{{"start":{{"line":1,"column":0}},"end":{{"line":4,"column":12}}}}}},"fnMap":{{}},"branchMap":{{{},{},{}}},"s":{{"0":1}},"f":{{}},"b":{{"0":[1,0],"1":[0,0],"2":[1,1]}}}}}}"#,
+            ternary(0, 2),
+            ternary(1, 3),
+            ternary(2, 4),
+        );
+        let map = parse_coverage_map(&json).unwrap();
+        let out_dir = dir.path().join("html");
+        write(&map, dir.path(), &out_dir, &HtmlOptions::default()).unwrap();
+        let detail = fs::read_to_string(out_dir.join("a.js.html")).unwrap();
+        for row in [
+            "<tr class=\"line hit\" id=\"L1\" aria-label=\"Line 1, covered\"",
+            "<tr class=\"line partial\" id=\"L2\" aria-label=\"Line 2, partially covered: ",
+            "<tr class=\"line miss\" id=\"L3\" aria-label=\"Line 3, not covered: ",
+            "<tr class=\"line no-stmt\" id=\"L4\" aria-label=\"Line 4, no statement: ",
+        ] {
+            assert!(detail.contains(row), "missing {row}:\n{detail}");
+        }
+    }
+
     /// The escaped source text and the line count of a page without token spans.
     #[cfg(not(feature = "highlight"))]
     #[test]
