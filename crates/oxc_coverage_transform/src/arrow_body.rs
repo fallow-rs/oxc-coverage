@@ -37,14 +37,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_allocator::{Allocator, ReplaceWith};
 use oxc_ast::{
-    ast::{ArrowFunctionBody, ArrowFunctionExpression, Expression, Program, Statement},
+    ast::{
+        ArrowFunctionBody, ArrowFunctionExpression, Expression, LogicalExpression, Program,
+        SimpleAssignmentTarget, Statement, TSEnumDeclaration,
+    },
     builder::{AstBuilder, GetAstBuilder},
 };
 use oxc_ast_visit::{
     VisitMut,
-    walk_mut::{walk_arrow_function_expression, walk_expression},
+    walk_mut::{
+        walk_arrow_function_expression, walk_expression, walk_logical_expression,
+        walk_simple_assignment_target, walk_ts_enum_declaration,
+    },
 };
 use oxc_span::{GetSpan, Span};
+
+use super::coverage_map::is_synthetic_span;
 
 /// Give a concise arrow body the block wrapper the 0.142 parser produced: a
 /// `FunctionBody` holding one `ExpressionStatement`, both carrying the
@@ -90,6 +98,11 @@ pub struct PreExpandedArrows {
     /// The span of the outermost TypeScript wrapper, by the start and the end
     /// of the expression in it.
     type_wrappers: BTreeMap<(u32, u32), Span>,
+    /// Original `(left, right)` operand spans of each `LogicalExpression`
+    /// inside a `TSEnumDeclaration`, keyed by the logical expression's span.
+    /// Oxc rewrites enum member references such as `A` to `E.A` with an empty
+    /// span; keeping the source spans recovers those operands for branch maps.
+    enum_logical_operands: BTreeMap<(u32, u32), (Span, Span)>,
 }
 
 impl PreExpandedArrows {
@@ -102,7 +115,19 @@ impl PreExpandedArrows {
     /// The span of the TypeScript wrapper around the expression at `inner`, or
     /// `None` when the source has no wrapper there.
     pub(super) fn type_wrapper(&self, inner: Span) -> Option<Span> {
+        if is_synthetic_span(inner) {
+            return None;
+        }
         self.type_wrappers.get(&(inner.start, inner.end)).copied()
+    }
+
+    /// Original `(left, right)` operand spans for a `LogicalExpression` inside
+    /// a `TSEnumDeclaration`, if recorded before the TypeScript strip pass.
+    pub(super) fn enum_logical_operands(&self, logical_span: Span) -> Option<(Span, Span)> {
+        if is_synthetic_span(logical_span) {
+            return None;
+        }
+        self.enum_logical_operands.get(&(logical_span.start, logical_span.end)).copied()
     }
 
     /// The span of `expr` in the source. It leaves out parentheses, which Babel
@@ -129,6 +154,7 @@ pub fn pre_expand_concise_arrow_bodies<'arena>(
     let mut expander = ConciseArrowBodyExpander {
         builder: AstBuilder::new(allocator),
         record: PreExpandedArrows::default(),
+        enum_depth: 0,
     };
     expander.visit_program(program);
     expander.record
@@ -138,18 +164,48 @@ pub fn pre_expand_concise_arrow_bodies<'arena>(
 struct ConciseArrowBodyExpander<'arena> {
     builder: AstBuilder<'arena>,
     record: PreExpandedArrows,
+    enum_depth: usize,
 }
 
 impl<'arena> VisitMut<'arena> for ConciseArrowBodyExpander<'arena> {
     fn visit_expression(&mut self, expr: &mut Expression<'arena>) {
         let outer = expr.without_parentheses();
         let inner = outer.get_inner_expression().span();
-        if inner != outer.span() {
+        if inner != outer.span() && !is_synthetic_span(inner) && !is_synthetic_span(outer.span()) {
             // The walk enters the outermost wrapper of a chain such as
             // `x as unknown as T` first, and that one is the location.
             self.record.type_wrappers.entry((inner.start, inner.end)).or_insert(outer.span());
         }
         walk_expression(self, expr);
+    }
+
+    fn visit_simple_assignment_target(&mut self, target: &mut SimpleAssignmentTarget<'arena>) {
+        let outer = target.span();
+        if let Some(inner) = unwrap_assignment_target_type_wrappers(target)
+            && inner != outer
+            && !is_synthetic_span(inner)
+            && !is_synthetic_span(outer)
+        {
+            self.record.type_wrappers.entry((inner.start, inner.end)).or_insert(outer);
+        }
+        walk_simple_assignment_target(self, target);
+    }
+
+    fn visit_ts_enum_declaration(&mut self, decl: &mut TSEnumDeclaration<'arena>) {
+        self.enum_depth += 1;
+        walk_ts_enum_declaration(self, decl);
+        self.enum_depth -= 1;
+    }
+
+    fn visit_logical_expression(&mut self, expr: &mut LogicalExpression<'arena>) {
+        if self.enum_depth > 0 && !is_synthetic_span(expr.span) {
+            let left = expr.left.without_parentheses().span();
+            let right = expr.right.without_parentheses().span();
+            self.record
+                .enum_logical_operands
+                .insert((expr.span.start, expr.span.end), (left, right));
+        }
+        walk_logical_expression(self, expr);
     }
 
     fn visit_arrow_function_expression(&mut self, arrow: &mut ArrowFunctionExpression<'arena>) {
@@ -160,4 +216,17 @@ impl<'arena> VisitMut<'arena> for ConciseArrowBodyExpander<'arena> {
         // into as a block and any nested arrow is wrapped in turn.
         walk_arrow_function_expression(self, arrow);
     }
+}
+
+/// Return the inner expression span when `target` is a TypeScript wrapper
+/// assignment target (`x!`, `x as T`, `<T>x`, `x satisfies T`).
+fn unwrap_assignment_target_type_wrappers(target: &SimpleAssignmentTarget<'_>) -> Option<Span> {
+    let inner = match target {
+        SimpleAssignmentTarget::TSAsExpression(it) => &it.expression,
+        SimpleAssignmentTarget::TSSatisfiesExpression(it) => &it.expression,
+        SimpleAssignmentTarget::TSNonNullExpression(it) => &it.expression,
+        SimpleAssignmentTarget::TSTypeAssertion(it) => &it.expression,
+        _ => return None,
+    };
+    Some(inner.get_inner_expression().span())
 }

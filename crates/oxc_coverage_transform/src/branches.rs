@@ -356,7 +356,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     ) {
         // Istanbul wraps the default with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the default is lost.
-        ctx.state.pragmas.consume_value(value);
+        let wrapper = self.pre_expanded_arrows.type_wrapper(value.without_parentheses().span());
+        ctx.state.pragmas.consume_value(value, wrapper);
         // `function f(cb = () => 1)` -> `fnMap[N].name = "cb"`: the function
         // is the direct default of the binding, so it takes the binding name.
         self.infer_name_for_value(value, name);
@@ -383,7 +384,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         {
             return;
         }
-        let left_span = expr.left.span();
+        let left_raw = expr.left.span();
+        let left_span = self.pre_expanded_arrows.type_wrapper(left_raw).unwrap_or(left_raw);
         let right_span = self.pre_expanded_arrows.source_span(&expr.right);
         // `gate_arms: false`: the left counter is hard-wired to slot 0 and the
         // right counter to slot 1, so both arms must be registered together or

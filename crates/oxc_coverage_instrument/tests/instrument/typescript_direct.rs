@@ -442,6 +442,9 @@ fn ts_direct_keeps_the_locations_of_type_wrappers() {
         "x = a ? /* istanbul ignore next */ <T>b : c!;",
         "x = (a && b)! || (c as T) || ((d || e) as T);",
         "x = a || /* istanbul ignore next */ <T>b;",
+        "x = a || /* istanbul ignore next */ <T>(b && c);",
+        "const v = <T>(/* istanbul ignore next */ a || b);",
+        "obj.x! ||= y!;",
         "class A { x = y as T; static z = <T>w; }",
         "function f(a = b as T, { c = d! } = e) {}",
     ] {
@@ -474,4 +477,23 @@ fn ts_direct_lowered_declarations_add_no_function_or_branch() {
     let columns: Vec<_> =
         namespace.statement_map.values().map(|location| location.start.column).collect();
     assert!(columns.contains(&33) && columns.contains(&45), "{columns:?}");
+
+    let enum_branch = instrument("enum E { A = 1, B = A || 2 }", "app.ts", &ts_opts())
+        .expect("instrument")
+        .coverage_map;
+    assert_eq!(enum_branch.branch_map.len(), 1, "{:?}", enum_branch.branch_map);
+    let locs = &enum_branch.branch_map["0"].locations;
+    assert_eq!(locs.len(), 2, "{locs:?}");
+    assert_eq!(locs[0].start.line, 1);
+    assert_eq!(locs[0].start.column, 20);
+    assert_eq!(locs[1].start.column, 25);
+
+    let ns_pragma = instrument(
+        "namespace N { export const a = /* istanbul ignore next */ b || c; }",
+        "app.ts",
+        &ts_opts(),
+    )
+    .expect("instrument")
+    .coverage_map;
+    assert_eq!(ns_pragma.branch_map.len(), 1, "{:?}", ns_pragma.branch_map);
 }

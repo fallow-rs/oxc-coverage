@@ -46,14 +46,16 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
             return;
         }
 
-        // The strip pass lowers an enum or a namespace to a function. The body
-        // of such a function has the span of the whole enum or no span. The
-        // source has no such function: the body of a source function starts
-        // after its parameters.
-        if func
-            .body
-            .as_ref()
-            .is_some_and(|body| is_synthetic_span(body.span) || body.span == func.span)
+        // The strip pass lowers an enum or a namespace to an anonymous function
+        // expression. The body of such a function has the span of the whole
+        // enum or no span. The source has no such function: the body of a
+        // source function starts after its parameters.
+        if func.r#type == FunctionType::FunctionExpression
+            && func.id.is_none()
+            && func
+                .body
+                .as_ref()
+                .is_some_and(|body| is_synthetic_span(body.span) || body.span == func.span)
         {
             self.pending_fn_counters.push(None);
             return;
@@ -358,7 +360,8 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let Some(value) = prop.value.as_mut() else { return };
         // Istanbul wraps the value with `replaceWith`, which moves its
         // comments to the wrapper, so a pragma before the value is lost.
-        ctx.state.pragmas.consume_value(value);
+        let wrapper = self.pre_expanded_arrows.type_wrapper(value.without_parentheses().span());
+        ctx.state.pragmas.consume_value(value, wrapper);
         let span = self.pre_expanded_arrows.source_span(value);
         if is_synthetic_span(span) {
             return;
@@ -379,7 +382,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         let is_method_like =
             prop.method || matches!(prop.kind, PropertyKind::Get | PropertyKind::Set);
         let is_function_valued = matches!(
-            prop.value.without_parentheses(),
+            prop.value.get_inner_expression(),
             Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
         );
         let has_ignore_next = if self.options.istanbul_compat {
