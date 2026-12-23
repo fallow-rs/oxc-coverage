@@ -19,7 +19,8 @@ use serde::{
 
 mod merge;
 pub use merge::{
-    MergeableCoverageMap, UnknownColumns, merge_coverage_map, rename_conflicting_functions,
+    LINE_END_MARK, MergeableCoverageMap, UnknownColumns, merge_coverage_map, merge_file_coverage,
+    rename_conflicting_functions,
 };
 
 /// A coverage pragma comment that was found but not handled.

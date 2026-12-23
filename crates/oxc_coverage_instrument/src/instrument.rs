@@ -759,7 +759,13 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
     let coverage_map = compose_coverage_map(coverage_map, options, prepared_input_source_map);
     // Serialize once and reuse it for the hash guard and the coverage data of
     // the setup.
-    let coverage_map_json = serialize_coverage_map(&coverage_map);
+    let resolved_map =
+        options.input_source_map.as_ref().is_some_and(|input| input.unresolved_ends).then(|| {
+            let mut resolved = coverage_map.clone();
+            resolved.resolve_ends();
+            resolved
+        });
+    let coverage_map_json = serialize_coverage_map(resolved_map.as_ref().unwrap_or(&coverage_map));
     let coverage_hash = djb31_hex(&coverage_map_json);
     let coverage_json = if may_need_template_escape(&coverage_map) {
         CoverageJson::new(&coverage_map_json)
@@ -1003,7 +1009,9 @@ fn prepare_input_source_map(
     }
     let remapper = oxc_coverage_source_maps::PositionRemapper::from_json(&input.json)?;
     Some(match range_ends {
-        Some(range_ends) => remapper.with_range_ends(range_ends),
+        Some(range_ends) => {
+            remapper.with_range_ends(range_ends).with_unresolved_ends(input.unresolved_ends)
+        }
         None => remapper,
     })
 }

@@ -226,13 +226,9 @@ impl CoverageCollector {
 
     /// End a group of coverage. Call it for each project and environment,
     /// because these can transform one file in different ways.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a file cannot be merged.
     #[napi]
-    pub fn finish_group(&mut self) -> napi::Result<()> {
-        self.collector.finish_group().map_err(generic_failure)
+    pub fn finish_group(&mut self) {
+        self.collector.finish_group();
     }
 
     /// The original files that have coverage.

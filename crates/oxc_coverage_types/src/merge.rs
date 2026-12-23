@@ -12,6 +12,16 @@ use crate::{
     BranchEntry, CoverageMap, FileCoverage, FnEntry, FunctionIdentity, Location, Position,
 };
 
+/// The bit in the end column of a range that goes to the end of its line.
+///
+/// Istanbul has the column `Infinity` for such an end. The other bits are the
+/// column where the line ends.
+///
+/// [`merge_file_coverage`] reads an end with this mark as `Infinity`, so it is
+/// after each column of the line. The mark is only for coverage in memory: call
+/// [`FileCoverage::resolve_ends`] before the coverage goes to a report.
+pub const LINE_END_MARK: u32 = 1 << 31;
+
 /// The column of a position whose line is known and whose column is not,
 /// inside a [`MergeableCoverageMap`]. JSON carries it as `null`.
 const UNKNOWN_COLUMN: u32 = u32::MAX;
@@ -178,6 +188,46 @@ impl Serialize for JsonPosition<'_> {
     }
 }
 
+impl FileCoverage {
+    /// Give the [`LINE_END_MARK`] to each end that is at the end of its line in
+    /// `source`.
+    pub fn mark_line_ends(&mut self, source: &str) {
+        let line_ends: Vec<usize> =
+            source.split('\n').map(|line| line.encode_utf16().count()).collect();
+        self.for_each_location(&mut |location| {
+            let Position { line, column } = &mut location.end;
+            let line_end = (*line as usize).checked_sub(1).and_then(|line| line_ends.get(line));
+            if line_end == Some(&(*column as usize)) {
+                *column |= LINE_END_MARK;
+            }
+        });
+    }
+
+    /// Give a position to each end that has none. An end with the
+    /// [`LINE_END_MARK`] gets the column where its line ends. When only the end
+    /// has the unknown line `0`, the range becomes an empty range at its start.
+    pub fn resolve_ends(&mut self) {
+        self.for_each_location(&mut |location| {
+            if location.end.line == 0 && location.start.line != 0 {
+                location.end = location.start.clone();
+            }
+            location.end.column &= !LINE_END_MARK;
+        });
+    }
+
+    fn for_each_location(&mut self, visit: &mut impl FnMut(&mut Location)) {
+        self.statement_map.values_mut().for_each(&mut *visit);
+        for entry in self.fn_map.values_mut() {
+            visit(&mut entry.decl);
+            visit(&mut entry.loc);
+        }
+        for entry in self.branch_map.values_mut() {
+            visit(&mut entry.loc);
+            entry.locations.iter_mut().for_each(&mut *visit);
+        }
+    }
+}
+
 impl MergeableCoverageMap {
     /// The plain [`CoverageMap`], with an unknown column read as `0` the way
     /// [`parse_coverage_map`](crate::parse_coverage_map) reads it. Any `all`
@@ -185,23 +235,14 @@ impl MergeableCoverageMap {
     /// field.
     #[must_use]
     pub fn into_coverage_map(mut self) -> CoverageMap {
-        let mut zero = |location: &mut Location| {
-            for position in [&mut location.start, &mut location.end] {
-                if position.column == UNKNOWN_COLUMN {
-                    position.column = 0;
-                }
-            }
-        };
         for file in self.files.values_mut() {
-            file.statement_map.values_mut().for_each(&mut zero);
-            for entry in file.fn_map.values_mut() {
-                zero(&mut entry.decl);
-                zero(&mut entry.loc);
-            }
-            for entry in file.branch_map.values_mut() {
-                zero(&mut entry.loc);
-                entry.locations.iter_mut().for_each(&mut zero);
-            }
+            file.for_each_location(&mut |location| {
+                for position in [&mut location.start, &mut location.end] {
+                    if position.column == UNKNOWN_COLUMN {
+                        position.column = 0;
+                    }
+                }
+            });
         }
         self.files
     }
@@ -277,9 +318,9 @@ fn for_each_position(map: &mut Value, visit: &mut impl FnMut(&mut serde_json::Ma
 /// How the merge inputs carry an unknown end column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnknownColumns {
-    /// `Infinity`: coverage held in memory by JavaScript, as
-    /// `istanbul-lib-coverage` writes it. Nothing in these Rust crates
-    /// produces it; choose it only for maps that mirror such a process.
+    /// `Infinity`: coverage in the memory of one process, as
+    /// `istanbul-lib-coverage` writes it. Choose it for ends with the
+    /// [`LINE_END_MARK`]: each column of that value or more is `Infinity`.
     Infinity,
     /// `null`: coverage read back from JSON, such as a shard report.
     Null,
@@ -375,11 +416,16 @@ pub fn merge_coverage_map(
     }
 }
 
-/// Merge the hits of `incoming` into `target` (`FileCoverage.merge`).
+/// Merge the hits of `incoming` into `target`, as [`merge_coverage_map`] does
+/// for a file that both maps contain (`FileCoverage.merge`).
 ///
-/// The `x_fallow_functionMap` overlay is dropped: it is keyed by `fnMap` ids,
-/// which the merge renumbers.
-fn merge_file_coverage(target: &mut FileCoverage, incoming: &FileCoverage, flavor: UnknownColumns) {
+/// Use [`UnknownColumns::Infinity`] for ends with the [`LINE_END_MARK`]. An entry
+/// with the unknown line `0` contains no other entry.
+pub fn merge_file_coverage(
+    target: &mut FileCoverage,
+    incoming: &FileCoverage,
+    flavor: UnknownColumns,
+) {
     let (s, statement_map) = merge_prop(
         &target.s,
         &target.statement_map,
@@ -669,13 +715,11 @@ fn numeric_column(position: &Position, flavor: UnknownColumns) -> Option<f64> {
     if position.line == 0 {
         return None;
     }
-    if position.column == UNKNOWN_COLUMN {
-        return match flavor {
-            UnknownColumns::Infinity => Some(f64::INFINITY),
-            UnknownColumns::Null => None,
-        };
+    match flavor {
+        UnknownColumns::Infinity if position.column >= LINE_END_MARK => Some(f64::INFINITY),
+        UnknownColumns::Null if position.column == UNKNOWN_COLUMN => None,
+        _ => Some(f64::from(position.column)),
     }
-    Some(f64::from(position.column))
 }
 
 fn key_from_loc(loc: Option<&Location>, flavor: UnknownColumns) -> String {
@@ -696,13 +740,12 @@ fn push_line_column(key: &mut String, position: &Position, flavor: UnknownColumn
         return;
     }
     let _ = write!(key, "{}|", position.line);
-    if position.column == UNKNOWN_COLUMN {
-        key.push_str(match flavor {
-            UnknownColumns::Infinity => "Infinity",
-            UnknownColumns::Null => "null",
-        });
-    } else {
-        let _ = write!(key, "{}", position.column);
+    match flavor {
+        UnknownColumns::Infinity if position.column >= LINE_END_MARK => key.push_str("Infinity"),
+        UnknownColumns::Null if position.column == UNKNOWN_COLUMN => key.push_str("null"),
+        _ => {
+            let _ = write!(key, "{}", position.column);
+        }
     }
 }
 
