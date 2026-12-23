@@ -76,14 +76,18 @@ pub fn line_hits(file: &FileCoverage) -> BTreeMap<u32, u32> {
     by_line
 }
 
-/// Source line a branch is reported on, falling back to the first arm
-/// location for emitters that leave `BranchEntry::line` unset.
+/// Source line that a branch and all its arms are reported on, or `0` when the
+/// entry has no known position.
+///
+/// `istanbul-lib-source-maps` writes entries without `line`, so the start of
+/// `loc` comes next, as in `getBranchCoverageByLine` of istanbul-lib-coverage.
+/// The first arm is the last choice, for an entry with an unknown `loc`.
 pub fn branch_line(entry: &BranchEntry) -> u32 {
-    if entry.line > 0 {
-        entry.line
-    } else {
-        entry.locations.first().map_or(0, |loc| loc.start.line)
-    }
+    [entry.line, entry.loc.start.line]
+        .into_iter()
+        .chain(entry.locations.first().map(|arm| arm.start.line))
+        .find(|&line| line > 0)
+        .unwrap_or(0)
 }
 
 /// `(total_arms, covered_arms)` keyed by the source line a branch is
@@ -153,6 +157,15 @@ mod tests {
         let entry = &file.branch_map["0"];
         assert_eq!(aligned_branch_hits(file, "0", entry), vec![4, 0]);
         assert_eq!(branch_counts(file), (2, 1));
+    }
+
+    #[test]
+    fn a_branch_without_line_uses_the_start_of_its_location() {
+        // The shape of istanbul-lib-source-maps: a ternary on line 7 with its
+        // arms on lines 8 and 9, and no `line`.
+        let json = r#"{"a.ts":{"path":"a.ts","statementMap":{},"fnMap":{},"branchMap":{"0":{"loc":{"start":{"line":7,"column":0},"end":{"line":9,"column":5}},"type":"cond-expr","locations":[{"start":{"line":8,"column":2},"end":{"line":8,"column":3}},{"start":{"line":9,"column":2},"end":{"line":9,"column":3}}]}},"s":{},"f":{},"b":{"0":[1,0]}}}"#;
+        let map = parse_coverage_map(json).unwrap();
+        assert_eq!(branched_lines(&map["a.ts"]), BTreeMap::from([(7, (2, 1))]));
     }
 
     #[test]
