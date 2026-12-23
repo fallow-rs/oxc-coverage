@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797986918749,
+  "lastUpdate": 1797987817208,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "04b3095d769084694d458ec9c5df982bee01ccb5",
-          "message": "chore: release v0.10.0",
-          "timestamp": "2026-07-01T15:31:23+02:00",
-          "tree_id": "8bc826938c5bfd16b6ff5288ac9f813847777867",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/04b3095d769084694d458ec9c5df982bee01ccb5"
-        },
-        "date": 1782912964320,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 86982368,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -2979,6 +2950,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (oxc-coverage-instrument CLI)",
             "value": 110893832,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage)",
+            "value": 71723160,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions)",
+            "value": 75452808,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "da57ef653d96fb9d35b64ec6369692e4b49be581",
+          "message": "feat(cli): accept options before the file and add --compat and --strip-typescript (#421)\n\n* feat(cli): accept instrument options before the file\n\nThe instrument command takes one file. Options can come before it, after\nit, or both. `--` ends the options, so a file name can start with `-`.\n\nA second positional argument fails with \"unexpected argument\" and exit\ncode 1. A first argument that starts with `-` goes to the instrument\nparser. An unknown option in that position prints the instrument usage.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* feat(cli): add --compat and --strip-typescript\n\n`--compat istanbul` selects the strict Istanbul profile. The error for an\nunknown profile and the usage text take the names from one table.\n\n`--strip-typescript` turns the TypeScript strip pass on with its default\noptions. Without the flag, the output keeps TypeScript syntax.\n\nThe usage text lists the wall-time options last, as the Fallow extension.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* docs(cli): state how --strip-typescript changes the coverage map\n\nThe strip pass removes syntax inside expressions before the instrumentation,\nso an entry can have a shorter span. An `enum`, or a `namespace` with runtime\ncode, gets its own entries. Type-only declarations have no entries.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* test(cli): cover a double dash as the value of an option\n\nAn option that takes a value consumes `--`. The options do not end there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T00:59:43Z",
+          "tree_id": "0292821892961fd0413a97cb9cb777c75d4b4eac",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/da57ef653d96fb9d35b64ec6369692e4b49be581"
+        },
+        "date": 1797987816872,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 110930184,
             "unit": "bytes"
           },
           {
