@@ -295,9 +295,9 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
     /// compares the static name of the key.
     fn ignores_method_name(&self, key: &PropertyKey<'arena>, static_name: Option<&str>) -> bool {
         let name = if self.options.istanbul_compat {
-            match key {
-                PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-                PropertyKey::Identifier(id) => Some(id.name.as_str()),
+            match (key, key.as_expression().map(Expression::without_parentheses)) {
+                (PropertyKey::StaticIdentifier(id), _) => Some(id.name.as_str()),
+                (_, Some(Expression::Identifier(id))) => Some(id.name.as_str()),
                 _ => None,
             }
         } else {

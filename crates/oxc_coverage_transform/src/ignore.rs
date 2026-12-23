@@ -82,7 +82,7 @@ pub fn is_ignored_case(case: &SwitchCase, pragmas: &PragmaMap, istanbul_compat: 
             && case
                 .consequent
                 .first()
-                .is_some_and(|stmt| pragmas.get(stmt.span().start) == Some(IgnoreType::Next)))
+                .is_some_and(|stmt| pragmas.ignores_statement(stmt.span().start)))
 }
 
 pub fn jsx_attribute_ignored(attr: &JSXAttribute, pragmas: &PragmaMap, skip_next: bool) -> bool {

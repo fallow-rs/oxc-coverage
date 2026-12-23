@@ -663,7 +663,8 @@ fn ignore_next_reaches_lowered_decorators() {
         "/* istanbul ignore next */ @dec(() => 1) class A { m() { a(); } }",
         "/* istanbul ignore next */ @dec(() => 1) export class A { m() { a(); } }",
         "/* istanbul ignore next */ @dec(() => 1) export default class A { m() { a(); } }",
-        "class A { /* istanbul ignore next */ @dec(() => 1) m() { a(); } }",
+        "/* istanbul ignore next */ class A { @dec(() => 1) m(@dec(() => 1) x) { a(); } }",
+        "class A { /* istanbul ignore next */ @dec(() => 1) m(@dec(() => 1) x) { a(); } }",
         "class A { /* istanbul ignore next */ @dec(() => 1) x = a || b; }",
     ] {
         let result = instrument(source, "a.ts", &options).expect("instrument");
@@ -701,6 +702,24 @@ fn pragma_without_effect_in_istanbul_applies_only_in_the_default_profile() {
     }
 }
 
+/// Checked against istanbul output for the same source. Babel starts an arrow
+/// with type parameters at `(`, so only the arrow has a pragma before `(`.
+#[test]
+fn ignore_next_owns_the_arrow_after_its_type_parameters() {
+    let cases = [
+        ("<T,>/* istanbul ignore next */ (y: T) => y;", (1, 0, vec![])),
+        ("const f = /* istanbul ignore next */ (<T,>(y: T) => y);", (1, 0, vec![])),
+        ("x = a ? <T,>/* istanbul ignore next */ (y: T) => y : b;", (1, 0, vec![1])),
+        ("x = a || (<T,>/* istanbul ignore next */ (y: T) => y);", (1, 0, vec![1])),
+        ("class A { x = <T,>/* istanbul ignore next */ (y: T) => y; }", (2, 1, vec![])),
+    ];
+    for (source, expected) in cases {
+        for compat in [Some(CompatProfile::Istanbul), None] {
+            assert_eq!(profile_shape(source, "a.tsx", compat), expected, "{compat:?}: {source}");
+        }
+    }
+}
+
 #[test]
 fn global_augmentation_is_not_a_statement() {
     let source = "declare global { interface Window { a: 1 } }";
@@ -721,6 +740,7 @@ fn istanbul_profile_matches_ignored_class_methods_by_identifier_key() {
     for (source, istanbul_count, default_count) in [
         ("class A { skip() {} }", 0, 0),
         ("class A { [skip]() {} }", 0, 1),
+        ("class A { [(skip)]() {} }", 0, 1),
         ("class A { 'skip'() {} }", 1, 0),
     ] {
         assert_eq!(functions(source, Some(CompatProfile::Istanbul)), istanbul_count, "{source}");

@@ -522,7 +522,7 @@ These `ignore next` placements ignore more than Istanbul does:
 | `class A extends /* istanbul ignore next */ (b \|\| c) {}` | superclass ignored | counted |
 | `switch (x) { case 1: const f = /* istanbul ignore next */ () => 1; }` | function ignored | counted |
 | `@dec /* istanbul ignore next */ export class A {}` | class ignored | counted |
-| `/* istanbul ignore next */ <T>(x: T) => x` | arrow ignored | counted |
+| `x = /* istanbul ignore next */ <T>(x: T) => x` | arrow ignored | counted |
 | `/* istanbul ignore next */ namespace N { a(); }` | namespace ignored | counted |
 
 The `switch` row also applies to a declaration in a class static block, in a
