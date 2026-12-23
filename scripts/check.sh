@@ -237,6 +237,9 @@ run_feature_matrix() {
     cargo clippy -p oxc_coverage_instrument --no-default-features --features "$feature" --all-targets -- -D warnings
   done
 
+  # `ast-api` without the default feature, so without `oxc_transformer`.
+  check_instrumenter_features --no-default-features --features ast-api
+
   # `--all-features` also enables `codspeed`. That feature builds the benchmark
   # target, which runs only under `cargo codspeed`.
   check_instrumenter_features --features fallow,ast-api

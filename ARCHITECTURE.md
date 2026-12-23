@@ -224,8 +224,8 @@ Four rules keep the boundary.
    `Option` check for each function and no allocation.
 
 `./scripts/check.sh feature-matrix` enforces the rules. It tests and lints the
-core build, the default build, and the default build with `fallow` and
-`ast-api`. It lints the core build with each extension alone. The `codspeed`
+core build, the default build, the core build with `ast-api`, and the default
+build with `fallow` and `ast-api`. It lints the core build with each extension alone. The `codspeed`
 feature is not in the matrix: its benchmark target runs only under
 `cargo codspeed`. It then runs `scripts/check-feature-boundaries.mjs`, which
 does three checks:
