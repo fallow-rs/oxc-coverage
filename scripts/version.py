@@ -33,7 +33,7 @@ NPM_SCOPE = "@oxc-coverage-instrument/"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
 
-SUITE_CRATE = r"(?:oxc|fallow)_coverage_\w+"
+SUITE_CRATE = r"(?:oxc|fallow)_coverage_[\w-]+"
 
 # Each pattern captures the text before a version. The version follows it.
 WORKSPACE_VERSION = r'(?m)^(\[workspace\.package\]\n(?:[^\[\n].*\n|\n)*?version = ")[^"]+'

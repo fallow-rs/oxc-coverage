@@ -73,6 +73,11 @@ const drifts = [
     text(`name = "${extensions}"\nversion = "${version}"`, `name = "${extensions}"\nversion = "${stale}"`),
     /Cargo\.lock has fallow_coverage_extensions 0\.0\.1/,
   ],
+  [
+    'Cargo.lock',
+    (source) => `${source}\n[[package]]\nname = "${types}-extra"\nversion = "${stale}"\n`,
+    /Cargo\.lock has oxc_coverage_types-extra 0\.0\.1/,
+  ],
   ['README.md', text('oxc_coverage_instrument = "', 'oxc_coverage_instrument = "9.'), /README\.md shows/],
   [typesManifest, text('version.workspace = true', `version = "${version}"`), /oxc_coverage_types does not have version\.workspace/],
   [v8Manifest, text(inherited, `${types} = "${version}"`), /dependencies must inherit oxc_coverage_types/],
