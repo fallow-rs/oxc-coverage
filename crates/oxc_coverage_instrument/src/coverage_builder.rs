@@ -1,52 +1,30 @@
-//! Crate-internal builder that converts the AST-traversal counter Vecs into
-//! the Istanbul-shaped `FileCoverage`.
+//! Crate-internal builder of the Istanbul-shaped `FileCoverage`.
 //!
 //! Lives on the instrument side (not in `oxc_coverage_types`) because the
-//! input shape (sequential `Vec<Location>` etc. keyed by counter id) is an
-//! implementation detail of the transform pass, not part of the public data
-//! model.
+//! sequential counter ids are an implementation detail of the transform pass,
+//! not part of the public data model.
 
 use std::collections::BTreeMap;
 
 use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location};
 
-/// Inputs to [`build_file_coverage`], grouped so callers thread one value
-/// instead of five.
-pub struct CoverageMaps {
-    /// File path stored on the resulting `FileCoverage`.
-    pub path: String,
-    /// Statement spans collected during traversal, indexed by counter id.
-    pub statement_locs: Vec<Location>,
-    /// Function metadata (name, decl span, body span) indexed by counter id.
-    pub fn_entries: Vec<FnEntry>,
-    /// Branch metadata indexed by counter id; entries with empty `locations`
-    /// are dropped during map construction.
-    pub branch_entries: Vec<BranchEntry>,
-    /// Counter ids of branches that should also be tracked in the truthy
-    /// (`bT`) map; only populated when `report_logic` is on.
-    pub logical_branch_ids: Vec<usize>,
-}
-
-/// Convert sequential id-indexed Vecs collected during AST traversal into the
-/// Istanbul-shaped `FileCoverage`. The Vecs are converted once into the
-/// `BTreeMap<String, _>` here so the hot traversal path avoids per-add String
-/// allocations and tree rebalancing.
-pub fn build_file_coverage(maps: CoverageMaps) -> FileCoverage {
-    let CoverageMaps { path, statement_locs, fn_entries, branch_entries, logical_branch_ids } =
-        maps;
-    let statement_map: BTreeMap<String, Location> = keyed_by_id(statement_locs).collect();
-    let fn_map: BTreeMap<String, FnEntry> = keyed_by_id(fn_entries).collect();
-    // Drop branches that never got any path locations (e.g. both `if` arms
-    // suppressed by pragmas). Original ids are preserved so generated
-    // counter ids still line up with the public maps.
-    let branch_map: BTreeMap<String, BranchEntry> =
-        keyed_by_id(branch_entries).filter(|(_, entry)| !entry.locations.is_empty()).collect();
-
+/// Build the Istanbul-shaped `FileCoverage` from its three location maps, with
+/// every hit count zero.
+///
+/// `logical_branch_ids` are the branches that also count truthy values (`bT`).
+/// It is empty unless `report_logic` is on.
+pub fn build_file_coverage(
+    path: String,
+    statement_map: BTreeMap<String, Location>,
+    fn_map: BTreeMap<String, FnEntry>,
+    branch_map: BTreeMap<String, BranchEntry>,
+    logical_branch_ids: &[usize],
+) -> FileCoverage {
     let s = statement_map.keys().map(|k| (k.clone(), 0)).collect();
     let f = fn_map.keys().map(|k| (k.clone(), 0)).collect();
     let b =
         branch_map.iter().map(|(k, entry)| (k.clone(), vec![0; entry.locations.len()])).collect();
-    let b_t = build_truthy_hit_map(&branch_map, &logical_branch_ids);
+    let b_t = build_truthy_hit_map(&branch_map, logical_branch_ids);
 
     FileCoverage {
         path,
@@ -87,16 +65,24 @@ fn ids_in_key_order(count: usize) -> impl Iterator<Item = usize> {
     })
 }
 
-/// Pair each entry with its index as a decimal string, in the order of the
-/// strings.
+/// Collect `entry(id)` for each id below `count`, with the id as a decimal
+/// string for the key. An id without an entry gets no key, and the other ids
+/// stay as they are, so they still match the counters in the program.
 ///
-/// A `BTreeMap` sorts the entries that it collects. The index order is not the
-/// string order (`10` sorts before `9`), so entries in index order cost a
-/// merge sort with string comparisons. Entries in string order cost one
-/// comparison each.
-fn keyed_by_id<T>(entries: Vec<T>) -> impl Iterator<Item = (String, T)> {
-    let mut slots: Vec<Option<T>> = entries.into_iter().map(Some).collect();
-    ids_in_key_order(slots.len()).filter_map(move |id| Some((id.to_string(), slots[id].take()?)))
+/// A `BTreeMap` sorts the entries that it collects. The id order is not the
+/// string order (`10` sorts before `9`), so entries in id order cost a merge
+/// sort with string comparisons. Entries in string order cost one comparison
+/// each.
+pub fn keyed_by_id<T>(
+    count: usize,
+    mut entry: impl FnMut(usize) -> Option<T>,
+) -> BTreeMap<String, T> {
+    ids_in_key_order(count)
+        .filter_map(|id| {
+            let entry = entry(id)?;
+            Some((id.to_string(), entry))
+        })
+        .collect()
 }
 
 /// Build the optional truthy (`bT`) hit map: one zeroed hit Vec per logical

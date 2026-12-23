@@ -10,7 +10,7 @@ use oxc_coverage_types::{BranchEntry, FileCoverage, FnEntry, Location, Position}
 use oxc_span::Span;
 use oxc_traverse::TraverseCtx;
 
-use crate::coverage_builder::{CoverageMaps, build_file_coverage};
+use crate::coverage_builder::{build_file_coverage, keyed_by_id};
 use crate::kernel::{
     Admission, BranchKind, CoverageMetadata, CoverageState, FunctionRecord, TransformHooks,
 };
@@ -125,7 +125,7 @@ const fn empty_location() -> Location {
 /// `drop_unmapped`, so both paths give the same coverage map.
 pub struct EagerGate<'s> {
     remapper: &'s PositionRemapper,
-    lines: &'s LineIndex<'s>,
+    lines: &'s LineIndex,
     statement_ids: BTreeMap<EagerMergeKey, usize>,
     function_ids: BTreeMap<EagerMergeKey, usize>,
     branch_ids: BTreeMap<BranchKey, usize>,
@@ -137,7 +137,7 @@ pub struct EagerGate<'s> {
 }
 
 impl<'s> EagerGate<'s> {
-    pub const fn new(remapper: &'s PositionRemapper, lines: &'s LineIndex<'s>) -> Self {
+    pub const fn new(remapper: &'s PositionRemapper, lines: &'s LineIndex) -> Self {
         Self {
             remapper,
             lines,
@@ -285,45 +285,39 @@ const fn branch_type(kind: BranchKind) -> &'static str {
 }
 
 /// Convert the kernel records to the Istanbul coverage map of `path`.
-pub fn file_coverage(
-    path: &str,
-    metadata: CoverageMetadata,
-    lines: &LineIndex<'_>,
-) -> FileCoverage {
-    let CoverageMetadata { statements, functions, branches, logical_branch_ids, .. } = metadata;
-    let statement_locs = statements.into_iter().map(|span| lines.location(span)).collect();
-    let fn_entries = functions
-        .into_iter()
-        .map(|function| {
-            let loc = lines.location(function.body);
+pub fn file_coverage(path: &str, metadata: CoverageMetadata, lines: &LineIndex) -> FileCoverage {
+    let CoverageMetadata { statements, mut functions, branches, logical_branch_ids, .. } = metadata;
+    let statement_map = keyed_by_id(statements.len(), |id| Some(lines.location(statements[id])));
+    let fn_map = keyed_by_id(functions.len(), |id| {
+        let function = &mut functions[id];
+        let loc = lines.location(function.body);
+        Some(FnEntry {
+            name: std::mem::take(&mut function.name),
             // istanbul-lib-instrument takes the deprecated `line` from the
             // body, not the declaration, so a multi-line parameter list moves
             // it down.
-            let line = loc.start.line;
-            FnEntry { name: function.name, line, decl: lines.location(function.decl), loc }
+            line: loc.start.line,
+            decl: lines.location(function.decl),
+            loc,
         })
-        .collect();
-    let branch_entries = branches
-        .into_iter()
-        .map(|branch| {
-            let loc = lines.location(branch.span);
-            BranchEntry {
-                line: loc.start.line,
-                loc,
-                branch_type: branch_type(branch.kind).to_string(),
-                locations: branch
-                    .arms
-                    .into_iter()
-                    .map(|arm| arm.map_or_else(empty_location, |span| lines.location(span)))
-                    .collect(),
-            }
+    });
+    let branch_map = keyed_by_id(branches.len(), |id| {
+        let branch = &branches[id];
+        // A branch has no arm when pragmas suppress every arm.
+        if branch.arms.is_empty() {
+            return None;
+        }
+        let loc = lines.location(branch.span);
+        Some(BranchEntry {
+            line: loc.start.line,
+            loc,
+            branch_type: branch_type(branch.kind).to_string(),
+            locations: branch
+                .arms
+                .iter()
+                .map(|arm| arm.map_or_else(empty_location, |span| lines.location(span)))
+                .collect(),
         })
-        .collect();
-    build_file_coverage(CoverageMaps {
-        path: path.to_string(),
-        statement_locs,
-        fn_entries,
-        branch_entries,
-        logical_branch_ids,
-    })
+    });
+    build_file_coverage(path.to_string(), statement_map, fn_map, branch_map, &logical_branch_ids)
 }

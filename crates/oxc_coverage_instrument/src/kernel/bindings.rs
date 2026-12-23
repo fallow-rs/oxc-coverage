@@ -91,11 +91,29 @@ fn symbol_is_generated_binding(symbol: &str, candidate: &str, suffix: &str) -> b
 /// Stable DJB31 hex hash. The coverage function name uses it, and a host can
 /// use it for the stale-data guard hash of the coverage object.
 pub fn djb31_hex(input: &str) -> String {
-    let mut hash: u64 = 0;
-    for byte in input.bytes() {
-        hash = hash.wrapping_mul(31).wrapping_add(u64::from(byte));
-    }
+    // A host hashes the coverage JSON, which is megabytes for a large file.
+    // One multiplication for each byte has to wait for the one before it, so
+    // the loop adds eight bytes with one step of the hash.
+    let (words, rest) = input.as_bytes().as_chunks::<8>();
+    let hash = words
+        .iter()
+        .fold(0_u64, |hash, word| hash.wrapping_mul(31_u64.pow(8)).wrapping_add(djb31_word(*word)));
+    let hash =
+        rest.iter().fold(hash, |hash, byte| hash.wrapping_mul(31).wrapping_add(u64::from(*byte)));
     format!("{hash:x}")
+}
+
+/// The DJB31 hash of eight bytes. Each step joins neighbor lanes of the word
+/// into lanes of twice the width, and no lane overflows.
+const fn djb31_word(bytes: [u8; 8]) -> u64 {
+    const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+    const PAIRS: u64 = 0x0000_ffff_0000_ffff;
+    const QUADS: u64 = 0x0000_0000_ffff_ffff;
+    // In little-endian order, the low lane holds the earlier bytes.
+    let word = u64::from_le_bytes(bytes);
+    let pairs = (word & BYTES) * 31 + ((word >> 8) & BYTES);
+    let quads = (pairs & PAIRS) * 31_u64.pow(2) + ((pairs >> 16) & PAIRS);
+    (quads & QUADS) * 31_u64.pow(4) + (quads >> 32)
 }
 
 /// A generated root binding: its arena-interned name and the symbol the
@@ -235,4 +253,23 @@ pub struct SetupBindings<'a> {
     pub(super) coverage_function: Binding<'a>,
     pub(super) truthy: Option<TruthyBindings<'a>>,
     pub(super) optional_chain: Option<Binding<'a>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::djb31_hex;
+
+    #[test]
+    fn djb31_equals_the_hash_of_one_byte_at_a_time() {
+        // U+10FFFF has the bytes `F4 8F BF BF`, and DEL is the largest ASCII
+        // byte, so the text has large values in each lane of a word.
+        let text =
+            "\u{7f}\u{10ffff}\0a\u{10ffff}\u{7ff}\u{ffff}\u{7f}\u{10ffff}\u{10ffff}zz".repeat(3);
+        for end in (0..=text.len()).filter(|&end| text.is_char_boundary(end)) {
+            let expected = text[..end]
+                .bytes()
+                .fold(0_u64, |hash, byte| hash.wrapping_mul(31).wrapping_add(u64::from(byte)));
+            assert_eq!(djb31_hex(&text[..end]), format!("{expected:x}"), "length {end}");
+        }
+    }
 }

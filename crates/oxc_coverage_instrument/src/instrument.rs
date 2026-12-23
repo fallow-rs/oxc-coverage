@@ -18,7 +18,7 @@ use oxc_transformer::{
 };
 
 use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
-use crate::coverage_builder::{CoverageMaps, build_file_coverage};
+use crate::coverage_builder::build_file_coverage;
 use crate::coverage_json::coverage_json;
 #[cfg(feature = "function-identity")]
 use crate::function_identity::build_function_identity_map;
@@ -631,7 +631,6 @@ pub fn instrument(
         source,
         options.compat == Some(CompatProfile::Istanbul),
     );
-    let unhandled_pragmas = locate_unhandled_pragmas(source, unhandled_pragmas);
     // The strip pass inside `prepare_scoping` rewrites the body of a concise
     // arrow whose expression is a TypeScript wrapper (`(x: number) => x as T`)
     // down to the inner expression, which is all the span that survives. Giving
@@ -710,13 +709,9 @@ pub fn instrument(
 
 /// Give each unhandled pragma the line and column of its comment.
 fn locate_unhandled_pragmas(
-    source: &str,
+    lines: &LineIndex,
     pragmas: Vec<kernel::UnhandledPragma>,
 ) -> Vec<UnhandledPragma> {
-    if pragmas.is_empty() {
-        return Vec::new();
-    }
-    let lines = LineIndex::new(source);
     pragmas
         .into_iter()
         .map(|pragma| {
@@ -735,7 +730,7 @@ struct InstrumentProgramInput<'src, 'arena, 'a> {
     program: &'a mut Program<'arena>,
     scoping: Scoping,
     pragmas: PragmaMap,
-    unhandled_pragmas: Vec<UnhandledPragma>,
+    unhandled_pragmas: Vec<kernel::UnhandledPragma>,
     /// Arrows whose concise body was already wrapped in a block before a
     /// span-rewriting pass ran. Empty when no such pass ran.
     pre_expanded_arrows: PreExpandedArrows,
@@ -777,6 +772,13 @@ fn instrument_program_with_pragmas(
             "concise arrow bodies were pre-expanded before an ignore-file return, \
              which skips the traverse that forms their `return`"
         );
+        // An ignored file is often a large generated one, and it has no
+        // coverage location. Only an unhandled pragma needs the line index.
+        let unhandled_pragmas = if unhandled_pragmas.is_empty() {
+            Vec::new()
+        } else {
+            locate_unhandled_pragmas(&LineIndex::new(source), unhandled_pragmas)
+        };
         let coverage_map = empty_coverage(filename);
         let coverage_map_json = serialize_coverage_map(&coverage_map);
         let coverage_hash = djb31_hex(&coverage_map_json);
@@ -791,6 +793,7 @@ fn instrument_program_with_pragmas(
     }
 
     let lines = LineIndex::new(source);
+    let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
     // Empty in a build without the extension.
     let extension_suffixes = wall_time_hooks::reserved_binding_suffixes(options);
     let bindings = CoverageBindings::resolve(filename, &scoping, extension_suffixes);
@@ -955,7 +958,6 @@ pub fn instrument_program<'arena>(
         source_text,
         options.compat == Some(CompatProfile::Istanbul),
     );
-    let unhandled_pragmas = locate_unhandled_pragmas(source_text, unhandled_pragmas);
     let prepared_input_source_map = prepare_input_source_map(options);
     instrument_program_with_pragmas(InstrumentProgramInput {
         allocator,
@@ -1077,19 +1079,22 @@ fn parse_program<'a>(
 /// A `FileCoverage` with every map empty, for a source suppressed by
 /// `/* istanbul ignore file */`.
 fn empty_coverage(filename: &str) -> FileCoverage {
-    build_file_coverage(CoverageMaps {
-        path: filename.to_string(),
-        statement_locs: Vec::new(),
-        fn_entries: Vec::new(),
-        branch_entries: Vec::new(),
-        logical_branch_ids: Vec::new(),
-    })
+    build_file_coverage(
+        filename.to_string(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        &[],
+    )
 }
 
+/// Parse the input source map when a composition reads it: the composition of
+/// the coverage map, or that of the output source map.
 fn prepare_input_source_map(
     options: &InstrumentOptions,
 ) -> Option<oxc_coverage_source_maps::PositionRemapper> {
-    if !options.compose_input_source_map && !options.source_map {
+    let composes_output = options.source_map && options.compose_output_source_map;
+    if !options.compose_input_source_map && !composes_output {
         return None;
     }
     options
@@ -1264,11 +1269,7 @@ pub fn collect_for_v8_to_istanbul(
 type LineColumnSpan = ((u32, u32), (u32, u32));
 
 /// Remove the statements and branches of `vite_code` from `coverage_map`.
-fn remove_vite_locations(
-    coverage_map: &mut FileCoverage,
-    lines: &LineIndex<'_>,
-    vite_code: &ViteCode,
-) {
+fn remove_vite_locations(coverage_map: &mut FileCoverage, lines: &LineIndex, vite_code: &ViteCode) {
     if vite_code.statements.is_empty() && vite_code.branches.is_empty() {
         return;
     }
