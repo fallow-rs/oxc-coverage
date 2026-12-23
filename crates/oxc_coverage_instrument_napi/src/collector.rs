@@ -452,7 +452,7 @@ impl Collector {
         source_map: Option<&str>,
     ) {
         remove_ignored_ifs(&mut coverage);
-        clear_implicit_else_locations(&mut coverage);
+        mark_implicit_else(&mut coverage);
         let path = coverage.path.clone();
         let ignored = source_map.map_or_else(
             || IgnoredLines::in_file(&path, source, LineHints::V8),
@@ -466,6 +466,7 @@ impl Collector {
         }
         for mut file in files {
             ignored.remove_from(&mut file);
+            clear_implicit_else_locations(&mut file);
             insert_or_merge_coverage(&mut self.converted, file);
         }
     }
@@ -563,15 +564,34 @@ fn remove_ignored_ifs(coverage: &mut FileCoverage) {
     coverage.prune_orphan_counters();
 }
 
-/// Give the implicit `else` of an `if` no location, as `ast-v8-to-istanbul`
-/// does. The location would be an empty range after the `if` body. A remap
-/// drops a path whose location does not map, and a merge does not join two
-/// versions of an `if` whose empty ranges map to different positions.
-fn clear_implicit_else_locations(coverage: &mut FileCoverage) {
-    for branch in coverage.branch_map.values_mut().filter(|branch| branch.branch_type == "if") {
-        if let [_, implicit_else] = &mut branch.locations[..]
-            && is_empty_range(implicit_else)
+/// The type of an `if` without an `else` between [`mark_implicit_else`] and
+/// [`clear_implicit_else_locations`]. A mapped range of the implicit `else` can
+/// have text, so it looks like an explicit one.
+const IF_WITHOUT_ELSE: &str = "if-without-else";
+
+fn mark_implicit_else(coverage: &mut FileCoverage) {
+    for branch in coverage.branch_map.values_mut() {
+        if branch.branch_type == "if"
+            && matches!(&branch.locations[..], [_, arm] if is_empty_range(arm))
         {
+            branch.branch_type = IF_WITHOUT_ELSE.to_string();
+        }
+    }
+}
+
+/// Give the implicit `else` of an `if` no location, as `ast-v8-to-istanbul`
+/// does. A merge does not join two versions of one `if` when the ranges of the
+/// implicit `else` map to different positions.
+///
+/// The remap and the ignored lines use the location, which is the end of the
+/// `if` body. They remove the path when the body has no mapping or is ignored.
+fn clear_implicit_else_locations(coverage: &mut FileCoverage) {
+    for branch in coverage.branch_map.values_mut() {
+        if branch.branch_type != IF_WITHOUT_ELSE {
+            continue;
+        }
+        branch.branch_type = "if".to_string();
+        if let [_, implicit_else] = &mut branch.locations[..] {
             let unknown = || Position { line: 0, column: 0 };
             *implicit_else = Location { start: unknown(), end: unknown() };
         }
@@ -806,5 +826,19 @@ mod tests {
         collector.finish_group().expect("the group is valid");
         let file = &collector.take_total(&[PATH.to_string()])[PATH];
         assert_eq!(file.b, BTreeMap::from([("0".to_string(), vec![0, 0])]));
+    }
+
+    /// `ast-v8-to-istanbul` drops the path of an ignored body.
+    #[test]
+    fn an_if_with_an_ignored_body_has_one_path_in_v8_coverage() {
+        let source = "if (a)\n/* v8 ignore start */\nb();\n/* v8 ignore stop */";
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(source, PATH, None, &V8ToIstanbulOptions::default())
+            .expect("the source is valid");
+        collector.finish_group().expect("the group is valid");
+        let file = &collector.take_total(&[PATH.to_string()])[PATH];
+        assert_eq!(file.b["0"], [0]);
+        assert_eq!(file.branch_map["0"].branch_type, "if");
     }
 }
