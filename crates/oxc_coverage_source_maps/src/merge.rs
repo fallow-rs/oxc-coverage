@@ -131,6 +131,9 @@ fn merge_statements(existing: &mut FileCoverage, incoming: &FileCoverage) {
 }
 
 fn merge_functions(existing: &mut FileCoverage, incoming: &FileCoverage) {
+    if incoming.fn_map.is_empty() {
+        return;
+    }
     let mut ids: BTreeMap<LocationKey, String> = existing
         .fn_map
         .iter()

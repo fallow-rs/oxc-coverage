@@ -145,3 +145,37 @@ fn function_and_branch_merge_identities_match_istanbul() {
     assert_eq!(shared.branch_map[branch_id].branch_type, "if", "first branch metadata wins");
     assert_eq!(shared.b[branch_id], vec![22, 24]);
 }
+
+#[test]
+fn functions_survive_a_collision_with_a_chunk_without_functions() {
+    for (full_path, statement_path) in [
+        ("dist/a-functions.js", "dist/z-statements.js"),
+        ("dist/z-functions.js", "dist/a-statements.js"),
+    ] {
+        let sources = [("src/shared.ts", 0), ("src/shared.ts", 1)];
+        let full = mapped_full_shape_coverage(full_path, generated_map(full_path, &sources), 0);
+        let mut statement_only =
+            mapped_full_shape_coverage(statement_path, generated_map(statement_path, &sources), 20);
+        statement_only.fn_map.clear();
+        statement_only.f.clear();
+        let coverage_map = BTreeMap::from([
+            (full.path.clone(), full),
+            (statement_only.path.clone(), statement_only),
+        ]);
+
+        let remapped = remap_coverage_map(
+            &coverage_map,
+            SourceMaps::Embedded,
+            RemapOptions::new().with_drop_unmapped(true),
+        );
+        let shared = &remapped["src/shared.ts"];
+        let functions: Vec<_> = shared
+            .fn_map
+            .iter()
+            .map(|(id, function)| (function.name.as_str(), shared.f[id]))
+            .collect();
+        assert_eq!(functions, [("f1", 11), ("f2", 12)], "{full_path}");
+        assert_eq!(shared.f.len(), 2, "{full_path}");
+        assert_eq!(shared.s.values().copied().collect::<Vec<_>>(), [22, 24], "{full_path}");
+    }
+}
