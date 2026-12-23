@@ -19,6 +19,7 @@ mod global_shadow;
 mod if_consequent_location;
 mod integration;
 mod pragma;
+mod runtime_semantics;
 mod snapshot;
 mod source_maps;
 #[cfg(feature = "typescript")]
