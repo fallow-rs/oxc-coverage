@@ -466,7 +466,7 @@ checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
 
 [[package]]
 name = "fallow_coverage_extensions"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_instrument"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "cow-utils",
  "criterion2",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_instrument_cli"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "fallow_coverage_extensions",
  "oxc_coverage_instrument",
@@ -1266,7 +1266,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_instrument_napi"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "criterion2",
  "fallow_coverage_extensions",
@@ -1286,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_reports"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_source_maps"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "criterion2",
  "oxc_coverage_types",
@@ -1318,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_transform"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "criterion2",
  "oxc_allocator",
@@ -1335,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_types"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_v8"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "criterion2",
  "oxc_coverage_types",
