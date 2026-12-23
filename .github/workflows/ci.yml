@@ -36,9 +36,9 @@ jobs:
           components: clippy, rustfmt
           cache-key: check-${{ matrix.os }}
 
-      - name: Verification runner self-test
+      - name: Test the helper scripts
         if: runner.os == 'Linux'
-        run: ./scripts/check.sh self-test
+        run: ./scripts/check.sh script-tests
 
       - name: Check experimental AST API
         if: runner.os == 'Linux'

@@ -3,10 +3,7 @@
   "private": true,
   "description": "Development helper manifest for oxc-coverage-instrument scripts; the published npm package lives in crates/oxc_coverage_instrument_napi.",
   "scripts": {
-    "commitlint": "commitlint",
-    "istanbul:diff": "node scripts/istanbul-diff.mjs",
-    "istanbul:upstream": "node scripts/istanbul-upstream-specs.mjs",
-    "test": "cargo test --workspace --all-targets"
+    "commitlint": "commitlint"
   },
   "repository": {
     "type": "git",
