@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798036985462,
+  "lastUpdate": 1798040382552,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "6c5b8e370378650cd3a9481bc77f0be4ddc37757",
-          "message": "chore: release v0.11.0",
-          "timestamp": "2026-07-21T13:08:20+02:00",
-          "tree_id": "79e26489bc3d1097ba301d1282346a43e30e8d7c",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/6c5b8e370378650cd3a9481bc77f0be4ddc37757"
-        },
-        "date": 1784632231513,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92259104,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3189,6 +3160,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49440552,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c4bf67d115d45b1f7ed6c33cfb4e53ff69524602",
+          "message": "fix(source-maps): accept a source map with unusable names (#457)\n\nA source map with `null` as `names`, or with a name index that is out of range,\nwas rejected. The file then stayed without its original positions.\n\nCoverage does not read the names, and `@jridgewell/trace-mapping` accepts these\nmaps. The remap now accepts them too.",
+          "timestamp": "2026-12-23T15:32:10Z",
+          "tree_id": "77e348fd896457a85b0ea21c603ec382b843d71b",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/c4bf67d115d45b1f7ed6c33cfb4e53ff69524602"
+        },
+        "date": 1798040381766,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 112771704,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43827712,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 49463896,
             "unit": "bytes"
           }
         ]
