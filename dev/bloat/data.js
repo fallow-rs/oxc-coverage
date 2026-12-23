@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798043892449,
+  "lastUpdate": 1798044975520,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "f18b6698a3ede1591ceabd745befd0c6d767c9f2",
-          "message": "docs: align public coverage claims",
-          "timestamp": "2026-07-21T22:39:17+02:00",
-          "tree_id": "bbc4feada4243031752cb106045032c6730bf905",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/f18b6698a3ede1591ceabd745befd0c6d767c9f2"
-        },
-        "date": 1784666779600,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92198784,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3219,6 +3190,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 49463896,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7896d86c209ad4c1720575daa43665f35117463f",
+          "message": "docs(instrument): correct the function name in a logical assignment (#471)\n\nThe README said that an anonymous function in `a ??= () => 1` has an empty\nruntime name in the default profile. The function keeps the name `a`.",
+          "timestamp": "2026-12-23T16:51:51Z",
+          "tree_id": "6d9d20d4ac84d3bbff10f275f210a4475d47faac",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/7896d86c209ad4c1720575daa43665f35117463f"
+        },
+        "date": 1798044974509,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 114360504,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45089704,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 50662144,
             "unit": "bytes"
           }
         ]
