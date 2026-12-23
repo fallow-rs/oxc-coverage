@@ -142,12 +142,12 @@ mod tests {
 
     #[test]
     fn arms_of_one_line_follow_the_source_order() {
-        // `a || b ? 1 : 2, c ? 1 : 2` with ids that cross a power of ten.
+        // `a || b ? 1 : 2, c ? 1 : 2` where the ids follow neither the source order nor the string order.
         let json = r#"{"a.js":{"path":"a.js","statementMap":{},"fnMap":{},"branchMap":{
             "9":{"loc":{"start":{"line":1,"column":0},"end":{"line":1,"column":14}},"line":1,"type":"cond-expr","locations":[{"start":{},"end":{}}]},
             "10":{"loc":{"start":{"line":1,"column":0},"end":{"line":1,"column":6}},"line":1,"type":"binary-expr","locations":[{"start":{},"end":{}}]},
-            "11":{"loc":{"start":{"line":1,"column":16},"end":{"line":1,"column":25}},"line":1,"type":"if","locations":[{"start":{},"end":{}}]}
-        },"s":{},"f":{},"b":{"9":[1],"10":[2],"11":[0]}}}"#;
+            "1":{"loc":{"start":{"line":1,"column":16},"end":{"line":1,"column":25}},"line":1,"type":"if","locations":[{"start":{},"end":{}}]}
+        },"s":{},"f":{},"b":{"9":[1],"10":[2],"1":[0]}}}"#;
         let map = parse_coverage_map(json).unwrap();
         assert_eq!(
             compute_branched_lines(&map["a.js"])[&1].detail_aria().unwrap(),
