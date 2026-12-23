@@ -13,7 +13,10 @@ use std::{
 
 use napi::Env;
 #[cfg(target_family = "wasm")]
-use napi::bindgen_prelude::{Function, JsObjectValue, Object};
+use napi::{
+    JsValue, ValueType,
+    bindgen_prelude::{Function, JsObjectValue, Unknown},
+};
 use napi_derive::napi;
 #[cfg(not(target_family = "wasm"))]
 use oxc_coverage_reports::html::{self, HtmlOptions};
@@ -131,7 +134,8 @@ pub fn summarize_coverage(coverage_json: String) -> napi::Result<CoverageSummary
 /// # Errors
 ///
 /// Returns an error if `format` is not a single-stream format, or if
-/// `coverage_json` is not an Istanbul `CoverageMap`.
+/// `coverage_json` is not an Istanbul `CoverageMap`. With a relative `rootDir`,
+/// the WebAssembly binding also returns the error of `process.cwd()`.
 #[napi(
     ts_args_type = "coverageJson: string, format: 'text' | 'text-summary' | 'json-summary' | 'lcov' | 'cobertura', options?: ReportOptions | undefined | null"
 )]
@@ -145,7 +149,10 @@ pub fn create_report(
     let map = parse_map(&coverage_json)?;
     let root_dir = PathBuf::from(options.and_then(|o| o.root_dir).unwrap_or_default());
     #[cfg(target_family = "wasm")]
-    let _working_directory = HostWorkingDirectory::enter(env, &root_dir)?;
+    let _working_directory = match format {
+        Format::Lcov | Format::Cobertura => HostWorkingDirectory::enter(env, &root_dir)?,
+        _ => None,
+    };
     #[cfg(not(target_family = "wasm"))]
     let _ = env;
     let mut out = Vec::new();
@@ -173,10 +180,16 @@ impl HostWorkingDirectory {
             return Ok(None);
         }
         let global = env.get_global()?;
-        let Some(process) = global.get_named_property::<Option<Object>>("process")? else {
+        let process: Unknown = global.get_named_property_unchecked("process")?;
+        if process.get_type()? != ValueType::Object {
             return Ok(None);
-        };
-        let Some(cwd) = process.get::<Function<(), String>>("cwd")? else { return Ok(None) };
+        }
+        let process = process.coerce_to_object()?;
+        let cwd: Unknown = process.get_named_property_unchecked("cwd")?;
+        if cwd.get_type()? != ValueType::Function {
+            return Ok(None);
+        }
+        let cwd: Function<(), String> = process.get_named_property_unchecked("cwd")?;
         let directory = cwd.apply(process, ())?;
         Ok(std::env::set_current_dir(directory).is_ok().then_some(Self))
     }
