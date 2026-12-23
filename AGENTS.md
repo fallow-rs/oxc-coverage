@@ -91,7 +91,7 @@ used most often:
 ./scripts/check.sh ast-api         # feature tests, doctests, clippy, and rustdoc; separate from defaults
 ./scripts/check.sh feature-matrix  # core and default builds, each extension, ast-api, and the boundary proof
 ./scripts/check.sh typos           # requires typos-cli
-./scripts/check.sh version-sync    # one version in every manifest, and release topology
+./scripts/check.sh version-sync    # one version for the crates and npm packages, and release topology
 ./scripts/check.sh real-world-gates # both pinned production-source parity checks
 ./scripts/check.sh pre-push        # what the pre-push hook runs
 ./scripts/check.sh all-local       # every host-reproducible profile
