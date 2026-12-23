@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798023742722,
+  "lastUpdate": 1798025571464,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "distinct": true,
-          "id": "8a0d2fffdeb8ce1704d83cf3e59d4d46079f3e58",
-          "message": "chore: release v0.10.3",
-          "timestamp": "2026-07-14T16:44:57+02:00",
-          "tree_id": "0f4b5b4c31e502bb7207c350459dcaae711f5778",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/8a0d2fffdeb8ce1704d83cf3e59d4d46079f3e58"
-        },
-        "date": 1784040762043,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 91710232,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3069,6 +3040,45 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
             "value": 48751624,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "63193889+stanlrt@users.noreply.github.com",
+            "name": "Stanislas Laurent",
+            "username": "stanlrt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d5a3ec556306a2044ed928c1c81c84a990fb0e12",
+          "message": "fix(v8): do not give a logical operand the count of its optional chain (#410)\n\n* fix(v8): do not give a logical operand the count of its optional chain\n\nThe first operand of &&, || and ?? has no V8 range, and a range inside an\noperand, such as the one of ?., is not the range of the operand.\n\n* fix(v8): count the first logical operand only from its own runs\n\nA function that is the first operand gave its call count to the operand.\nWhen a pragma removed the first operand, the next operand got the count of\nthe expression. After a reset of the V8 counters, a statement that did not\nrun again gave 0 to an expression in the parameters of a function inside it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T12:29:48+01:00",
+          "tree_id": "ab29d55ff86ca0813bc58773d7c40abfcde65927",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/d5a3ec556306a2044ed928c1c81c84a990fb0e12"
+        },
+        "date": 1798025570843,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 111819064,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 43235816,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 48751640,
             "unit": "bytes"
           }
         ]
