@@ -46,6 +46,9 @@ export interface OxcInstrumenterOptions {
    * `{ sampleRate }` for a custom rate in `(0, 1]`, or `false` / `undefined`
    * to disable. Sampled timings accumulate on
    * `globalThis.__fallow_wall_time__[path]` keyed by Istanbul `fnMap` id.
+   *
+   * A sampled call of a non-async function that returns a plain `Promise`
+   * can return a new promise.
    */
   wallTime?: boolean | OxcWallTimeOptions;
   /**
@@ -103,7 +106,10 @@ export interface OxcWallTimeOptions {
 
 /** Per-function monotonic wall-time aggregates. */
 export interface FunctionWallTime {
-  /** Monotonic count of sampled calls that completed. */
+  /**
+   * Monotonic count of sampled calls that completed. A call that measures until a
+   * promise settles counts at settlement.
+   */
   samples: number;
   /** Monotonic sum of sampled total wall time in milliseconds. */
   totalMs: number;

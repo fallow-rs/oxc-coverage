@@ -365,7 +365,7 @@ Three options are new:
 |:--|:--|:--|
 | `compat` | `'istanbul'` | `null` turns on the branch entries of `oxc-coverage-instrument` for `??=`, `\|\|=`, `&&=`, and optional chains. |
 | `onlyWithIstanbul` | `false` | Instrument a file only when `babel-plugin-istanbul` is in the same Babel run, and use its options. |
-| `wallTime` | `false` | `true` or `{ sampleRate }` adds [wall-time sampling](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md#wall-time-sampling), a Fallow extension. |
+| `wallTime` | `false` | `true` or `{ sampleRate }` adds [wall-time sampling](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md#wall-time-sampling), a Fallow extension. A sampled call of a non-async function that returns a plain `Promise` [can return a new promise](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/fallow_coverage_extensions/README.md#non-async-functions-that-return-a-promise). |
 
 **Jest.** With `coverageProvider: 'babel'` (the default), `babel-jest` adds
 `babel-plugin-istanbul` for `jest --coverage`. Set `onlyWithIstanbul: true`:
