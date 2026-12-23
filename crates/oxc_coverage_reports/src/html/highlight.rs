@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use cow_utils::CowUtils as _;
+
 #[cfg(feature = "highlight")]
 use super::syntax::token_lines;
 use crate::escape::html_text;
@@ -16,13 +18,19 @@ fn token_lines(_source: &str, _file_path: &Path) -> Option<Vec<String>> {
     None
 }
 
-/// Render `source` as one HTML string per line of `source.split('\n')`.
+/// Render `source` as one HTML string per ECMAScript line.
+///
+/// The line numbers of a coverage map count `\r\n`, `\r`, U+2028 and U+2029 as
+/// line ends. A split on `\n` only puts the hits of each later line on the wrong
+/// row.
 ///
 /// `file_path` is consulted only for the extension-based language lookup. A
 /// file without a grammar becomes escaped text, so the report never breaks on
 /// an obscure file type.
 pub fn highlight_lines(source: &str, file_path: &Path) -> Vec<String> {
-    token_lines(source, file_path).unwrap_or_else(|| source.split('\n').map(html_text).collect())
+    let source = source.cow_replace("\r\n", "\n");
+    let source = source.cow_replace(&['\r', '\u{2028}', '\u{2029}'][..], "\n");
+    token_lines(&source, file_path).unwrap_or_else(|| source.split('\n').map(html_text).collect())
 }
 
 #[cfg(test)]
@@ -57,9 +65,10 @@ mod tests {
     }
 
     #[test]
-    fn line_count_matches_split_newline() {
-        let src = "a\nb\nc";
-        let lines = highlight_lines(src, Path::new("a.ts"));
-        assert_eq!(lines.len(), src.split('\n').count(), "line count must match `.split('\\n')`");
+    fn each_ecmascript_line_end_starts_a_row() {
+        let source = "a\nb\r\nc\rd\u{2028}e\u{2029}f";
+        assert_eq!(highlight_lines(source, Path::new("")), ["a", "b", "c", "d", "e", "f"]);
+        // The grammar path gives the same rows, with token spans.
+        assert_eq!(highlight_lines(source, Path::new("a.ts")).len(), 6);
     }
 }
