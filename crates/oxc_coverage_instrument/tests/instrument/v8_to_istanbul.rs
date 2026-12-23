@@ -175,14 +175,13 @@ fn assigns_branch_arm_counts_from_block_coverage() {
 #[test]
 fn ternary_arm_without_a_range_gets_the_parent_count() {
     // V8 removes an arm range whose count equals the count of its parent
-    // range. The arm with no range therefore gets the parent count minus the
-    // other arms: 1 - 0 for the first arm, and 0 for the second arm.
+    // range. With no range, each arm therefore gets the parent count.
     let source = "function f(x) { return x ? a() : b(); }\nf(true);\n";
     let end = byte_len(source);
     let functions = vec![function("f", vec![range(0, end, 1)], true)];
 
     let fc = v8_to_istanbul(source, "ternary.js", &functions, 0).unwrap();
-    assert_eq!(arm_counts(&fc, "cond-expr"), vec![1, 0]);
+    assert_eq!(arm_counts(&fc, "cond-expr"), vec![1, 1]);
 }
 
 #[test]
@@ -1679,4 +1678,96 @@ fn real_v8_operand_range_inside_a_short_if_body() {
     let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
     let if_counts = arm_counts_by_line(&fc).into_iter().find(|(_, kind, _)| *kind == "if");
     assert_eq!(if_counts.map(|(_, _, counts)| counts), Some(vec![1, 0]));
+}
+
+#[test]
+fn real_v8_range_before_a_short_if_body() {
+    // The range of `||1` is near both ends of the body `g()`, but it ends
+    // before the body starts. V8 removed the range of the body.
+    assert_real_v8_branches(
+        "function f(x){if(x||1)g()}function g(){}f(0);f(1);f(1);",
+        &[
+            function("", vec![range(0, 55, 1)], true),
+            function("f", vec![range(0, 26, 3), range(18, 21, 1)], true),
+            function("g", vec![range(26, 40, 3)], true),
+        ],
+        &[(1, "if", vec![3, 0]), (1, "binary-expr", vec![3, 1])],
+    );
+}
+
+#[test]
+fn real_v8_joined_if_arms_inside_a_loop_body() {
+    // V8 joins the ranges of the two arms (43 to 54). The range of the loop body
+    // is near both ends of the `if` statement, but it is not an arm.
+    assert_real_v8_branches(
+        "function f(x){for(const i of [0,1]){if(x+i)x;else x=0;}}f(0);",
+        &[
+            function("", vec![range(0, 61, 1)], true),
+            function("f", vec![range(0, 56, 1), range(35, 55, 2), range(43, 54, 1)], true),
+        ],
+        &[(1, "if", vec![1, 1])],
+    );
+}
+
+#[test]
+fn real_v8_short_default_value() {
+    // The range of the ternary is near the default value, but V8 has no range
+    // for a default value: that arm gets the call count of the function, where
+    // Istanbul counts 2. The ternary arms have one joined range.
+    assert_real_v8_branches(
+        "function f(x,y=x?1:2){return y}f(1);f(0);f(0,1);",
+        &[
+            function("", vec![range(0, 48, 1)], true),
+            function("f", vec![range(0, 31, 3), range(16, 20, 1)], true),
+        ],
+        &[(1, "default-arg", vec![3]), (1, "cond-expr", vec![1, 1])],
+    );
+}
+
+#[test]
+fn real_v8_ternary_in_a_loop_clause() {
+    // The clause runs more often than the function, so an arm with no range is
+    // not the function count minus the other arm.
+    assert_real_v8_branches(
+        "function f(n){for(let i=0;i<n;i+=i?1:2);}f(3);f(3);",
+        &[
+            function("", vec![range(0, 51, 1)], true),
+            function("f", vec![range(0, 41, 2), range(39, 40, 4)], true),
+        ],
+        &[(1, "cond-expr", vec![2, 2])],
+    );
+    assert_real_v8_branches(
+        "function f(n){while(n?n--:0);}f(3);f(0);",
+        &[
+            function("", vec![range(0, 40, 1)], true),
+            function("f", vec![range(0, 30, 2), range(21, 25, 3), range(28, 29, 3)], true),
+        ],
+        &[(1, "cond-expr", vec![3, 2])],
+    );
+}
+
+#[test]
+fn real_v8_nested_optional_chain_counts_both_arms_of_each_link() {
+    // V8 has one range for each `?.` link. The counts equal the counts of the
+    // instrumented code. Istanbul does not instrument an optional chain.
+    let source = "function f(o){\n  return o\n    ?.p?.q;\n}\nf();f({});f({p:{}});f({p:{}});";
+    let functions = [
+        function("", vec![range(0, 70, 1)], true),
+        function("f", vec![range(0, 39, 4), range(30, 33, 3), range(33, 36, 2)], true),
+    ];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    let mut links: Vec<(u32, Vec<u32>)> =
+        fc.branch_map.iter().map(|(id, link)| (link.loc.end.column, fc.b[id].clone())).collect();
+    links.sort_unstable();
+    assert_eq!(links, [(7, vec![1, 3]), (10, vec![2, 2])]);
+}
+
+#[test]
+fn real_v8_optional_chain_without_a_range() {
+    // V8 removed the range of `?.p`, because the link ran on every call.
+    let source = "function f(o){return o?.p}f({});f({});";
+    let functions =
+        [function("", vec![range(0, 38, 1)], true), function("f", vec![range(0, 26, 2)], true)];
+    let fc = v8_to_istanbul(source, "case.js", &functions, 0).unwrap();
+    assert_eq!(arm_counts(&fc, "optional-chain"), vec![0, 2]);
 }

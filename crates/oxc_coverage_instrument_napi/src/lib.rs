@@ -501,20 +501,19 @@ pub fn remap_coverage_map_with_loader(
 /// removes a range whose count equals the count of its parent range, so an arm
 /// with no range gets a count from its parent:
 ///
-/// - A `cond-expr` arm, or the implicit `else` of an `if`, gets the count of the
-///   smallest range that contains the start of the branch, minus the counts of
-///   the other arms.
-/// - An `if` body, a `switch` case, a `binary-expr` operand and a `default-arg`
-///   value get the count of the smallest range that contains the arm.
+/// - The implicit `else` of an `if`, and the `optional-chain` arm for a value
+///   that is `null` or `undefined`, get the count of the smallest range that
+///   contains the start of the branch, minus the count of the other arm.
+/// - Each other arm gets the count of the smallest range that contains the arm.
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
-/// count of its function, not the number of calls that used the default. An
-/// `optional-chain` arm with no range gets 0. V8 has no range for the right
-/// side of a logical assignment (`||=`, `&&=`, `??=`), so that arm gets 0.
-/// When a pragma removes one arm
-/// of a `cond-expr` or an `if`, the count of that arm is unknown: the other
-/// `cond-expr` arm gets the count of the smallest range that contains it, and
-/// an implicit `else` gets 0.
+/// count of its function, not the number of calls that used the default. V8
+/// also has no range for the test and the update of a loop, so a branch there
+/// can get a count from the code around the loop.
+///
+/// V8 has no range for the right side of a logical assignment (`||=`, `&&=`,
+/// `??=`), so that arm gets 0. When a pragma removes the body of an `if`, the
+/// count of that body is unknown, so an implicit `else` gets 0.
 ///
 /// A count comes only from a block-coverage record. When the smallest
 /// container is a function-only range (`isBlockCoverage: false`), the arm

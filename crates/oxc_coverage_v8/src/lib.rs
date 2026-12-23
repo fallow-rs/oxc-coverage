@@ -197,14 +197,18 @@ struct MemberSpan {
 enum ArmMatch {
     /// Both range ends sit within [`ARM_TOLERANCE`] of the arm body span.
     Near,
-    /// As `Near` for an operand of `&&`, `||` or `??`, except that the range
-    /// does not start inside the operand: V8 starts it at or before the
-    /// operand, and a range that starts later belongs to a part of it, such as
-    /// an optional chain.
-    Operand,
-    /// As `Operand` for an `if` arm, then against the arm [`Location`]. An `if`
-    /// arm location is the whole statement, so its body span comes first.
-    NearOrLocation,
+    /// V8 has no range for the arm, as for a default value. A range near the
+    /// arm is one of its parts.
+    NoRange,
+    /// As `Near` for an operand of `&&`, `||` or `??` and for an `if` arm,
+    /// except that the range does not start inside the arm: V8 starts it at or
+    /// before the arm, and a range that starts later belongs to a part of it,
+    /// such as an optional chain.
+    NotInside,
+    /// The arm of an `optional-chain` that runs. V8 starts the range at the
+    /// `?.` token and ends it at the end of the link, so the smallest range
+    /// around the last code unit of the link gives the count.
+    LinkEnd,
     /// A `cond-expr` arm. V8 starts the arm range at the `?` or `:` token, and
     /// a comment or a line break can come before or after that token. The
     /// body span runs from the end of the previous operand to the end of the
@@ -361,28 +365,26 @@ impl CoverageContext<'_> {
         body_byte_span: Option<(u32, u32)>,
         mode: ArmMatch,
     ) -> Option<u32> {
-        if body_byte_span.is_some_and(|(start, end)| start == end) {
+        let (body_start, body_end) = self.arm_utf16_span(arm_loc, body_byte_span);
+        if body_start >= body_end {
             return None;
         }
-        let (body_start, body_end) = self.arm_utf16_span(arm_loc, body_byte_span);
-        let (location_start, location_end) = self.location_utf16_span(arm_loc);
         match mode {
-            ArmMatch::Operand => self.best_arm_range_count(body_start, body_end, body_start),
+            ArmMatch::NoRange => None,
             ArmMatch::Near => self.best_arm_range_count(
                 body_start,
                 body_end,
                 body_start.saturating_add(ARM_TOLERANCE),
             ),
-            ArmMatch::NearOrLocation => {
-                self.best_arm_range_count(body_start, body_end, body_start).or_else(|| {
-                    self.best_arm_range_count(location_start, location_end, location_start)
-                })
+            ArmMatch::LinkEnd => {
+                Some(self.smallest_block_range_count(body_end - 1, body_end, false).unwrap_or(0))
             }
             ArmMatch::Window if body_byte_span.is_some() => {
+                let (location_start, location_end) = self.location_utf16_span(arm_loc);
                 self.window_arm_range_count(body_start, location_start, location_end, body_end)
             }
-            ArmMatch::Window => {
-                self.best_arm_range_count(location_start, location_end, location_start)
+            ArmMatch::Window | ArmMatch::NotInside => {
+                self.best_arm_range_count(body_start, body_end, body_start)
             }
         }
     }
@@ -411,25 +413,13 @@ impl CoverageContext<'_> {
             .map(|r| r.count)
     }
 
-    /// The count of the one V8 range that covers both arms of a `cond-expr`.
-    ///
-    /// V8 joins ranges that touch and have the same count. An `await` at the
-    /// end of the first arm makes the range of that arm touch the next one.
-    fn joined_arms_count(&self, locations: &[Location], bodies: &[(u32, u32)]) -> Option<u32> {
-        let ([first, last], [first_body, last_body]) = (locations, bodies) else { return None };
-        self.window_arm_range_count(
-            self.arm_utf16_span(first, Some(*first_body)).0,
-            self.location_utf16_span(first).0,
-            self.location_utf16_span(last).1,
-            self.arm_utf16_span(last, Some(*last_body)).1,
-        )
-    }
-
     /// The count of an arm with no matching V8 range, from the smallest range
     /// that strictly contains the arm.
     ///
     /// V8 removes a child range whose count equals the count of its parent
     /// range, so an arm with no range of its own runs as often as its parent.
+    /// V8 also joins the ranges of two `cond-expr` arms or `if` arms that touch
+    /// and have the same count. Each arm then gets the count of the joined range.
     /// Without `strict`, a function that is the whole arm gives its own count.
     fn inherited_arm_count(
         &self,
@@ -480,6 +470,9 @@ impl CoverageContext<'_> {
     /// The count of the nearest V8 range that starts at most [`ARM_TOLERANCE`]
     /// code units before `arm_start` and not after `last_start`, and that ends
     /// within [`ARM_TOLERANCE`] of `arm_end`. A tie goes to the narrower range.
+    ///
+    /// A range that ends before the arm starts belongs to the code before the
+    /// arm, as `||b` in `if(a||b)c()`.
     fn best_arm_range_count(&self, arm_start: u32, arm_end: u32, last_start: u32) -> Option<u32> {
         let mut best: Option<(V8CoverageRange, u32)> = None;
         let lower = arm_start.saturating_sub(ARM_TOLERANCE);
@@ -490,7 +483,7 @@ impl CoverageContext<'_> {
             }
             let dist_start = r.start_offset.abs_diff(arm_start);
             let dist_end = r.end_offset.abs_diff(arm_end);
-            if dist_end > ARM_TOLERANCE {
+            if dist_end > ARM_TOLERANCE || r.end_offset <= arm_start {
                 continue;
             }
             let distance = dist_start + dist_end;
@@ -525,30 +518,31 @@ impl CoverageContext<'_> {
 /// removes a range whose count equals the count of its parent range, so an arm
 /// with no range gets a count from its parent:
 ///
-/// - A `cond-expr` arm, or the implicit `else` of an `if`, gets the count of the
-///   smallest range that contains the start of the branch, minus the counts of
-///   the other arms. When one range covers both `cond-expr` arms, each arm gets
-///   the count of that range.
+/// - The implicit `else` of an `if`, and the `optional-chain` arm for a value
+///   that is `null` or `undefined`, get the count of the smallest range that
+///   contains the start of the branch, minus the count of the other arm.
 /// - The first operand of a `binary-expr` runs each time the expression does. It
 ///   gets the count of the smallest range that contains the start of the
 ///   operand, and 0 in a statement that never ran. A function that is the
 ///   operand does not count, and neither does a statement around the function
 ///   that contains the expression.
-/// - An `if` body, a `switch` case, a later `binary-expr` operand and a
-///   `default-arg` value get the count of the smallest range that contains the
-///   arm.
+/// - Each other arm gets the count of the smallest range that contains the arm.
+///   For the `optional-chain` arm that runs, that is the smallest range that
+///   contains the end of the link.
 ///
 /// V8 has no range for a default value, so a `default-arg` arm gets the call
 /// count of its function, not the number of calls that used the default. The
 /// first operand of a `binary-expr` in a default value has the same limit. When
 /// the default value is itself a function, the arm gets the number of calls of
-/// that function. An
-/// `optional-chain` arm with no range gets 0. V8 has no range for the right
-/// side of a logical assignment (`||=`, `&&=`, `??=`), so that arm gets 0.
-/// When a pragma removes one arm
-/// of a `cond-expr` or an `if`, the count of that arm is unknown: the other
-/// `cond-expr` arm gets the count of the smallest range that contains it, and
-/// an implicit `else` gets 0.
+/// that function.
+///
+/// V8 also has no range for the test and the update of a loop. A branch there
+/// gets its parent count from the code around the loop, not from the number of
+/// iterations.
+///
+/// V8 has no range for the right side of a logical assignment (`||=`, `&&=`,
+/// `??=`), so that arm gets 0. When a pragma removes the body of an `if`, the
+/// count of that body is unknown, so an implicit `else` gets 0.
 ///
 /// A count comes only from a block-coverage record. When the smallest
 /// container is a function-only range (`isBlockCoverage: false`), the arm
@@ -693,25 +687,27 @@ enum MissingArmRule {
     /// As `Inherit`, but the arm can be a function. The function then gives
     /// the count.
     InheritOrCalls,
-    /// The arm gets the count of the branch parent minus the other arms.
+    /// The arm has no source text. It gets the count of the branch parent
+    /// minus the other arm.
     Remainder,
     /// No V8 range gives the arm a count.
     Zero,
 }
 
 impl MissingArmRule {
-    /// `complete` is false when a pragma removed an arm of an `if` or a
-    /// `cond-expr`. The count of a removed arm is unknown, so the other arm
-    /// cannot take the remainder.
+    /// `complete` is false when a pragma removed an arm of an `if`. The count
+    /// of a removed arm is unknown, so the other arm cannot take the remainder.
     fn for_arm(branch_type: &str, body_byte_span: Option<(u32, u32)>, complete: bool) -> Self {
         let empty_body = body_byte_span.is_some_and(|(start, end)| start >= end);
         match branch_type {
             // A synthetic `else` has no source text, so it cannot inherit.
             "if" if empty_body && complete => Self::Remainder,
+            // The arm for a value that is `null` or `undefined`. The other arm
+            // always has a count, see [`ArmMatch::LinkEnd`].
+            "optional-chain" => Self::Remainder,
             // The `if` arm location is the whole statement, so only a body
             // span gives a range to inherit from.
             "if" if body_byte_span.is_some() && !empty_body => Self::Inherit,
-            "cond-expr" if complete => Self::Remainder,
             "default-arg" if !empty_body => Self::InheritOrCalls,
             "cond-expr" | "binary-expr" | "switch" if !empty_body => Self::Inherit,
             _ => Self::Zero,
@@ -739,9 +735,10 @@ fn apply_branch_counts(
         let body_span = |arm_idx: usize| body_spans.and_then(|spans| spans.get(arm_idx).copied());
         let complete = branch_entry.locations.len() == 2;
         let mode = match branch_entry.branch_type.as_str() {
-            "if" => ArmMatch::NearOrLocation,
-            "binary-expr" => ArmMatch::Operand,
+            "if" | "binary-expr" => ArmMatch::NotInside,
             "cond-expr" => ArmMatch::Window,
+            "default-arg" => ArmMatch::NoRange,
+            "optional-chain" => ArmMatch::LinkEnd,
             _ => ArmMatch::Near,
         };
 
@@ -754,7 +751,7 @@ fn apply_branch_counts(
             // The first operand of a logical expression runs each time the
             // expression does, so V8 has no range for it: a range there is one
             // of its parts, such as an optional chain.
-            if arm_idx == 0 && matches!(mode, ArmMatch::Operand) {
+            if arm_idx == 0 && branch_entry.branch_type == "binary-expr" {
                 // A pragma can remove the first operand. This arm is then a later
                 // operand, and its own range contains its start.
                 let (start, end) = context.location_utf16_span(loc);
@@ -798,33 +795,23 @@ fn apply_branch_counts(
             counts.push(count);
         }
 
-        if branch_entry.branch_type == "cond-expr"
-            && counts.iter().all(Option::is_none)
-            && let Some(joined) = body_spans
-                .and_then(|bodies| context.joined_arms_count(&branch_entry.locations, bodies))
-        {
-            counts.fill(Some(joined));
-        }
-
-        // Second pass: the first `Remainder` arm gets the parent count minus
-        // the other arms, as each evaluation of the branch takes one arm.
-        // Later `Remainder` arms get 0.
-        let mut remainder = if has_remainder_arm {
+        // Second pass: a `Remainder` arm gets the parent count minus the other
+        // arm, as each evaluation of the branch takes one arm.
+        let remainder = if has_remainder_arm {
             // The parent is the range that is active when the branch starts.
             // After an early `return`, `break` or `continue`, V8 can split the
             // range around the branch, so the whole branch span can sit in a
             // larger range than its test does.
-            let (start, _) = context.location_utf16_span(&branch_entry.loc);
+            let (start, end) = context.location_utf16_span(&branch_entry.loc);
             let known = counts.iter().flatten().fold(0u32, |sum, count| sum.saturating_add(*count));
             context
-                .smallest_block_range_count(start, start.saturating_add(1), false)
-                .map_or(0, |parent| parent.saturating_sub(known))
+                .container_at_start(start, end)
+                .filter(|entry| entry.is_block_coverage)
+                .map_or(0, |parent| parent.range.count.saturating_sub(known))
         } else {
             0
         };
         slot.clear();
-        slot.extend(
-            counts.into_iter().map(|count| count.unwrap_or_else(|| std::mem::take(&mut remainder))),
-        );
+        slot.extend(counts.into_iter().map(|count| count.unwrap_or(remainder)));
     }
 }
