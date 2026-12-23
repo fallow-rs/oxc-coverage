@@ -11,7 +11,7 @@ use oxc_syntax::scope::ScopeId;
 use oxc_traverse::{Ancestor, TraverseCtx};
 
 use super::counters::{
-    CounterKind, PendingInsertion, build_counter_stmt, build_counter_stmt_in, move_references,
+    CounterKind, PendingInsertion, WrapTime, build_counter_stmt, build_counter_stmt_in,
     prepend_counter, wrap_in_block_with_counters,
 };
 use super::coverage_map::is_synthetic_span;
@@ -242,13 +242,18 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
 
         let cov_fn = self.cov_fn;
         let parent = parent.unwrap_or_else(|| ctx.current_scope_id());
-        let scope = wrap_in_block_with_counters(body, parent, ctx, |scope, stmts, ctx| {
-            for insertion in pending {
-                let kind = CounterKind::stmt(cov_fn, insertion.statement_id);
-                stmts.push(build_counter_stmt_in(kind, scope, ctx));
-            }
-        });
-        move_references(body, parent, scope, ctx.scoping_mut());
+        wrap_in_block_with_counters(
+            body,
+            parent,
+            WrapTime::AfterTraversal,
+            ctx,
+            |scope, stmts, ctx| {
+                for insertion in pending {
+                    let kind = CounterKind::stmt(cov_fn, insertion.statement_id);
+                    stmts.push(build_counter_stmt_in(kind, scope, ctx));
+                }
+            },
+        );
     }
 }
 
