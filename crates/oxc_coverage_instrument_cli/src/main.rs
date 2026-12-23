@@ -825,6 +825,12 @@ mod tests {
         assert_eq!(parsed.filename, "app.js");
         assert_eq!(parsed.flags.output_file.as_deref(), Some("-out.js"));
         assert!(parsed.flags.source_map);
+
+        // `--` as a value does not end the options.
+        let args = ["app.js", "-o", "--", "--source-map"].map(str::to_owned);
+        let parsed = parse_instrument_args(&args).unwrap();
+        assert_eq!(parsed.flags.output_file.as_deref(), Some("--"));
+        assert!(parsed.flags.source_map);
     }
 
     #[test]
