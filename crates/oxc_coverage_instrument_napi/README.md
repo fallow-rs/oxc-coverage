@@ -417,8 +417,8 @@ How it works, and the limits:
   call its `onCover`, so the plugin stops with an error that tells you this.
   Give `onCover` to this plugin.
 - `include` and `exclude` use `test-exclude` when it is installed (Jest, nyc,
-  and `babel-plugin-istanbul` install it). Without it, the plugin uses
-  `path.matchesGlob()` of Node.js.
+  and `babel-plugin-istanbul` install it). Without it, the plugin applies the
+  same rules with `path.matchesGlob()` of Node.js.
 - `coverageGlobalScope` is not supported. The coverage object is always on
   `globalThis`.
 - The plugin is not much faster than `babel-plugin-istanbul` in a Babel run.
