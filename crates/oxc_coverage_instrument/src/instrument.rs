@@ -1071,6 +1071,8 @@ pub struct V8CollectResult {
     /// The byte spans of the class member code that V8 runs in the class
     /// initializers.
     pub class_members: ClassMemberSpans,
+    /// The line index of the source.
+    pub lines: LineIndex,
 }
 
 /// Parse, scan pragmas, traverse the AST, and build the `FileCoverage` map
@@ -1100,6 +1102,7 @@ pub fn collect_for_v8_to_istanbul(
             coverage_map: empty_coverage(filename),
             arm_body_byte_spans: BTreeMap::new(),
             class_members: ClassMemberSpans::default(),
+            lines: LineIndex::new(source),
         });
     }
 
@@ -1156,7 +1159,7 @@ pub fn collect_for_v8_to_istanbul(
     let lines = LineIndex::new(source);
     let mut coverage_map = file_coverage(filename, metadata, &lines);
     remove_vite_locations(&mut coverage_map, &lines, &vite_code);
-    Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members })
+    Ok(V8CollectResult { coverage_map, arm_body_byte_spans, class_members, lines })
 }
 
 /// The start and the end of a span, each as a line and a column.

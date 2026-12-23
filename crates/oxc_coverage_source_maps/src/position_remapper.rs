@@ -8,9 +8,9 @@ use srcmap_sourcemap::SourceMap;
 use crate::{
     apply::{apply_source_map_single_result_with_caches, apply_source_map_to_map_with_caches},
     context::{RemapCaches, RemapContext},
-    get_mapping::{get_mapped_location_cached, get_mapping_location_cached},
+    get_mapping::{get_mapped_location_cached, get_mapped_start, get_mapping_location_cached},
     options::{RangeEnds, RemapOptions},
-    sources::{has_resolved_source, parse_source_map},
+    sources::{has_resolved_source, parse_source_map, resolve_source_path},
 };
 
 /// A prepared, parsed `inputSourceMap` with reusable lookup caches.
@@ -109,6 +109,23 @@ impl PositionRemapper {
         let mut caches = self.caches.borrow_mut();
         let mut ctx = RemapContext::new(&self.sm, &mut caches);
         get_mapped_location_cached(&mut ctx, loc).map(|mapped| (mapped.source, mapped.location))
+    }
+
+    /// The original file and the original line at which `loc` starts, or `None`
+    /// when the start or the end of `loc` has no mapping. `generated_path` is
+    /// the path of the generated file.
+    ///
+    /// The start and the end can be in different files. For such a range,
+    /// [`Self::remap_location`] gives `None`.
+    #[must_use]
+    pub fn mapped_start(&self, loc: &Location, generated_path: &str) -> Option<(String, u32)> {
+        if loc.start.line == 0 || loc.end.line == 0 {
+            return None;
+        }
+        let mut caches = self.caches.borrow_mut();
+        let mut ctx = RemapContext::new(&self.sm, &mut caches);
+        let (source, line) = get_mapped_start(&mut ctx, loc)?;
+        Some((resolve_source_path(&self.sm, source, generated_path)?, line))
     }
 
     /// Remap one coverage object through this already parsed source map.

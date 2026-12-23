@@ -443,7 +443,10 @@ impl Collector {
         let Some(script) = self.scripts.get(script) else {
             return Ok(());
         };
-        let options = options.clone().with_wrapper_length_utf16(script.start_offset);
+        let options = options
+            .clone()
+            .with_wrapper_length_utf16(script.start_offset)
+            .with_if_body_location(true);
         let coverage =
             v8_to_istanbul_with_options(source, &script.path, &script.functions, &options)?;
         self.add_converted(coverage, source, source_map);
@@ -462,7 +465,8 @@ impl Collector {
         source_map: Option<&str>,
         options: &V8ToIstanbulOptions,
     ) -> Result<(), V8ToIstanbulError> {
-        let coverage = v8_to_istanbul_with_options(source, path, &[], options)?;
+        let options = options.clone().with_if_body_location(true);
+        let coverage = v8_to_istanbul_with_options(source, path, &[], &options)?;
         self.add_converted(coverage, source, source_map);
         Ok(())
     }
@@ -474,18 +478,24 @@ impl Collector {
         source_map: Option<&str>,
     ) {
         remove_ignored_ifs(&mut coverage);
-        mark_implicit_else(&mut coverage);
-        if source_map.is_none() {
-            // `ast-v8-to-istanbul` has a source map for each file. For a file
-            // without one, it makes a map with one segment for each token.
-            coverage.mark_line_ends(source);
-        }
         let path = coverage.path.clone();
         let ignored = source_map.map_or_else(
             || IgnoredLines::in_file(&path, source, LineHints::V8),
             |map| IgnoredLines::in_source_map(map, LineHints::V8),
         );
-        let mut files = remap(coverage, source_map, V8_RANGE_ENDS);
+        let remapper = source_map.and_then(|map| remapper(map, V8_RANGE_ENDS));
+        keep_paths_with_a_location(&mut coverage, |location| match &remapper {
+            None => !ignored.contains(&path, location.start.line),
+            Some(remapper) => remapper
+                .mapped_start(location, &path)
+                .is_some_and(|(path, line)| !ignored.contains(&path, line)),
+        });
+        if source_map.is_none() {
+            // `ast-v8-to-istanbul` has a source map for each file. For a file
+            // without one, it makes a map with one segment for each token.
+            coverage.mark_line_ends(source);
+        }
+        let mut files = remap(coverage, remapper.as_ref());
         if files.is_empty() {
             // The file ran, but nothing in it counts, such as a file with only
             // re-exports. The entry keeps it out of the untested files.
@@ -493,7 +503,6 @@ impl Collector {
         }
         for mut file in files {
             ignored.remove_from(&mut file);
-            clear_implicit_else_locations(&mut file);
             // `ast-v8-to-istanbul` gives the functions of a script unique names.
             rename_conflicting_functions(&mut file.fn_map);
             if let Some(known) = self.converted.get_mut(&file.path) {
@@ -525,7 +534,11 @@ impl Collector {
                 rename_conflicting_functions(&mut coverage.fn_map);
             }
             if embedded {
-                for mut file in remap(coverage, None, ISTANBUL_RANGE_ENDS) {
+                let remapper = coverage
+                    .input_source_map
+                    .take()
+                    .and_then(|map| remapper(&map.to_string(), ISTANBUL_RANGE_ENDS));
+                for mut file in remap(coverage, remapper.as_ref()) {
                     shape.ignored.remove_from(&mut file);
                     shape_of.remove(&file.path);
                     insert_or_merge_coverage(&mut files, file);
@@ -604,61 +617,60 @@ const fn start_of(location: &Location) -> (u32, u32) {
     (location.start.line, location.start.column)
 }
 
-/// The type of an `if` without an `else` between [`mark_implicit_else`] and
-/// [`clear_implicit_else_locations`]. A mapped range of the implicit `else` can
-/// have text, so it looks like an explicit one.
-const IF_WITHOUT_ELSE: &str = "if-without-else";
-
-fn mark_implicit_else(coverage: &mut FileCoverage) {
-    for branch in coverage.branch_map.values_mut() {
-        if branch.branch_type == "if"
-            && matches!(&branch.locations[..], [_, arm] if is_empty_range(arm))
-        {
-            branch.branch_type = IF_WITHOUT_ELSE.to_string();
-        }
-    }
-}
-
-/// Give the implicit `else` of an `if` no location, as `ast-v8-to-istanbul`
-/// does. A merge does not join two versions of one `if` when the ranges of the
-/// implicit `else` map to different positions.
+/// Give each `if` the paths that `ast-v8-to-istanbul` gives it. The body of the
+/// `if` is the location of the first path.
 ///
-/// The remap and the ignored lines use the location, which is the end of the
-/// `if` body. They remove the path when that end has no mapping or is ignored.
-fn clear_implicit_else_locations(coverage: &mut FileCoverage) {
-    for branch in coverage.branch_map.values_mut() {
-        if branch.branch_type != IF_WITHOUT_ELSE {
-            continue;
+/// A path without a location is lost, but the implicit `else` always stays. The
+/// first path that is left has the location of the `if`, and the first count is
+/// always that of the body.
+///
+/// The implicit `else` gets no location. With one, a merge does not join two
+/// versions of an `if`, because the location maps to different positions.
+fn keep_paths_with_a_location(
+    coverage: &mut FileCoverage,
+    has_location: impl Fn(&Location) -> bool,
+) {
+    let hits = &mut coverage.b;
+    coverage.branch_map.retain(|id, branch| {
+        if branch.branch_type != "if" {
+            return true;
         }
-        branch.branch_type = "if".to_string();
-        if let [_, implicit_else] = &mut branch.locations[..] {
+        let [body, other] = &mut branch.locations[..] else {
+            return true;
+        };
+        let mut paths = usize::from(has_location(body));
+        body.clone_from(&branch.loc);
+        if is_empty_range(other) {
             let unknown = || Position { line: 0, column: 0 };
-            *implicit_else = Location { start: unknown(), end: unknown() };
+            *other = Location { start: unknown(), end: unknown() };
+            paths += 1;
+        } else if has_location(other) {
+            paths += 1;
         }
-    }
+        branch.locations.truncate(paths);
+        if let Some(counts) = hits.get_mut(id) {
+            counts.truncate(paths);
+        }
+        paths > 0
+    });
+    coverage.prune_orphan_counters();
 }
 
 fn is_empty_range(location: &Location) -> bool {
     (location.start.line, location.start.column) == (location.end.line, location.end.column)
 }
 
-/// Map `coverage` to its original files with `source_map`, or with its embedded
-/// map. Without a usable map the file stays as it is.
-fn remap(
-    mut coverage: FileCoverage,
-    source_map: Option<&str>,
-    range_ends: RangeEnds,
-) -> Vec<FileCoverage> {
-    let embedded = coverage.input_source_map.take().map(|map| map.to_string());
-    let remapped = source_map
-        .or(embedded.as_deref())
-        .and_then(PositionRemapper::from_json)
-        .map(|remapper| remapper.with_range_ends(range_ends).with_unresolved_ends(true))
-        .and_then(|remapper| remapper.remap_coverage_to_map(&coverage, REMAP_OPTIONS));
-    if let Some(files) = remapped {
-        return files.into_values().collect();
-    }
-    vec![coverage]
+fn remapper(source_map: &str, range_ends: RangeEnds) -> Option<PositionRemapper> {
+    let remapper = PositionRemapper::from_json(source_map)?;
+    Some(remapper.with_range_ends(range_ends).with_unresolved_ends(true))
+}
+
+/// Map `coverage` to its original files. Without a usable map the file stays as
+/// it is.
+fn remap(coverage: FileCoverage, remapper: Option<&PositionRemapper>) -> Vec<FileCoverage> {
+    remapper
+        .and_then(|remapper| remapper.remap_coverage_to_map(&coverage, REMAP_OPTIONS))
+        .map_or_else(|| vec![coverage], |files| files.into_values().collect())
 }
 
 fn add_same_ids(target: &mut FileCoverage, other: &FileCoverage) {
@@ -852,6 +864,59 @@ mod tests {
         collector.finish_group();
         let file = &collector.take_total(&[PATH.to_string()])[PATH];
         assert_eq!(file.b, BTreeMap::from([("0".to_string(), vec![0, 0])]));
+    }
+
+    /// The counts of each `if` of a file that no test loaded.
+    fn paths_of_ifs(source: &str, source_map: Option<&str>) -> Vec<Vec<u32>> {
+        let mut collector = Collector::default();
+        collector
+            .add_untested_v8(source, PATH, source_map, &V8ToIstanbulOptions::default())
+            .expect("the source is valid");
+        collector.finish_group();
+        let mut total = collector.take_total(&[PATH.to_string()]);
+        total.remove(PATH).map_or_else(Vec::new, |file| file.b.into_values().collect())
+    }
+
+    /// `ast-v8-to-istanbul` removes a path of an `if` when the body of the `if`
+    /// has no position in the original source.
+    #[test]
+    fn the_paths_of_an_if_depend_on_a_mapped_body() {
+        for (source, mappings, paths) in [
+            ("if (a) { b();\n}", "AAAA,OAAO,EAAE;A", vec![vec![0, 0]]),
+            ("if (a)\n{ b(); }", "AAAA;AACA,C", vec![vec![0]]),
+            ("if (a) b(); else c();", "AAAA,O,IAAW,MAAM", vec![vec![0]]),
+        ] {
+            let map = map_to(source, mappings);
+            assert_eq!(paths_of_ifs(source, Some(&map)), paths, "{source}");
+        }
+    }
+
+    /// A body in a different original file does not remove the `if`.
+    #[test]
+    fn an_if_with_a_body_from_another_file_keeps_its_paths() {
+        let map = serde_json::json!({
+            "version": 3,
+            "names": [],
+            "sources": [PATH, "/app/other.ts"],
+            "sourcesContent": ["if (a) { b(); }", "{}"],
+            "mappings": "AAAA,OCAA,EDAS,KAAK",
+        });
+        assert_eq!(paths_of_ifs("if (a) { b(); }", Some(&map.to_string())), [[0, 0]]);
+    }
+
+    /// The remap joins the two `if` statements, because they have the same
+    /// position and one path. The `else` of the first one is on an ignored line.
+    #[test]
+    fn an_ignored_else_is_removed_before_the_remap_joins_branches() {
+        let map = map_to("if (a) b();\n/* v8 ignore start */", "AAAA,iBACA,KADA,OACA");
+        assert_eq!(paths_of_ifs("if (a) b(); else c(); if (d) b();", Some(&map)), [[0]]);
+    }
+
+    /// Only the line on which the body starts can remove a path.
+    #[test]
+    fn an_ignored_end_of_a_body_keeps_the_implicit_else() {
+        let source = "if (a) {\n/* v8 ignore start */\nb();\n}\n/* v8 ignore stop */";
+        assert_eq!(paths_of_ifs(source, None), [[0, 0]]);
     }
 
     /// `ast-v8-to-istanbul` drops the path of an ignored body.
