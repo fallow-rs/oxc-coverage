@@ -11,6 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use napi::Env;
+#[cfg(target_family = "wasm")]
+use napi::bindgen_prelude::{Function, JsObjectValue, Object};
 use napi_derive::napi;
 #[cfg(not(target_family = "wasm"))]
 use oxc_coverage_reports::html::{self, HtmlOptions};
@@ -133,6 +136,7 @@ pub fn summarize_coverage(coverage_json: String) -> napi::Result<CoverageSummary
     ts_args_type = "coverageJson: string, format: 'text' | 'text-summary' | 'json-summary' | 'lcov' | 'cobertura', options?: ReportOptions | undefined | null"
 )]
 pub fn create_report(
+    env: Env,
     coverage_json: String,
     format: String,
     options: Option<ReportOptions>,
@@ -140,9 +144,38 @@ pub fn create_report(
     let format = stream_format(&format)?;
     let map = parse_map(&coverage_json)?;
     let root_dir = PathBuf::from(options.and_then(|o| o.root_dir).unwrap_or_default());
+    if root_dir.is_relative() && !root_dir.as_os_str().is_empty() {
+        enter_host_working_directory(env);
+    }
     let mut out = Vec::new();
     format.write(&summarize(&map), &root_dir, &mut out).map_err(generic_failure)?;
     String::from_utf8(out).map_err(generic_failure)
+}
+
+/// A relative `rootDir` starts at the working directory. A native binding
+/// shares it with the host.
+#[cfg(not(target_family = "wasm"))]
+const fn enter_host_working_directory(_env: Env) {}
+
+/// A relative `rootDir` starts at the working directory. In a WebAssembly
+/// module that is `/`, so take the directory of the host. A browser has no
+/// working directory and no file system, and the module keeps `/` there.
+#[cfg(target_family = "wasm")]
+fn enter_host_working_directory(env: Env) {
+    if let Ok(Some(directory)) = host_working_directory(env) {
+        let _ = std::env::set_current_dir(directory);
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn host_working_directory(env: Env) -> napi::Result<Option<String>> {
+    let global = env.get_global()?;
+    if !global.has_named_property("process")? {
+        return Ok(None);
+    }
+    let process: Object = global.get_named_property("process")?;
+    let Some(cwd) = process.get::<Function<(), String>>("cwd")? else { return Ok(None) };
+    cwd.apply(process, ()).map(Some)
 }
 
 /// Whether this binding includes the html reporter. The WebAssembly binding does
