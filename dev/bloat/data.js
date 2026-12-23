@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798046243381,
+  "lastUpdate": 1798047080698,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "d2bf21918eccd23551a715e91a60ae9988952ce2",
-          "message": "chore(deps): bump Swatinem/rust-cache pin to f0d9c38 (#221)",
-          "timestamp": "2026-08-21T18:58:43Z",
-          "tree_id": "09d7be174dfbf16b112cc15eed58b5920d324c52",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/d2bf21918eccd23551a715e91a60ae9988952ce2"
-        },
-        "date": 1787338913660,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 92512720,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3234,6 +3205,45 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/764994c5ada0328ef44f94b98d11bf748f78fb51"
         },
         "date": 1798046242852,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 114359736,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 45089360,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, Fallow extensions, no TypeScript pass)",
+            "value": 50661360,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f3f1b4dbda3f4279d5fba0ccbb6f7c3e5164f016",
+          "message": "fix(napi): resolve a relative rootDir on WebAssembly (#474)\n\n* fix(napi): resolve a relative rootDir on WebAssembly\n\nThe working directory in a WebAssembly module is `/`. Thus `createReport`\nkept absolute paths for `rootDir: '.'`, and `src` matched `/src`. Take the\nworking directory of the host first, as the native binding does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(napi): keep the working directory of the module between reports\n\nA report changed the working directory of the WebAssembly module for the\nsubsequent calls. The change now ends with the report. An error of\n`process.cwd()` is an explicit result of `createReport()`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n* fix(napi): ask the host for its directory only when a report needs it\n\nA host with a `process` value that is not an object, or with a `cwd` that is\nnot a function, keeps the directory `/`. The text and summary formats do not\nuse `rootDir`, so they do not call `process.cwd()`.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\n\n---------\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T18:27:54+01:00",
+          "tree_id": "840b7b39b930ae7ef81d495a2864da9ef22ad0be",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/f3f1b4dbda3f4279d5fba0ccbb6f7c3e5164f016"
+        },
+        "date": 1798047080055,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
