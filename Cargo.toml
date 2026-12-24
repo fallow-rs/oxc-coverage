@@ -22,22 +22,22 @@ license = "MIT"
 repository = "https://github.com/fallow-rs/oxc-coverage"
 rust-version = "1.98.0"
 # The version of every crate and npm package. `scripts/version.py set` changes it.
-version = "0.24.0"
+version = "0.25.0"
 
 [workspace.dependencies]
 # Suite crates. Path for workspace builds, version so that a `cargo publish`d
 # crate resolves its siblings from crates.io.
 # Without the default `typescript` feature here, because a member that inherits
 # the entry cannot turn it off. Members that strip TypeScript enable it.
-oxc_coverage_instrument = { version = "0.24.0", path = "crates/oxc_coverage_instrument", default-features = false }
+oxc_coverage_instrument = { version = "0.25.0", path = "crates/oxc_coverage_instrument", default-features = false }
 # Without features here, so a member that cannot carry the html reporter (the
 # WebAssembly binding) does not get it. Members that want html enable the `html`
 # feature themselves, and the `highlight` feature for syntax colors.
-oxc_coverage_reports = { version = "0.24.0", path = "crates/oxc_coverage_reports" }
-oxc_coverage_source_maps = { version = "0.24.0", path = "crates/oxc_coverage_source_maps" }
-oxc_coverage_transform = { version = "0.24.0", path = "crates/oxc_coverage_transform" }
-oxc_coverage_types = { version = "0.24.0", path = "crates/oxc_coverage_types" }
-oxc_coverage_v8 = { version = "0.24.0", path = "crates/oxc_coverage_v8" }
+oxc_coverage_reports = { version = "0.25.0", path = "crates/oxc_coverage_reports" }
+oxc_coverage_source_maps = { version = "0.25.0", path = "crates/oxc_coverage_source_maps" }
+oxc_coverage_transform = { version = "0.25.0", path = "crates/oxc_coverage_transform" }
+oxc_coverage_types = { version = "0.25.0", path = "crates/oxc_coverage_types" }
+oxc_coverage_v8 = { version = "0.25.0", path = "crates/oxc_coverage_v8" }
 
 # Sandboxed directory handles for the html reporter, which writes a file tree
 # below a caller-supplied output directory.

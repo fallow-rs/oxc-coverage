@@ -178,7 +178,7 @@ setup or a counter can thus have a mapping when the host prints the program.
 
 ```toml
 [dependencies]
-oxc_coverage_instrument = { version = "0.24", features = ["ast-api"] }
+oxc_coverage_instrument = { version = "0.25", features = ["ast-api"] }
 ```
 
 #### Migration from `0.22`
