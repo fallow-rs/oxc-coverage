@@ -33,7 +33,7 @@ jobs:
 
       - uses: ./.github/actions/setup-rust
         with:
-          components: clippy, rustfmt
+          components: ${{ matrix.os == 'ubuntu-26.04' && 'clippy, rustfmt' || 'clippy' }}
           cache-key: check-${{ matrix.os }}
 
       # The tests run instrumented code in Node.js. The version is the one that
@@ -41,18 +41,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-
-      - name: Test the helper scripts
-        if: runner.os == 'Linux'
-        run: ./scripts/check.sh script-tests
-
-      - name: Check experimental AST API
-        if: runner.os == 'Linux'
-        run: ./scripts/check.sh ast-api
-
-      - name: Check feature matrix
-        if: runner.os == 'Linux'
-        run: ./scripts/check.sh feature-matrix
 
       # No crate of the workspace enables `ast-api`, so the workspace steps name
       # the feature.
@@ -65,25 +53,51 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --features oxc_coverage_instrument/ast-api -- -D warnings
 
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
+      - name: Check for uncommitted changes
+        run: git diff --exit-code
+
+  check-features:
+    name: Check feature matrix
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: clippy
+          cache-key: check-features
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Test the helper scripts
+        run: ./scripts/check.sh script-tests
+
+      # `feature-matrix` covers core, default, core+ast-api, and default+ast-api
+      # (which subsumes `./scripts/check.sh ast-api`), plus boundary proofs.
+      - name: Check feature matrix
+        run: ./scripts/check.sh feature-matrix
+
       # The workspace build enables `html` and `highlight`, because the CLI does.
       - name: Test reports without html
-        if: runner.os == 'Linux'
         run: cargo test -p oxc_coverage_reports --all-targets
 
       - name: Clippy reports without html
-        if: runner.os == 'Linux'
         run: cargo clippy -p oxc_coverage_reports --all-targets -- -D warnings
 
       - name: Test reports with html and without highlight
-        if: runner.os == 'Linux'
         run: cargo test -p oxc_coverage_reports --features html --all-targets
 
       - name: Clippy reports with html and without highlight
-        if: runner.os == 'Linux'
         run: cargo clippy -p oxc_coverage_reports --features html --all-targets -- -D warnings
-
-      - name: Format
-        run: cargo fmt --all --check
 
       - name: Check for uncommitted changes
         run: git diff --exit-code
@@ -193,7 +207,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-deny
+      - run: cargo deny check
 
   shear:
     name: Unused Dependencies
@@ -988,6 +1005,7 @@ jobs:
     if: always()
     needs:
       - check
+      - check-features
       - msrv
       - doc
       - typos
