@@ -212,8 +212,8 @@ jobs:
           tool: cargo-deny
       - run: cargo deny check
 
-  shear:
-    name: Unused Dependencies
+  fallow:
+    name: Cargo Fallow
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -222,8 +222,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
-          tool: cargo-shear
-      - run: ./scripts/check.sh shear
+          tool: cargo-fallow@0.7.3
+      - run: ./scripts/check.sh fallow
 
   zizmor:
     name: Actions Security
@@ -1012,7 +1012,7 @@ jobs:
       - version-sync
       - audit
       - deny
-      - shear
+      - fallow
       - zizmor
       - napi
       - napi-wasm

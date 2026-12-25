@@ -48,13 +48,13 @@ SKIP_PRE_PUSH=1 git push  # skip the hook entirely
 
 ## Dependency and supply-chain gates
 
-CI runs `cargo audit`, `cargo deny`, and `cargo shear` on every pull request to
+CI runs `cargo audit`, `cargo deny`, and `cargo fallow` on every pull request to
 `main` and every push to `main`. Reproduce them before touching a `Cargo.toml`:
 
 ```bash
 cargo install cargo-audit && ./scripts/check.sh audit
 cargo install cargo-deny && cargo deny check
-cargo install cargo-shear && ./scripts/check.sh shear
+cargo install cargo-fallow --locked && ./scripts/check.sh fallow
 ```
 
 ## Workflow files

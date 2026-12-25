@@ -94,7 +94,7 @@ binding. Rebuild the artifact after a revert or a branch switch.
 
 `all-local` needs Node.js 26, npm dependencies installed at the repository root,
 in the N-API crate, and in the Vitest example, plus `typos`, `cargo-audit`,
-`cargo-shear`, `actionlint`, `uv`, and Python 3.11 or newer. Build the native
+`cargo-fallow`, `actionlint`, `uv`, and Python 3.11 or newer. Build the native
 N-API artifact and both generated WASI package surfaces first:
 
 ```bash
