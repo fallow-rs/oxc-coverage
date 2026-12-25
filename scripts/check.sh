@@ -38,7 +38,7 @@ istanbul-diff           aggregate    Both coverage profile comparisons
 prepare-package-surface preparation  Build generated WASI package artifacts
 package-surface         primitive    npm package file surfaces
 audit                   primitive    RustSec advisory audit
-shear                   primitive    Unused Rust dependencies
+fallow                  primitive    Unused Rust dependencies and files
 inspector-smoke         primitive    Real Node inspector conversion
 v8-branch-parity        primitive    V8 branch arm counts against Istanbul
 real-world-output       primitive    Production-like emitted behavior
@@ -351,11 +351,11 @@ run_audit() {
   cargo audit
 }
 
-run_shear() {
+run_fallow() {
   require_tool cargo "Install Rust using rustup."
-  require_tool cargo-shear "Install with: cargo install cargo-shear"
-  echo "[check:shear] cargo shear"
-  cargo shear
+  require_tool cargo-fallow "Install with: cargo install cargo-fallow --locked"
+  echo "[check:fallow] cargo fallow check --only deps,files --locked --fail-on-issues"
+  cargo fallow check --only deps,files --locked --fail-on-issues
 }
 
 run_inspector_smoke() {
@@ -545,7 +545,7 @@ run_all_local() {
   run_istanbul_diff
   run_package_surface
   run_audit
-  run_shear
+  run_fallow
   run_inspector_smoke
   run_v8_branch_parity
   run_real_world_output
