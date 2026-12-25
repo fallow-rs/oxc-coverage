@@ -1003,3 +1003,13 @@ fn pragma_before_an_assignment_target_default_does_not_ignore_it() {
     assert_eq!(coverage_shape("({ a = /* istanbul ignore next */ (() => 1) } = o);").0, 1);
     assert_eq!(coverage_shape("[a = /* istanbul ignore next */ (b || c)] = o;").1, [1, 2]);
 }
+
+#[test]
+fn optional_computed_member_respects_ignore_subtree() {
+    let r = instrument_js("/* istanbul ignore next */\nfunction f(o, k) { return o?.[k]; }");
+    assert!(
+        r.coverage_map.branch_map.is_empty(),
+        "ignored computed optional member should emit no branch"
+    );
+    assert!(!r.code.contains("_oc("), "ignored link must not emit helper:\n{}", r.code);
+}
