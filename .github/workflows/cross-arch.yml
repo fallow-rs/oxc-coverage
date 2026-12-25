@@ -45,8 +45,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # x86_64-unknown-linux-gnu is already compiled and tested in ci.yml.
         target:
-          - x86_64-unknown-linux-gnu
           - aarch64-unknown-linux-gnu
 
     steps:
@@ -57,12 +57,8 @@ jobs:
           targets: ${{ matrix.target }}
           cache-key: cross-${{ matrix.target }}
 
-      - name: Install aarch64 cross-compilation tools
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-
+      # `cargo check` does not invoke the target linker and the workspace has
+      # no C build scripts, so no cross C toolchain is required.
       - name: Check compilation
         run: |
           cargo check \
@@ -70,5 +66,3 @@ jobs:
             --exclude oxc_coverage_instrument_napi \
             --features oxc_coverage_instrument/ast-api \
             --target ${{ matrix.target }}
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
