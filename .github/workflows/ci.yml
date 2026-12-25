@@ -233,6 +233,7 @@ jobs:
 
   napi:
     name: Napi Test
+    needs: vitest-example-binding
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -240,21 +241,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: napi
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
+      - name: Download binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: vitest-example-binding
+          path: crates/oxc_coverage_instrument_napi
+
+      - name: Refresh downloaded binding timestamp
+        run: touch crates/oxc_coverage_instrument_napi/*.node
+
       - name: Install dependencies
         working-directory: crates/oxc_coverage_instrument_napi
         run: npm ci || npm install
-
-      - name: Build napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: npx napi build --platform
 
       - name: Validate V8 inspector coverage
         run: ./scripts/check.sh inspector-smoke
@@ -333,6 +335,21 @@ jobs:
         working-directory: crates/oxc_coverage_instrument_napi
         run: node scripts/patch-browser-loader.mjs
 
+      - name: Upload wasm binding
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wasm-binding-${{ matrix.target }}
+          path: |
+            crates/oxc_coverage_instrument_napi/coverage-instrument.wasm32-wasi*.wasm
+            crates/oxc_coverage_instrument_napi/browser.js
+            crates/oxc_coverage_instrument_napi/coverage-instrument.wasi.cjs
+            crates/oxc_coverage_instrument_napi/coverage-instrument.wasi.d.cts
+            crates/oxc_coverage_instrument_napi/coverage-instrument.wasi-browser.js
+            crates/oxc_coverage_instrument_napi/wasi-worker.mjs
+            crates/oxc_coverage_instrument_napi/wasi-worker-browser.mjs
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Test browser loader package selection
         working-directory: crates/oxc_coverage_instrument_napi
         run: npm run test:browser-loader
@@ -370,6 +387,7 @@ jobs:
     # The strict profile must match Istanbul exactly. The default profile may
     # differ only through extensions documented in the instrumenter README.
     name: Coverage profile conformance
+    needs: vitest-example-binding
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -377,13 +395,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: istanbul-diff
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+
+      - name: Download binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: vitest-example-binding
+          path: crates/oxc_coverage_instrument_napi
+
+      - name: Refresh downloaded binding timestamp
+        run: touch crates/oxc_coverage_instrument_napi/*.node
 
       - name: Install conformance dependencies
         run: npm ci
@@ -391,10 +414,6 @@ jobs:
       - name: Install napi dependencies
         working-directory: crates/oxc_coverage_instrument_napi
         run: npm ci || npm install
-
-      - name: Build napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: npx napi build --platform
 
       - name: Compare strict profile with Istanbul
         run: ./scripts/check.sh istanbul-diff-strict | tee istanbul-diff-strict.log
@@ -420,16 +439,13 @@ jobs:
     # inputs and real Babel source maps. Preparation is explicit and every cache
     # restore is verified against the checked-in SHA-256 manifest.
     name: Real-world coverage parity
+    needs: vitest-example-binding
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: real-world-parity
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -439,16 +455,21 @@ jobs:
             package-lock.json
             crates/oxc_coverage_instrument_napi/package-lock.json
 
+      - name: Download binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: vitest-example-binding
+          path: crates/oxc_coverage_instrument_napi
+
+      - name: Refresh downloaded binding timestamp
+        run: touch crates/oxc_coverage_instrument_napi/*.node
+
       - name: Install conformance dependencies
         run: npm ci
 
       - name: Install napi dependencies
         working-directory: crates/oxc_coverage_instrument_napi
         run: npm ci
-
-      - name: Build napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: npx napi build --platform
 
       - name: Cache pinned real-world corpus
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
@@ -492,6 +513,11 @@ jobs:
 
       - name: Build napi binding
         working-directory: crates/oxc_coverage_instrument_napi
+        env:
+          # CI consumers only test runtime behavior, not binary size. Thin LTO
+          # with 16 codegen units compiles faster than the fat-LTO release profile.
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: npx napi build --release --platform
 
       - name: Upload binding
@@ -769,6 +795,9 @@ jobs:
     # future change subtly diverges WASM output from native (e.g. a
     # cfg(target_arch = "wasm32") branch that affects coverage shape).
     name: Native vs WASM parity (${{ matrix.variant }})
+    needs:
+      - vitest-example-binding
+      - napi-wasm
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -784,42 +813,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: native-vs-wasm-parity-${{ matrix.target }}
-          targets: ${{ matrix.target }}
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
+      - name: Download native binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: vitest-example-binding
+          path: crates/oxc_coverage_instrument_napi
+
+      - name: Download wasm binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm-binding-${{ matrix.target }}
+          path: crates/oxc_coverage_instrument_napi
+
       - name: Install napi deps
         working-directory: crates/oxc_coverage_instrument_napi
         run: npm ci || npm install
-
-      - name: Build native napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: npx napi build --release --platform
-
-      - name: Build wasm32-wasi napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: |
-          rm -f coverage-instrument.wasm32-wasi*.wasm
-          npx napi build --release --platform --target ${{ matrix.target }}
-
-      - name: Patch single-threaded WASI artifacts
-        if: matrix.target == 'wasm32-wasip1'
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-wasi-singlethreaded-artifacts.mjs .
-
-      - name: Patch wasi-browser shim with SharedArrayBuffer guard
-        if: matrix.target == 'wasm32-wasip1-threads'
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-wasi-browser-shim.mjs
-
-      - name: Patch root browser loader
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-browser-loader.mjs
 
       # See napi-wasm job for rationale: prevent the wasi loader from falling
       # back to the previously published artifact if the local build is missing.
@@ -832,13 +844,15 @@ jobs:
         run: node scripts/native-vs-wasm-parity.mjs
 
   wasm-node-example:
-    # End-to-end smoke for the wasm-node example: builds native plus each WASM
-    # variant, then
-    # exercises both `npm run smoke` (native-preferred load) and
-    # `npm run smoke:wasi` (NAPI_RS_FORCE_WASI=error) against the example's
+    # End-to-end smoke for the wasm-node example: downloads native plus each
+    # WASM variant, then exercises both `npm run smoke` (native-preferred load)
+    # and `npm run smoke:wasi` (NAPI_RS_FORCE_WASI=error) against the example's
     # `instrument()` call. Catches regressions where the published smoke
     # scripts drift away from the loader contract.
     name: WASM node example (${{ matrix.variant }})
+    needs:
+      - vitest-example-binding
+      - napi-wasm
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -854,42 +868,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: wasm-node-example-${{ matrix.target }}
-          targets: ${{ matrix.target }}
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
+      - name: Download native binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: vitest-example-binding
+          path: crates/oxc_coverage_instrument_napi
+
+      - name: Download wasm binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm-binding-${{ matrix.target }}
+          path: crates/oxc_coverage_instrument_napi
+
       - name: Install napi deps
         working-directory: crates/oxc_coverage_instrument_napi
         run: npm ci || npm install
-
-      - name: Build native napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: npx napi build --release --platform
-
-      - name: Build wasm32-wasi napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: |
-          rm -f coverage-instrument.wasm32-wasi*.wasm
-          npx napi build --release --platform --target ${{ matrix.target }}
-
-      - name: Patch single-threaded WASI artifacts
-        if: matrix.target == 'wasm32-wasip1'
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-wasi-singlethreaded-artifacts.mjs .
-
-      - name: Patch wasi-browser shim with SharedArrayBuffer guard
-        if: matrix.target == 'wasm32-wasip1-threads'
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-wasi-browser-shim.mjs
-
-      - name: Patch root browser loader
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: node scripts/patch-browser-loader.mjs
 
       - name: Install example deps
         working-directory: examples/wasm-node
@@ -913,10 +910,14 @@ jobs:
 
   cloudflare-workers-example:
     # Secret-free Workers acceptance smoke for the single-threaded wasm target.
-    # The job builds the local wasm32-wasip1 artifact, creates a local optional
-    # package from that artifact, bundles with Wrangler, then runs the Worker in
-    # local workerd and checks that its parsed FileCoverage equals the native one.
+    # The job downloads the built native and wasm artifacts, creates local
+    # optional packages from them, bundles with Wrangler, then runs the Worker
+    # in local workerd and checks that its parsed FileCoverage equals the native
+    # one.
     name: Cloudflare Workers example
+    needs:
+      - vitest-example-binding
+      - napi-wasm
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -924,34 +925,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: cloudflare-workers-example
-          targets: wasm32-wasip1,wasm32-wasip1-threads
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
+      - name: Download native binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: vitest-example-binding
+          path: crates/oxc_coverage_instrument_napi
+
+      - name: Download threaded wasm binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm-binding-wasm32-wasip1-threads
+          path: crates/oxc_coverage_instrument_napi
+
+      - name: Download single-threaded wasm binding
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm-binding-wasm32-wasip1
+          path: ${{ runner.temp }}/wasm-singlethreaded
+
       - name: Install napi deps
         working-directory: crates/oxc_coverage_instrument_napi
         run: npm ci || npm install
-
-      - name: Build native napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: npx napi build --release --platform
-
-      - name: Build threaded wasm32-wasi napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: |
-          rm -f coverage-instrument.wasm32-wasi*.wasm
-          npx napi build --release --platform --target wasm32-wasip1-threads
-
-      - name: Patch threaded wasi-browser shim
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: |
-          node scripts/patch-wasi-browser-shim.mjs
-          node scripts/patch-browser-loader.mjs
 
       - name: Install Workers example deps
         working-directory: examples/cloudflare-workers
@@ -965,18 +963,11 @@ jobs:
             --install-root crates/oxc_coverage_instrument_napi \
             --install-root examples/cloudflare-workers
 
-      - name: Build single-threaded wasm32-wasi napi binding
-        working-directory: crates/oxc_coverage_instrument_napi
-        run: |
-          rm -f coverage-instrument.wasm32-wasi*.wasm
-          npx napi build --release --platform --target wasm32-wasip1
-          node scripts/patch-wasi-singlethreaded-artifacts.mjs .
-          node scripts/patch-browser-loader.mjs
-
       - name: Prepare local single-threaded optional package
         working-directory: crates/oxc_coverage_instrument_napi
         run: |
-          node scripts/prepare-wasi-singlethreaded-package.mjs . \
+          node scripts/prepare-wasi-singlethreaded-package.mjs \
+            --source-dir "$RUNNER_TEMP/wasm-singlethreaded" \
             --install-root . \
             --install-root ../../examples/cloudflare-workers
 
