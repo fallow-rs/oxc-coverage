@@ -36,22 +36,25 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "2"
 
 jobs:
-  bloat:
-    name: CLI binary size tracking
+  build-cli:
+    name: Measure CLI binary size
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+    outputs:
+      size: ${{ steps.measure.outputs.size }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: bloat
+          cache-key: bloat-cli
 
       - name: Install cargo-bloat
-        run: cargo install cargo-bloat --locked
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-bloat
 
       - name: Build CLI in release mode
         run: cargo build --release -p oxc_coverage_instrument_cli
@@ -74,19 +77,39 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Measure CLI binary size
+        id: measure
+        run: |
+          set -euo pipefail
+          echo "size=$(stat -c%s target/release/oxc-coverage-instrument)" >> "$GITHUB_OUTPUT"
+
+  build-core:
+    name: Measure core example size
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      size: ${{ steps.measure.outputs.size }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: bloat-core
+
       # The CLI has the html reporter, so its size does not show what core
       # coverage costs. The example links the instrumenter alone, without the
       # default `typescript` feature.
       - name: Build the instrumenter example
         run: cargo build --release -p oxc_coverage_instrument --example instrument --no-default-features
 
-      - name: Track binary sizes
+      - name: Measure core example size
+        id: measure
         run: |
           set -euo pipefail
-
-          CLI_SIZE=$(stat -c%s target/release/oxc-coverage-instrument)
           CORE_SIZE=$(stat -c%s target/release/examples/instrument)
-
+          echo "size=$CORE_SIZE" >> "$GITHUB_OUTPUT"
           {
             echo "## Instrumenter example size"
             echo "| Build | Bytes |"
@@ -94,7 +117,27 @@ jobs:
             echo "| Core coverage, no TypeScript pass | $CORE_SIZE |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          CLI_SIZE="$CLI_SIZE" CORE_SIZE="$CORE_SIZE" python3 - <<'PY' > bloat-bench.json
+  bloat:
+    name: CLI binary size tracking
+    needs:
+      - build-cli
+      - build-core
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Track binary sizes
+        env:
+          CLI_SIZE: ${{ needs.build-cli.outputs.size }}
+          CORE_SIZE: ${{ needs.build-core.outputs.size }}
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY' > bloat-bench.json
           import json
           import os
 
