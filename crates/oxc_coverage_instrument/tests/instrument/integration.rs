@@ -282,6 +282,35 @@ fn optional_call_tracked_as_branch() {
 }
 
 #[test]
+fn optional_computed_member_tracked_as_branch() {
+    let r = instrument_js("function f(o, k) { return o?.[k][k]; }");
+    let entries: Vec<_> =
+        r.coverage_map.branch_map.values().filter(|e| e.branch_type == "optional-chain").collect();
+    assert_eq!(entries.len(), 1, "only the optional computed member should emit a branch");
+    assert_eq!(entries[0].locations.len(), 2);
+    assert!(
+        r.code.contains("_oc(o, 0)?.[k]"),
+        "computed optional member receiver must be wrapped with branch id 0:\n{}",
+        r.code
+    );
+}
+
+#[test]
+fn logical_assignment_emits_left_and_right_branch_counters() {
+    for (op, source) in [
+        ("??=", "function f(a, b) { a ??= b; }"),
+        ("||=", "function f(a, b) { a ||= b; }"),
+        ("&&=", "function f(a, b) { a &&= b; }"),
+    ] {
+        let r = instrument_js(source);
+        let left = r.code.find("().b[0][0]").expect("left counter");
+        let assignment = r.code.find(&format!("a {op} ")).expect("assignment");
+        let right = r.code.find("().b[0][1]").expect("right counter");
+        assert!(left < assignment && assignment < right, "{op}:\n{}", r.code);
+    }
+}
+
+#[test]
 fn optional_member_call_preserves_receiver_reference() {
     let r = instrument_js("function f(value) { return value?.items?.flat?.(); }");
     let entry_count =
@@ -1024,6 +1053,35 @@ fn switch_fall_through_cases() {
     assert_eq!(switch_branches.len(), 1);
     // 3 cases
     assert_eq!(switch_branches[0].locations.len(), 3);
+}
+
+#[test]
+fn switch_cases_emit_ordered_branch_arm_counters() {
+    let r = instrument_js(
+        "function f(x) { switch (x) { case 1: return 'a'; case 2: return 'b'; default: return 'c'; } }",
+    );
+    let c1 = r.code.find("case 1:").expect("case 1");
+    let b0 = r.code.find("().b[0][0]").expect("arm 0");
+    let c2 = r.code.find("case 2:").expect("case 2");
+    let b1 = r.code.find("().b[0][1]").expect("arm 1");
+    let def = r.code.find("default:").expect("default");
+    let b2 = r.code.find("().b[0][2]").expect("arm 2");
+    assert!(c1 < b0 && b0 < c2 && c2 < b1 && b1 < def && def < b2, "{}", r.code);
+
+    let with_ignored = instrument_js(
+        "function f(x) { switch (x) { case 1: return 'a'; /* istanbul ignore next */ case 2: return 'b'; default: return 'c'; } }",
+    );
+    let ic1 = with_ignored.code.find("case 1:").expect("case 1");
+    let ib0 = with_ignored.code.find("().b[0][0]").expect("arm 0");
+    let ic2 = with_ignored.code.find("case 2:").expect("case 2");
+    let idef = with_ignored.code.find("default:").expect("default");
+    let ib1 = with_ignored.code.find("().b[0][1]").expect("arm 1");
+    assert!(ic1 < ib0 && ib0 < ic2 && ic2 < idef && idef < ib1, "{}", with_ignored.code);
+    assert!(
+        !with_ignored.code.contains("().b[0][2]"),
+        "ignored middle case must not emit a third arm counter:\n{}",
+        with_ignored.code
+    );
 }
 
 // Unknown file extension fallback
