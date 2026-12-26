@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798183219836,
+  "lastUpdate": 1798265010822,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "af1aeb19c05b3f1c8eeb82baa8f920497973b36c",
-          "message": "fix(instrument): match istanbul pragma owners, function order, and names (#301)\n\nThe strict istanbul profile now matches istanbul-lib-instrument in three\nmore areas, and the default profile follows where istanbul is the rule.\n\nPragma owners. Babel attaches a comment to the outermost node after it and\nhas no node for parentheses. A new pass in the pragma map copies an\n`ignore next` key at `(` to the expression inside, and records keys that\nbelong to a node istanbul does not visit (a call, member, or sequence), so\n`function () {}.call(this)` keeps its function. Values that istanbul wraps\nwith `replaceWith` lose their pragma, as in istanbul. A pragma on a whole\ndefault, conditional, or logical expression ignores its subtree. The kind\ntoken ends at the first non-word character, so `next: reason` is `next`.\nThe strict profile reads only `istanbul ignore next|if|else|file` and\nreports `v8`, `c8`, `start`, `stop`, and `/*!` as unhandled.\n\nFunction order. A method gets its fnMap id before the functions in its\ndecorator arguments or computed key, as istanbul visits them.\n\nNames. The default profile now keys an inferred name on the start of the\nfunction that takes it, instead of a pending name that the first function\nin the subtree took. A function's own name comes first, as for\n`Function.prototype.name`, and `x = () => 1` is named `x`. Assignment\ntarget defaults get a `default-arg` branch.\n\nThe README lists the remaining default-profile differences for pragmas on\ndata properties and case statements, and the runtime name loss of a\nwrapped default value.",
-          "timestamp": "2026-10-22T22:57:33+02:00",
-          "tree_id": "035baae372e8a225cd557cfc51e3789359a02157",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/af1aeb19c05b3f1c8eeb82baa8f920497973b36c"
-        },
-        "date": 1792702766912,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 99697600,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3374,6 +3345,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/906fd5c9ddd93d8415e52ab063ac2282b6aa0e42"
         },
         "date": 1798183218599,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125155592,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53485976,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "95862e83c1e91d217435b82582698df876c311d0",
+          "message": "test(instrument): pin logical-assignment, switch-arm, and computed optional-chain counters (#500)\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-26T07:00:53+01:00",
+          "tree_id": "fc31042c13620cbb0a0dc6ed4a70ff15cc489865",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/95862e83c1e91d217435b82582698df876c311d0"
+        },
+        "date": 1798265009520,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
