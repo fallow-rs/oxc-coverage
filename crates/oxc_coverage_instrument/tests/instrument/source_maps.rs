@@ -838,6 +838,34 @@ fn compose_input_source_map_emits_no_dangling_counters() {
 }
 
 #[test]
+fn compose_embeds_an_input_map_that_splits_a_function_over_two_sources() {
+    // Line 2, the body of `f`, leads to `b.ts`, and each other line to `a.ts`.
+    // No composed map has a place for `f`, but the code counts its calls.
+    let source = "function f()\n{}\nfunction g() {}\ng(); g(); f();";
+    for mappings in [
+        "AAAA;ACAA;ADCA;AACA",
+        // The declarations of `f` and `g` lead to one position.
+        "AAAA;ACAA;ADAA;AACA",
+    ] {
+        let input = format!(
+            r#"{{"version":3,"sources":["a.ts","b.ts"],"names":[],"mappings":"{mappings}"}}"#
+        );
+        let options =
+            InstrumentOptions::default().with_input_source_map(Some(composed_input(input)));
+        let result = instrument(source, "bundle.js", &options).unwrap();
+
+        assert_eq!(result.coverage_map.path, "bundle.js", "{mappings}");
+        assert!(result.coverage_map.input_source_map.is_some(), "{mappings}");
+        let run = eval_in_node_worker(&format!(
+            "{}\nconsole.log(JSON.stringify(globalThis.__coverage__['bundle.js'].f));",
+            result.code
+        ));
+        assert!(run.ok, "{}", run.stderr);
+        assert_eq!(run.stdout.trim(), r#"{"0":1,"1":2}"#, "{mappings}");
+    }
+}
+
+#[test]
 fn compose_input_source_map_keeps_mapped_branch_consistent() {
     // Positive control: when the branch line DOES map, the branch is kept and
     // its counters remain consistent with the data (the gate is not over-eager).

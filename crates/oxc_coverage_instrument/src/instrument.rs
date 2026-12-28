@@ -1019,10 +1019,12 @@ fn compose_coverage_map(
     // the coverage data of the setup, so the runtime `__coverage__`
     // ships original-source positions and a later `remap_coverage` is a no-op.
     // An input map that cannot compose yields `None` here. The code below then
-    // embeds it for the lazy remap path when its text is JSON.
+    // embeds it for the lazy remap path when its text is JSON. It does the same
+    // when the composed map loses a counter, because the code increments it.
     if composed_range_ends(options).is_some()
         && let Some(composed) =
             prepared_input_source_map.and_then(|prepared| prepared.remap_coverage(&coverage_map))
+        && has_each_counter(&composed, &coverage_map)
     {
         return composed;
     }
@@ -1032,6 +1034,18 @@ fn compose_coverage_map(
     }
 
     coverage_map
+}
+
+/// Whether `composed` has a slot for each counter of `coverage_map`. The remap
+/// drops a function whose declaration and body lead to different sources, and the
+/// eager gate admits each position on its own.
+fn has_each_counter(composed: &FileCoverage, coverage_map: &FileCoverage) -> bool {
+    coverage_map.s.keys().all(|id| composed.s.contains_key(id))
+        && coverage_map.f.keys().all(|id| composed.f.contains_key(id))
+        && coverage_map
+            .b
+            .iter()
+            .all(|(id, arms)| composed.b.get(id).is_some_and(|kept| kept.len() == arms.len()))
 }
 
 /// Output of [`collect_for_v8_to_istanbul`]: the Istanbul `FileCoverage`
