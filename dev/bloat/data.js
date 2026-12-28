@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798474720168,
+  "lastUpdate": 1798475174988,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bartwaardenburg@gmail.com",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "9f7b093a10c14d91d4ef03ed5237bf65b6c8bbc6",
-          "message": "Merge pull request #309 from fallow-rs/docs/crate-readmes-unofficial\n\ndocs: retitle crate READMEs and add unofficial notice",
-          "timestamp": "2026-10-23T19:48:04+02:00",
-          "tree_id": "dfc7bde0d50e055db69d995e289520c57a956368",
-          "url": "https://github.com/fallow-rs/oxc-coverage/commit/9f7b093a10c14d91d4ef03ed5237bf65b6c8bbc6"
-        },
-        "date": 1792777827484,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 103354592,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3414,6 +3385,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
             "value": 53684728,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f30f29a33451d4c8e9872ae964df1c6debcc7cda",
+          "message": "chore: release v0.26.0 (#506)\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-28T17:24:13+01:00",
+          "tree_id": "54fa653bfcffc444d1b0067421d40bb3919eb722",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/f30f29a33451d4c8e9872ae964df1c6debcc7cda"
+        },
+        "date": 1798475173913,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125393928,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53687848,
             "unit": "bytes"
           }
         ]
