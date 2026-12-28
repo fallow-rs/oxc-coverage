@@ -47,6 +47,7 @@ const FORWARDED_OPTIONS = [
   'strictNullChecks',
   // `createOxcInstrumenter` rejects each value other than the default.
   'counters',
+  'coverageMapStorage',
 ];
 
 const pickForwardedOptions = (options) => {

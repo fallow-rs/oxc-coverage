@@ -21,7 +21,7 @@ use oxc_span::{GetSpan, SourceType, Span};
 
 use crate::adapter::{EagerGate, SatelliteHooks, file_coverage};
 use crate::coverage_builder::build_file_coverage;
-use crate::coverage_json::coverage_json;
+use crate::coverage_json::{coverage_json, external_counters_json};
 use crate::extension::{InstrumentExtension, SetupSite, TransformSite};
 use crate::input_source_map::{InputMapCoverage, InputSourceMap};
 use crate::source_text::LineIndex;
@@ -80,6 +80,18 @@ pub enum CounterSet {
     /// Function counters only. `statementMap`, `branchMap`, `s` and `b` of the
     /// coverage map are empty.
     Functions,
+}
+
+/// Where the instrumented code gets `statementMap`, `fnMap` and `branchMap`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CoverageMapStorage {
+    /// The code has the full coverage map.
+    #[default]
+    Inline,
+    /// The code has the counters only. The caller keeps the coverage map of the
+    /// result.
+    External,
 }
 
 /// Options for the `instrument` function.
@@ -171,6 +183,15 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to [`CounterSet::All`].
     pub counters: CounterSet,
+    /// Where the code gets the coverage map. With
+    /// [`CoverageMapStorage::External`], the code has the counters only, and the
+    /// caller keeps [`InstrumentResult::coverage_map_json`].
+    ///
+    /// See [External coverage maps](crate#external-coverage-maps) for the
+    /// runtime object.
+    ///
+    /// Defaults to [`CoverageMapStorage::Inline`].
+    pub coverage_map_storage: CoverageMapStorage,
 }
 
 impl Default for InstrumentOptions {
@@ -189,6 +210,7 @@ impl Default for InstrumentOptions {
             name_callback_arguments: false,
             if_consequent_location: false,
             counters: CounterSet::All,
+            coverage_map_storage: CoverageMapStorage::Inline,
         }
     }
 }
@@ -292,6 +314,13 @@ impl InstrumentOptions {
         self.counters = counters;
         self
     }
+
+    /// Set [`InstrumentOptions::coverage_map_storage`].
+    #[must_use]
+    pub const fn with_coverage_map_storage(mut self, storage: CoverageMapStorage) -> Self {
+        self.coverage_map_storage = storage;
+        self
+    }
 }
 
 /// Result of instrumenting a source file.
@@ -307,10 +336,11 @@ pub struct InstrumentResult {
     pub coverage_map: FileCoverage,
     /// The text of [`InstrumentResult::coverage_map_json`].
     coverage_map_json: String,
-    /// The hash of [`InstrumentResult::coverage_map_json`] that the
-    /// instrumented code stores as `hash` on the runtime coverage object. The
-    /// pair of path and hash identifies the coverage map that a set of runtime
-    /// counters belongs to.
+    /// The hash that the instrumented code stores as `hash` on the runtime
+    /// coverage object. It is the hash of
+    /// [`InstrumentResult::coverage_map_json`], and it also depends on
+    /// [`InstrumentOptions::coverage_map_storage`]. The pair of path and hash
+    /// identifies the coverage map that a set of runtime counters belongs to.
     pub coverage_hash: String,
     /// Output source map JSON string (only present if `InstrumentOptions::source_map` is true).
     pub source_map: Option<String>,
@@ -322,12 +352,14 @@ pub struct InstrumentResult {
 
 impl InstrumentResult {
     /// The JSON text of the initial coverage map, in which each counter is
-    /// zero. [`InstrumentResult::coverage_hash`] is the hash of this text.
+    /// zero. With [`CoverageMapStorage::Inline`],
+    /// [`InstrumentResult::coverage_hash`] is the hash of this text.
     ///
-    /// The setup of the instrumented code holds the same data. It passes the
-    /// text to `JSON.parse`. When the program declares its own `JSON`, the
-    /// setup normally holds an object literal. A file with an ignore-file
-    /// comment has no setup.
+    /// With [`CoverageMapStorage::Inline`], the setup of the instrumented code
+    /// holds the same data. It passes the text to `JSON.parse`. When the program
+    /// declares its own `JSON`, the setup normally holds an object literal. With
+    /// [`CoverageMapStorage::External`], the setup holds the counters only. A
+    /// file with an ignore-file comment has no setup.
     ///
     /// The instrumenter serializes the map one time. A caller that needs JSON
     /// can use this text and does not serialize `coverage_map` again. A later
@@ -374,8 +406,8 @@ pub struct InstrumentProgramResult {
     pub coverage_map: FileCoverage,
     /// The text of [`InstrumentProgramResult::coverage_map_json`].
     coverage_map_json: String,
-    /// The hash of the coverage map JSON that the setup stores as `hash` on the
-    /// runtime coverage object.
+    /// The hash that the setup stores as `hash` on the runtime coverage object.
+    /// See [`InstrumentResult::coverage_hash`].
     pub coverage_hash: String,
     /// `false` when an ignore-file pragma suppresses the whole program. The
     /// program is then unchanged and `coverage_map` is empty.
@@ -387,13 +419,14 @@ pub struct InstrumentProgramResult {
 #[cfg(feature = "ast-api")]
 impl InstrumentProgramResult {
     /// The JSON text of the initial coverage map, in which each counter is
-    /// zero. [`InstrumentProgramResult::coverage_hash`] is the hash of this
-    /// text.
+    /// zero. With [`CoverageMapStorage::Inline`],
+    /// [`InstrumentProgramResult::coverage_hash`] is the hash of this text.
     ///
-    /// The setup holds the same data. It passes the text to `JSON.parse`. When
-    /// the program declares its own `JSON`, the setup normally holds an object
-    /// literal. A program that is not [`InstrumentProgramResult::instrumented`] has no
-    /// setup.
+    /// With [`CoverageMapStorage::Inline`], the setup holds the same data. It
+    /// passes the text to `JSON.parse`. When the program declares its own `JSON`,
+    /// the setup normally holds an object literal. With
+    /// [`CoverageMapStorage::External`], the setup holds the counters only. A
+    /// program that is not [`InstrumentProgramResult::instrumented`] has no setup.
     ///
     /// A later change of the public `coverage_map` field does not change this
     /// text.
@@ -445,6 +478,37 @@ fn serialize_coverage_map(coverage_map: &FileCoverage) -> String {
         "the coverage JSON writer and serde_json give different text"
     );
     json
+}
+
+/// The names of the coverage function and its helpers.
+///
+/// A classic script declares the coverage function as a global. The two storage
+/// modes have different names, so that a script of one mode does not replace the
+/// function that the code of the other mode calls.
+fn coverage_bindings(
+    filename: &str,
+    scoping: &Scoping,
+    suffixes: &[&str],
+    storage: CoverageMapStorage,
+) -> CoverageBindings {
+    match storage {
+        CoverageMapStorage::Inline => CoverageBindings::resolve(filename, scoping, suffixes),
+        CoverageMapStorage::External => {
+            CoverageBindings::resolve(&format!("external:{filename}"), scoping, suffixes)
+        }
+    }
+}
+
+/// The hash that the setup stores on the runtime coverage object.
+///
+/// The setup reuses an object only when the path and the hash agree. The two
+/// storage modes have different hashes, so the code of one mode never counts in
+/// the object of the other.
+fn runtime_hash(coverage_map_json: &str, storage: CoverageMapStorage) -> String {
+    match storage {
+        CoverageMapStorage::Inline => djb31_hex(coverage_map_json),
+        CoverageMapStorage::External => djb31_hex(&format!("external:{coverage_map_json}")),
+    }
 }
 
 /// True when the JSON text of `coverage` can have a character that needs an
@@ -736,7 +800,7 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
         };
         let coverage_map = empty_coverage(filename);
         let coverage_map_json = serialize_coverage_map(&coverage_map);
-        let coverage_hash = djb31_hex(&coverage_map_json);
+        let coverage_hash = runtime_hash(&coverage_map_json, options.coverage_map_storage);
         return Ok(InstrumentProgramResult {
             scoping,
             coverage_map,
@@ -751,7 +815,7 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
     let unhandled_pragmas = locate_unhandled_pragmas(&lines, unhandled_pragmas);
     let suffixes = extension.reserved_binding_suffixes();
     assert!(!suffixes.contains(&""), "an extension cannot reserve the empty suffix");
-    let bindings = CoverageBindings::resolve(filename, &scoping, suffixes);
+    let bindings = coverage_bindings(filename, &scoping, suffixes, options.coverage_map_storage);
     extension.begin(allocator, &TransformSite { coverage_function: bindings.coverage_function() });
     let eager_remapper =
         prepared_input_source_map.filter(|_| composed_range_ends(options).is_some());
@@ -782,11 +846,17 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
             resolved
         });
     let coverage_map_json = serialize_coverage_map(resolved_map.as_ref().unwrap_or(&coverage_map));
-    let coverage_hash = djb31_hex(&coverage_map_json);
+    let coverage_hash = runtime_hash(&coverage_map_json, options.coverage_map_storage);
+    let external_counters = match options.coverage_map_storage {
+        CoverageMapStorage::Inline => None,
+        CoverageMapStorage::External => Some(external_counters_json(&coverage_map)),
+    };
+    let setup_json = external_counters.as_deref().unwrap_or(&coverage_map_json);
+    // The strings of the external counters are a part of those of the map.
     let coverage_json = if may_need_template_escape(&coverage_map) {
-        CoverageJson::new(&coverage_map_json)
+        CoverageJson::new(setup_json)
     } else {
-        CoverageJson::without_template_escapes(&coverage_map_json)
+        CoverageJson::without_template_escapes(setup_json)
     };
     let index = insert_coverage_setup(
         allocator,

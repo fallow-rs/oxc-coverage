@@ -126,7 +126,7 @@ const DEFAULT_EXCLUDE = [
 // config sets options explicitly.
 const LOCATION_ONLY_OPTIONS = new Set(['cwd', 'nycrcPath']);
 // Options that the Babel config can set on this plugin only.
-const OWN_OPTIONS = new Set(['compat', 'counters', 'onlyWithIstanbul']);
+const OWN_OPTIONS = new Set(['compat', 'counters', 'coverageMapStorage', 'onlyWithIstanbul']);
 
 /**
  * Returns the real path of a file, or the path itself when it does not exist.
@@ -228,11 +228,14 @@ const normalizeOptions = (config) => {
       `${PLUGIN_NAME}/babel: option "coverageGlobalScope" is not supported. The coverage object is always on globalThis.`,
     );
   }
-  // The tools that read `__coverage__` report statements and branches too.
-  if (config.counters !== undefined && config.counters !== 'all') {
-    throw new TypeError(
-      `${PLUGIN_NAME}/babel: option "counters" must be 'all', got ${JSON.stringify(config.counters)}`,
-    );
+  // The tools that read `__coverage__` need a full Istanbul map there, and they
+  // report statements and branches.
+  for (const [name, value] of [['counters', 'all'], ['coverageMapStorage', 'inline']]) {
+    if (config[name] !== undefined && config[name] !== value) {
+      throw new TypeError(
+        `${PLUGIN_NAME}/babel: option "${name}" must be '${value}', got ${JSON.stringify(config[name])}`,
+      );
+    }
   }
   return {
     compat,

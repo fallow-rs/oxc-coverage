@@ -2176,9 +2176,40 @@ globalThis.__result = {
   );
   for (const create of [createOxcInstrumenter, createKarmaInstrumenter]) {
     assert.throws(() => create({ counters: 'functions' }), /counters.* must be 'all'/);
-    assert.doesNotThrow(() => create({ counters: 'all' }));
+    assert.throws(() => create({ coverageMapStorage: 'external' }), /coverageMapStorage.* must be 'inline'/);
+    assert.doesNotThrow(() => create({ counters: 'all', coverageMapStorage: 'inline' }));
   }
   console.log('  [PASS] counters rejects incompatible options and adapters');
+}
+
+// Test: coverageMapStorage: 'external' keeps the maps out of the code
+{
+  const source = 'function f(a) { return a ? 1 : 2; } f(1); f(0); f(1);';
+  const run = (options) => {
+    const result = instrument(source, 'src/f.js', options);
+    const context = vm.createContext({});
+    vm.runInContext(result.code, context);
+    const runtime = JSON.parse(JSON.stringify(context.__coverage__['src/f.js']));
+    assert.equal(runtime.hash, result.coverageHash, 'coverageHash is the runtime hash');
+    return { result, runtime };
+  };
+  const inline = run({});
+  const external = run({ coverageMapStorage: 'external' });
+  assert.equal(external.result.coverageMap, inline.result.coverageMap, 'the result has the full map');
+  assert.deepEqual(external.runtime, {
+    path: 'src/f.js',
+    s: Object.values(inline.runtime.s),
+    f: [3],
+    b: [[2, 1]],
+    hash: external.result.coverageHash,
+  });
+  assert.notEqual(external.result.coverageHash, inline.result.coverageHash);
+  assert.deepEqual(
+    run({ coverageMapStorage: 'external', counters: 'functions' }).runtime.f,
+    [3],
+    'both options work together',
+  );
+  console.log("  [PASS] coverageMapStorage: 'external' keeps the maps out of the code");
 }
 
 // Test: createOxcInstrumenter forwards ifConsequentLocation and validates it

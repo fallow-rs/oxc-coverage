@@ -29,6 +29,7 @@ const result = instrument(source, 'file.js', {
 
 result.code;                                         // instrumented source
 const coverageMap = JSON.parse(result.coverageMap);  // Istanbul format
+result.coverageHash;                                 // `hash` of the runtime coverage object
 result.sourceMap;                                    // source map JSON, when enabled
 ```
 
@@ -459,6 +460,34 @@ gives the one exception. `reportLogic: true` and
 `trackOptionalChainBranches: true` need branch counters, so `instrument` throws
 an error for them. The Vitest, Karma, and Babel integrations accept only
 `'all'`.
+
+### External coverage maps
+
+The coverage map is most of the size of the instrumented code. Set
+`coverageMapStorage: 'external'` to keep it out of the code. The code then has
+the counters only:
+
+```js
+const result = instrument(source, 'src/a.js', { coverageMapStorage: 'external' });
+
+globalThis.__coverage__['src/a.js'];
+// { path: 'src/a.js', s: [1, 0], f: [4], b: [[3, 1]], hash: '88c81dc1c3615a18' }
+```
+
+Keep `result.coverageMap` and `result.coverageHash`. No Istanbul tool can read
+the runtime object without the map. `result.coverageHash` is equal to `hash` of
+the runtime object when the counters belong to that map. The hash finds stale
+counters. It is not an identity: two files, or two versions of one file, can have
+equal hashes.
+
+The index in `s`, `f`, and `b` is the counter id. An id without a counter has `0`
+in `s` and `f`, and `[]` in `b`. `f` is always present. `s` and `b` are absent when
+the file has no such counter. With `reportLogic: true`, `bT` is an object with
+branch ids as keys.
+
+Set `counters: 'functions'` too for the smallest code. The Vitest, Karma, and
+Babel integrations read the map from the runtime object, so they accept only
+`'inline'`.
 
 ### Remapping coverage
 

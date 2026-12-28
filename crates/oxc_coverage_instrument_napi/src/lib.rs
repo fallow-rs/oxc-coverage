@@ -25,9 +25,10 @@ use std::{collections::HashMap, fmt};
 
 use napi_derive::napi;
 use oxc_coverage_instrument::{
-    CompatProfile as CoreCompatProfile, CounterSet as CoreCounterSet, DecoratorMode,
-    InputMapCoverage, InputSourceMap, InstrumentSourceType as CoreInstrumentSourceType, RangeEnds,
-    RemapOptions as CoreRemapOptions, SourceMaps, TypeScriptOptions,
+    CompatProfile as CoreCompatProfile, CounterSet as CoreCounterSet,
+    CoverageMapStorage as CoreCoverageMapStorage, DecoratorMode, InputMapCoverage, InputSourceMap,
+    InstrumentSourceType as CoreInstrumentSourceType, RangeEnds, RemapOptions as CoreRemapOptions,
+    SourceMaps, TypeScriptOptions,
 };
 
 /// Compatibility preset for the generated coverage shape.
@@ -99,6 +100,26 @@ impl From<CounterSet> for CoreCounterSet {
     }
 }
 
+/// Where the instrumented code gets `statementMap`, `fnMap` and `branchMap`.
+#[napi(string_enum = "lowercase")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverageMapStorage {
+    /// The code has the full coverage map.
+    Inline,
+    /// The code has the counters only.
+    External,
+}
+
+impl From<CoverageMapStorage> for CoreCoverageMapStorage {
+    fn from(storage: CoverageMapStorage) -> Self {
+        match storage {
+            CoverageMapStorage::Inline => Self::Inline,
+            CoverageMapStorage::External => Self::External,
+        }
+    }
+}
+
 /// Options for the instrument function.
 #[napi(object)]
 #[derive(serde::Deserialize)]
@@ -122,7 +143,9 @@ pub struct InstrumentOptions {
     /// The returned `coverageMap`, and the `__coverage__` object baked into the
     /// instrumented `code`, carry original-source positions, are keyed by the
     /// original source path, and embed no `inputSourceMap`, so
-    /// `remapCoverageMap` on the result is a no-op.
+    /// `remapCoverageMap` on the result is a no-op. With
+    /// `coverageMapStorage: 'external'`, the `__coverage__` object has the
+    /// original path and the counters, and no positions.
     ///
     /// A coverage point whose positions have no mapping in `inputSourceMap` is
     /// not instrumented at all: it gets neither a `statementMap` / `fnMap` /
@@ -245,6 +268,16 @@ pub struct InstrumentOptions {
     /// Defaults to `'all'`.
     #[napi(ts_type = "CounterSet | `${CounterSet}`")]
     pub counters: Option<CounterSet>,
+    /// Where the code gets `statementMap`, `fnMap` and `branchMap`.
+    ///
+    /// - `'inline'`: the code has the full coverage map.
+    /// - `'external'`: the code has the counters only, in arrays whose index is
+    ///   the counter id. Keep `coverageMap` and `coverageHash` of the result. No
+    ///   Istanbul tool can read the runtime object without them.
+    ///
+    /// Defaults to `'inline'`.
+    #[napi(ts_type = "CoverageMapStorage | `${CoverageMapStorage}`")]
+    pub coverage_map_storage: Option<CoverageMapStorage>,
 }
 
 /// Options for `remapCoverageMap` and `remapCoverageMapWithLoader`.
@@ -285,6 +318,9 @@ pub struct InstrumentResult {
     /// Istanbul-compatible coverage map as a JSON string.
     /// Parse with `JSON.parse()` to get the coverage object.
     pub coverage_map: String,
+    /// The hash that the instrumented code stores as `hash` on the runtime
+    /// coverage object of the file. Compare the two to find stale counters.
+    pub coverage_hash: String,
     /// Output source map JSON string. Present only when the `sourceMap` option
     /// is `true`.
     pub source_map: Option<String>,
@@ -332,6 +368,7 @@ pub fn instrument(
 
     Ok(InstrumentResult {
         code: std::mem::take(&mut result.code),
+        coverage_hash: std::mem::take(&mut result.coverage_hash),
         source_map: result.source_map.take(),
         unhandled_pragmas,
         coverage_map: result.into_coverage_map_json(),
@@ -660,7 +697,8 @@ fn core_instrument_options_from(
         .with_typescript(typescript)
         .with_name_callback_arguments(options.name_callback_arguments.unwrap_or(false))
         .with_if_consequent_location(options.if_consequent_location.unwrap_or(false))
-        .with_counters(counters))
+        .with_counters(counters)
+        .with_coverage_map_storage(options.coverage_map_storage.map_or_default(Into::into)))
 }
 
 #[cfg(test)]
@@ -717,6 +755,7 @@ mod tests {
             name_callback_arguments: None,
             if_consequent_location: None,
             counters: None,
+            coverage_map_storage: None,
         }
     }
 

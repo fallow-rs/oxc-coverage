@@ -61,9 +61,11 @@ println!("{}", result.code);
 ```
 
 `result.coverage_map_json()` is the JSON text of the initial coverage map, in
-which each counter is zero. `result.coverage_hash` is the hash of this text. The
-setup of the instrumented code holds the same data. It passes the text to
-`JSON.parse`. When the program declares its own `JSON`, the setup normally holds
+which each counter is zero. `result.coverage_hash` is the hash of this text, and
+the setup of the instrumented code holds the same data. With
+[external coverage maps](#external-coverage-maps), the hash is different and the
+setup has the counters only. The setup passes the text to `JSON.parse`. When the
+program declares its own `JSON`, the setup normally holds
 an object literal. A file with an ignore-file comment has no setup.
 
 Existing coverage data parses back into the same model:
@@ -184,6 +186,48 @@ have no effect. `report_logic` is an error, because it needs branch counters.
 `CompatProfile::Istanbul` applies to the function entries.
 
 Pinned by `counter_set.rs`.
+
+### External coverage maps
+
+The coverage map is most of the size of the instrumented code.
+`with_coverage_map_storage(CoverageMapStorage::External)` keeps it out of the
+code. The setup then has the counters only, and the caller keeps the map of the
+result:
+
+```rust
+use oxc_coverage_instrument::{CoverageMapStorage, InstrumentOptions, instrument};
+
+let options =
+    InstrumentOptions::default().with_coverage_map_storage(CoverageMapStorage::External);
+let result = instrument("function f(a) { return a || 1; }", "f.js", &options).unwrap();
+
+assert!(!result.code.contains("fnMap"));
+assert!(result.coverage_map_json().contains("fnMap"));
+```
+
+```js
+globalThis.__coverage__["src/a.js"] = {
+  path: "src/a.js",
+  s: [1, 0],      // index = statement id
+  f: [4],         // index = function id
+  b: [[3, 1]],    // index = branch id
+  hash: "88c81dc1c3615a18",
+};
+```
+
+- An id without a counter has `0` in `s` and `f`, and `[]` in `b`.
+- `f` is always present. `s` and `b` are absent when the file has no such counter.
+- With `report_logic`, `bT` is an object with branch ids as keys.
+- `hash` is `result.coverage_hash`. The inline mode has another hash for the same
+  file, so the code of both modes can run in one page.
+
+The hash finds stale counters. It is not an identity: two files, or two versions
+of one file, can have equal hashes.
+
+No Istanbul tool can read this object without the map. Use the default,
+`CoverageMapStorage::Inline`, for such a tool.
+
+Pinned by `coverage_map_storage.rs`.
 
 ### Experimental AST API
 

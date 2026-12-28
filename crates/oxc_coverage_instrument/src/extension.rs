@@ -185,8 +185,8 @@ pub struct SetupSite<'s> {
     /// The path of the file in the coverage map. The runtime coverage object
     /// has this path as its key.
     pub path: &'s str,
-    /// The hash of the coverage map, which the runtime coverage object stores
-    /// as `hash`.
+    /// The hash that the runtime coverage object stores as `hash`. With
+    /// `CoverageMapStorage::External`, that object has no `fnMap`.
     pub coverage_hash: &'s str,
     /// The name of the coverage function, as in
     /// [`TransformSite::coverage_function`].
