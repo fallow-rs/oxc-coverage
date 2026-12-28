@@ -178,12 +178,20 @@ impl<'s> EagerGate<'s> {
     /// as in the function prune of the deferred path. A function whose
     /// remapped `decl` collides with an earlier one takes the id of that
     /// function, as in the decl-keyed fold of `merge_file_coverage`.
+    ///
+    /// A function whose `decl` and `loc` lead to different sources has no place
+    /// in a remapped map. It keeps its own id, so that it does not take the calls
+    /// of a function that has one.
     fn function(&mut self, candidate: &FunctionRecord, next_id: usize) -> Admission {
         let decl = self.lines.location(candidate.decl);
-        if !self.remapper.location_maps(&decl) || !self.maps(candidate.body) {
+        let body = self.lines.location(candidate.body);
+        if !self.remapper.location_maps(&decl) || !self.remapper.location_maps(&body) {
             return Admission::Skip;
         }
         let Some(key) = self.merge_key(&decl) else { return Admission::New };
+        if self.remapper.remap_location(&body).is_none_or(|(source, _)| source != key.source) {
+            return Admission::New;
+        }
         if let Some(&id) = self.function_ids.get(&key) {
             return Admission::Existing(id);
         }
