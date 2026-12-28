@@ -65,10 +65,10 @@
 //! instrumentation. The default, [`InputMapCoverage::Embed`], stores the input
 //! map on the coverage map for downstream composition.
 //!
-//! The resulting [`FileCoverage`] (and the `coverageData` literal baked into
-//! the coverage setup of the instrumented code, hence the runtime coverage
-//! variable) carries original-source positions, is re-keyed by the original source
-//! `path`, and has no `inputSourceMap` field. A subsequent [`remap_coverage`]
+//! The resulting [`FileCoverage`] carries original-source positions, is re-keyed
+//! by the original source `path`, and has no `inputSourceMap` field. The runtime
+//! coverage variable has the same data. With [`CoverageMapStorage::External`], it
+//! has the original `path` and the counters, and no positions. A subsequent [`remap_coverage`]
 //! / `remapCoverageMap` on the result is a no-op. This trades the
 //! per-collection remap round-trip (instrument, then walk every entry through
 //! its embedded map at report time) for a one-time composition at instrument
@@ -181,6 +181,34 @@
 //! [`InstrumentOptions::if_consequent_location`] describe branches, so they have
 //! no effect. [`InstrumentOptions::report_logic`] is an error.
 //!
+//! ### External coverage maps
+//!
+//! The coverage map is most of the size of the instrumented code. With
+//! [`CoverageMapStorage::External`] in
+//! [`InstrumentOptions::coverage_map_storage`], the code has the counters only.
+//! The result has the full map in [`InstrumentResult::coverage_map`], as before.
+//! Keep it, because no reporter can read the runtime object without it.
+//!
+//! ```js
+//! globalThis.__coverage__["src/a.js"] = {
+//!   path: "src/a.js",
+//!   s: [1, 0],
+//!   f: [4],
+//!   b: [[3, 1]],
+//!   hash: "88c81dc1c3615a18",
+//! };
+//! ```
+//!
+//! - The index in `s`, `f` and `b` is the counter id. Ids can have gaps. A gap
+//!   is `0` in `s` and `f`, and `[]` in `b`.
+//! - `f` is always present. `s` and `b` are absent without an entry.
+//! - `bT` is an object with branch ids as keys, as in an Istanbul map.
+//! - `hash` is [`InstrumentResult::coverage_hash`]. It is not the hash of the
+//!   inline mode, so the code of both modes can run in one page.
+//!
+//! The hash finds stale counters. It is not an identity: two files, or two
+//! versions of one file, can have equal hashes.
+//!
 //! ## References
 //!
 //! - <https://github.com/istanbuljs/istanbuljs/tree/istanbul-lib-instrument-v6.0.3/packages/istanbul-lib-instrument>
@@ -201,8 +229,8 @@ mod vite_code;
 pub use extension::{InstrumentExtension, SetupSite, TransformSite};
 pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
-    CompatProfile, CounterSet, InstrumentError, InstrumentOptions, InstrumentResult,
-    InstrumentSourceType, instrument,
+    CompatProfile, CounterSet, CoverageMapStorage, InstrumentError, InstrumentOptions,
+    InstrumentResult, InstrumentSourceType, instrument,
 };
 #[cfg(feature = "ast-api")]
 pub use instrument::{

@@ -85,6 +85,12 @@ declare namespace babelPluginOxcCoverage {
      */
     counters?: 'all';
     /**
+     * Where the code gets the coverage map. Only `'inline'` is accepted, because
+     * the report reads the map from the runtime coverage object. Another value
+     * throws `TypeError`.
+     */
+    coverageMapStorage?: 'inline';
+    /**
      * Only `'this'` is accepted. The coverage object is always on
      * `globalThis`.
      */

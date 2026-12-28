@@ -40,6 +40,12 @@ export interface OxcInstrumenterOptions {
    */
   counters?: 'all';
   /**
+   * Where the code gets the coverage map. Only `'inline'` is accepted, because
+   * the report reads the map from the runtime coverage object. Another value
+   * throws `TypeError`.
+   */
+  coverageMapStorage?: 'inline';
+  /**
    * Run the TypeScript-strip pass before instrumentation. When omitted
    * (default), the adapter auto-detects: it strips when the filename matches
    * `/\.([mc]ts|tsx?)$/i` AND no `inputSourceMap` was supplied (i.e., the

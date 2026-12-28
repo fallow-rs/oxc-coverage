@@ -306,6 +306,7 @@ test('invalid options throw a TypeError when Babel loads the plugin', () => {
     { onlyWithIstanbul: 'yes' },
     { coverageGlobalScope: 'window' },
     { counters: 'functions' },
+    { coverageMapStorage: 'external' },
   ]) {
     assert.throws(() => transform(SAMPLE, { plugins: [[oxcPlugin, options]] }), TypeError, JSON.stringify(options));
   }

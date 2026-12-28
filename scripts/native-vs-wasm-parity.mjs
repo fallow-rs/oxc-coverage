@@ -32,7 +32,11 @@ const fixturesDir = join(repoRoot, 'crates', 'oxc_coverage_instrument', 'tests',
 const isDumpMode = process.argv.includes('--dump');
 const wasmVariant = process.env.OXC_COVERAGE_WASM_VARIANT || 'wasm';
 
-const OPTION_SETS = [{ counters: 'functions' }];
+const OPTION_SETS = [
+  { counters: 'functions' },
+  { coverageMapStorage: 'external', reportLogic: true },
+  { counters: 'functions', coverageMapStorage: 'external' },
+];
 
 const listFixtures = () =>
   readdirSync(fixturesDir)

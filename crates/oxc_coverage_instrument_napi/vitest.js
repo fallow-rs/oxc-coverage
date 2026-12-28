@@ -90,12 +90,14 @@ function createOxcInstrumenter(options) {
       `oxc-coverage-instrument: createOxcInstrumenter({ compat }) must be 'istanbul' or undefined, got ${JSON.stringify(compat)}`,
     );
   }
-  // Vitest, vite-plugin-istanbul and karma-coverage report statements and
-  // branches too, so a run without these counters gives an empty report.
-  if (options.counters !== undefined && options.counters !== 'all') {
-    throw new TypeError(
-      `oxc-coverage-instrument: createOxcInstrumenter({ counters }) must be 'all' or undefined, got ${JSON.stringify(options.counters)}`,
-    );
+  // Vitest, vite-plugin-istanbul and karma-coverage read a full Istanbul map
+  // from the runtime coverage object, and they report statements and branches.
+  for (const [name, value] of [['counters', 'all'], ['coverageMapStorage', 'inline']]) {
+    if (options[name] !== undefined && options[name] !== value) {
+      throw new TypeError(
+        `oxc-coverage-instrument: createOxcInstrumenter({ ${name} }) must be '${value}' or undefined, got ${JSON.stringify(options[name])}`,
+      );
+    }
   }
   const coverageVariable = options.coverageVariable || '__coverage__';
   const ignoreClassMethods = options.ignoreClassMethods || [];

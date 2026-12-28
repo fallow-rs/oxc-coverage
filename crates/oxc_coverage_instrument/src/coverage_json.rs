@@ -78,6 +78,71 @@ pub fn coverage_json(coverage: &FileCoverage) -> String {
     String::from_utf8(out).expect("JSON text of strings and numbers is UTF-8")
 }
 
+/// Serialize the counters of `coverage` for `CoverageMapStorage::External`:
+/// `{"path":"a.js","s":[0],"f":[0],"b":[[0,0]],"bT":{"0":[0,0]}}`.
+///
+/// The index in an array is the counter id. An id without an entry has the count
+/// `0`, or `[]` in `b`. An array without an entry is absent, but `f` is always
+/// present, so a reader finds each file by the same test.
+pub fn external_counters_json(coverage: &FileCoverage) -> String {
+    let FileCoverage {
+        path,
+        statement_map: _,
+        fn_map: _,
+        branch_map: _,
+        s,
+        f,
+        b,
+        b_t,
+        input_source_map: _,
+    } = coverage;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"{\"path\":");
+    string(&mut out, path);
+    let hits = |out: &mut Vec<u8>, count: Option<&u32>| number(out, count.copied().unwrap_or(0));
+    if !s.is_empty() {
+        out.extend_from_slice(b",\"s\":");
+        array_by_id(&mut out, s, hits);
+    }
+    out.extend_from_slice(b",\"f\":");
+    array_by_id(&mut out, f, hits);
+    if !b.is_empty() {
+        out.extend_from_slice(b",\"b\":");
+        array_by_id(&mut out, b, |out, arms| counts(out, arms.map_or(&[], Vec::as_slice)));
+    }
+    if let Some(b_t) = b_t {
+        out.extend_from_slice(b",\"bT\":");
+        map(&mut out, b_t, |out, arms| counts(out, arms));
+    }
+    out.push(b'}');
+    String::from_utf8(out).expect("JSON text of strings and numbers is UTF-8")
+}
+
+/// Write an array with one element for each id from 0 to the highest id of
+/// `entries`. `value` gets `None` for an id without an entry.
+fn array_by_id<T>(
+    out: &mut Vec<u8>,
+    entries: &BTreeMap<String, T>,
+    value: impl Fn(&mut Vec<u8>, Option<&T>),
+) {
+    let mut slots: Vec<Option<&T>> = Vec::with_capacity(entries.len());
+    for (key, entry) in entries {
+        let id: usize = key.parse().expect("the instrumenter keys each entry by its counter id");
+        if id >= slots.len() {
+            slots.resize_with(id.saturating_add(1), || None);
+        }
+        slots[id] = Some(entry);
+    }
+    out.push(b'[');
+    for (index, slot) in slots.into_iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        value(out, slot);
+    }
+    out.push(b']');
+}
+
 fn map<T>(out: &mut Vec<u8>, entries: &BTreeMap<String, T>, value: impl Fn(&mut Vec<u8>, &T)) {
     out.push(b'{');
     for (index, (key, entry)) in entries.iter().enumerate() {

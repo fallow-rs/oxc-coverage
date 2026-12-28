@@ -18,6 +18,7 @@ const EXPORTS = [
   'CoverageCollector',
   'CompatProfile',
   'CounterSet',
+  'CoverageMapStorage',
   'createReport',
   'instrument',
   'InstrumentSourceType',
