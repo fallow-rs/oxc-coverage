@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798472669595,
+  "lastUpdate": 1798473315224,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "1999822175d5cc2fd43833f7ea1e3c7ed473217d",
-          "message": "chore(deps): bump oxc to 0.155 (#304)\n\nOxc 0.155 stores string literal values as JSStr, which has no Display. Names from string keys, computed members and template quasis now use JSStr::display, which writes a lone surrogate as \\uXXXX.\n\nSigned-off-by: Bart Waardenburg <bart@waardenburg.dev>",
-          "timestamp": "2026-10-23T08:44:21+02:00",
-          "tree_id": "0571f03d52f3afe22ecea3a039f4bf57661ba9fc",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/1999822175d5cc2fd43833f7ea1e3c7ed473217d"
-        },
-        "date": 1792737976303,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 103358256,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3394,6 +3365,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
             "value": 53492672,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6c9b6a7c30db1970128a643d896b4fe635eb58cc",
+          "message": "fix(instrument): keep each counter in a composed coverage map (#502)\n\n* fix(instrument): keep each counter in a composed coverage map\n\nAn input source map can lead the declaration and the body of a function to\ntwo different sources. The composition dropped such a function from the\ncoverage map, but the code still counted its calls, so the runtime count was\n`NaN`.\n\nThe instrumenter now embeds the input map when the composed map loses a\ncounter. The documentation already gave this rule for an input map that does\nnot lead to exactly one source.\n\n* fix(instrument): keep a split function apart from a valid one\n\nThe composition folds functions whose declarations lead to one position. A\nfunction whose body leads to another source took part in this fold, so it\ncould take the calls of a function that has a place in the original source.\nSuch a function now keeps its own counter.",
+          "timestamp": "2026-12-28T16:53:04+01:00",
+          "tree_id": "0a4a40460cfca96825454c8ae4ef0c449f00737d",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/6c9b6a7c30db1970128a643d896b4fe635eb58cc"
+        },
+        "date": 1798473314642,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125210552,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53542728,
             "unit": "bytes"
           }
         ]
