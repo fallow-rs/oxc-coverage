@@ -225,9 +225,39 @@ The hash finds stale counters. It is not an identity: two files, or two versions
 of one file, can have equal hashes.
 
 No Istanbul tool can read this object without the map. Use the default,
-`CoverageMapStorage::Inline`, for such a tool.
+`CoverageMapStorage::Inline`, for such a tool, or apply the counters to the map.
 
 Pinned by `coverage_map_storage.rs`.
+
+### Apply external counters
+
+`apply_external_counters` sets the counts of a runtime object on the map of the
+same instrumentation run. The result is a usual Istanbul `FileCoverage`:
+
+```rust
+use oxc_coverage_instrument::{
+    CoverageMapStorage, ExternalCounters, InstrumentOptions, apply_external_counters, instrument,
+};
+
+let options =
+    InstrumentOptions::default().with_coverage_map_storage(CoverageMapStorage::External);
+let result = instrument("function f() {}", "f.js", &options).unwrap();
+// The JSON text of `__coverage__["f.js"]`, from the runtime.
+let runtime = format!(r#"{{"path":"f.js","f":[4],"hash":"{}"}}"#, result.coverage_hash);
+
+let counters: ExternalCounters = serde_json::from_str(&runtime).unwrap();
+let mut map = result.coverage_map;
+apply_external_counters(&mut map, &result.coverage_hash, &counters).unwrap();
+assert_eq!(map.f["0"], 4);
+```
+
+- Another hash, another path, a wrong number of counters, and a wrong number of
+  branch arms are errors. An error leaves the map as it is.
+- The counts replace those of the map. For two runtime objects of one file, apply
+  each one to its own copy of the map, then merge the copies.
+- `null` is `0`, and a count above `u32::MAX` becomes `u32::MAX`.
+
+Pinned by `external_counters.rs`.
 
 ### Experimental AST API
 

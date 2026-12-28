@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 // generated `index.js`. scripts/browser-loader.test.mjs compares the two.
 const EXPORTS = [
   '__napiBindingTarget',
+  'applyCounters',
   'CoverageCollector',
   'CompatProfile',
   'CounterSet',

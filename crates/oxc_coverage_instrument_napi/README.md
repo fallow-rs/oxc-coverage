@@ -485,9 +485,53 @@ in `s` and `f`, and `[]` in `b`. `f` is always present. `s` and `b` are absent w
 the file has no such counter. With `reportLogic: true`, `bT` is an object with
 branch ids as keys.
 
-Set `counters: 'functions'` too for the smallest code. The Vitest, Karma, and
-Babel integrations read the map from the runtime object, so they accept only
-`'inline'`.
+The Vitest, Karma, and Babel integrations read the map from the runtime object,
+so they accept only `'inline'`.
+
+### Production coverage
+
+Use both options to find the functions that run in production. The page then
+downloads function counters and no map:
+
+1. In the build, instrument each module and keep its map and its hash. Do not
+   publish them with the page.
+
+   ```js
+   const result = instrument(source, 'src/a.js', {
+     counters: 'functions',
+     coverageMapStorage: 'external',
+   });
+   const entry = { coverageMap: result.coverageMap, coverageHash: result.coverageHash };
+   ```
+
+2. In the page, send the entries of `globalThis.__coverage__` to your server.
+   Send the version of the build with them.
+3. On the server, find the entry of that build and that path. Then apply the
+   counters:
+
+   ```js
+   import { applyCounters } from 'oxc-coverage-instrument';
+
+   const fileCoverage = JSON.parse(
+     applyCounters(entry.coverageMap, entry.coverageHash, JSON.stringify(counters)),
+   );
+   ```
+
+`fileCoverage` is a usual Istanbul `FileCoverage`. `applyCounters` throws an error
+when the hash, the path, or the number of counters does not agree with the map.
+Each call replaces the counts of the map. To add the counts of many pages,
+merge their results. `mergeCoverageMaps` reads objects with the path as the key:
+
+```js
+import { mergeCoverageMaps } from 'oxc-coverage-instrument';
+
+const total = JSON.parse(
+  mergeCoverageMaps(fileCoverages.map((file) => JSON.stringify({ [file.path]: file }))),
+);
+```
+
+The hash finds counters of another build, but it does not identify a file. Find
+the entry by build and path, not by hash.
 
 ### Remapping coverage
 

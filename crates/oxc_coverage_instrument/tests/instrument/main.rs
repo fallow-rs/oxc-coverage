@@ -15,6 +15,7 @@ mod counter_set;
 mod coverage_map_storage;
 #[cfg(feature = "ast-api")]
 mod extension;
+mod external_counters;
 mod fixture_validation;
 mod function_names;
 mod global_shadow;

@@ -375,6 +375,43 @@ pub fn instrument(
     })
 }
 
+/// Set the counts of a runtime coverage object on the coverage map of the same
+/// `instrument` call.
+///
+/// `coverage_map` and `coverage_hash` are `coverageMap` and `coverageHash` of the
+/// result. `counters` is the JSON text of the object that the code of
+/// `coverageMapStorage: 'external'` keeps in `__coverage__[path]`. The return
+/// value is the JSON text of one Istanbul `FileCoverage`.
+///
+/// The counts replace those of `coverage_map`. For two runtime objects of one
+/// file, call this function for each object, then merge the results with
+/// `mergeCoverageMaps`. That function reads objects of the form
+/// `{ [path]: fileCoverage }`.
+///
+/// A count above `4294967295` becomes `4294967295`.
+///
+/// # Errors
+///
+/// Returns an error if:
+///   * `coverage_map` is not an Istanbul `FileCoverage`
+///   * `counters` is not a runtime object of the external mode
+///   * the `hash` or the `path` of `counters` belongs to another map
+///   * the number of counters or of branch arms differs from the map
+#[napi]
+pub fn apply_counters(
+    coverage_map: String,
+    coverage_hash: String,
+    counters: String,
+) -> napi::Result<String> {
+    let mut map = oxc_coverage_instrument::FileCoverage::from_json(&coverage_map)
+        .map_err(|error| invalid_argument("coverage map", error))?;
+    let counters: oxc_coverage_instrument::ExternalCounters =
+        serde_json::from_str(&counters).map_err(|error| invalid_argument("counters", error))?;
+    oxc_coverage_instrument::apply_external_counters(&mut map, &coverage_hash, &counters)
+        .map_err(|error| invalid_argument("counters", error))?;
+    serde_json::to_string(&map).map_err(generic_failure)
+}
+
 /// Remap a `coverage-final.json`-shaped JSON string through each entry's
 /// embedded `inputSourceMap`.
 ///
@@ -569,6 +606,10 @@ pub fn v8_to_istanbul_with_loader(
 
 fn generic_failure<E: fmt::Display>(err: E) -> napi::Error {
     napi::Error::new(napi::Status::GenericFailure, err.to_string())
+}
+
+fn invalid_argument<E: fmt::Display>(argument: &str, err: E) -> napi::Error {
+    napi::Error::new(napi::Status::InvalidArg, format!("invalid {argument}: {err}"))
 }
 
 fn parse_v8_functions(

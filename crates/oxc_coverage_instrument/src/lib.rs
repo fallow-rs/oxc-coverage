@@ -188,6 +188,7 @@
 //! [`InstrumentOptions::coverage_map_storage`], the code has the counters only.
 //! The result has the full map in [`InstrumentResult::coverage_map`], as before.
 //! Keep it, because no reporter can read the runtime object without it.
+//! [`apply_external_counters`] sets the counts of a runtime object on that map.
 //!
 //! ```js
 //! globalThis.__coverage__["src/a.js"] = {
@@ -217,6 +218,7 @@ mod adapter;
 mod coverage_builder;
 mod coverage_json;
 mod extension;
+mod external_counters;
 mod input_source_map;
 mod instrument;
 mod source_text;
@@ -227,6 +229,7 @@ mod vite_code;
 
 #[cfg(feature = "ast-api")]
 pub use extension::{InstrumentExtension, SetupSite, TransformSite};
+pub use external_counters::{ExternalCounters, ExternalCountersError, apply_external_counters};
 pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
     CompatProfile, CounterSet, CoverageMapStorage, InstrumentError, InstrumentOptions,
@@ -241,8 +244,9 @@ pub use oxc_coverage_source_maps::{
     remap_coverage_map, remap_coverage_to_map,
 };
 pub use oxc_coverage_types::{
-    BranchEntry, CoverageMapValidationError, FileCoverage, FnEntry, Location, Position,
-    UnhandledPragma, parse_coverage_map, parse_coverage_map_validated,
+    BranchEntry, CoverageMapValidationError, FileCoverage, FnEntry, HitCount, HitCountError,
+    HitCounts, Location, Position, UnhandledPragma, parse_coverage_map,
+    parse_coverage_map_validated,
 };
 #[cfg(feature = "typescript")]
 pub use typescript::{DecoratorMode, TypeScriptOptions};

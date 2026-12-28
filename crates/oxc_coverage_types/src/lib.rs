@@ -17,7 +17,9 @@ use serde::{
     ser::SerializeStruct,
 };
 
+mod hit_counts;
 mod merge;
+pub use hit_counts::{HitCount, HitCountError, HitCounts};
 pub use merge::{
     LINE_END_MARK, MergeableCoverageMap, UnknownColumns, merge_coverage_map, merge_file_coverage,
     rename_conflicting_functions,
