@@ -209,6 +209,25 @@ fn generated_names_avoid_the_names_of_the_program() {
 }
 
 #[test]
+fn a_program_that_uses_the_name_of_the_helper_keeps_its_callback_names() {
+    let allocator = Allocator::default();
+    let bindings = CoverageBindings::unchecked("host.js");
+    let helper = format!("{}_oc", bindings.coverage_function());
+    // The first statement declares the helper before the traverse visits the
+    // second one.
+    let source = allocator.alloc_str(&format!("a?.b; {helper}(() => 1);"));
+    let mut parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
+    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    let (pragmas, _) = PragmaMap::from_program(&parsed.program, source, false);
+    let options = TransformOptions::default()
+        .with_name_callback_arguments(true)
+        .with_track_optional_chain(true);
+    let input = TransformInput::new(pragmas, &bindings).with_options(options);
+    let output = instrument_counters(&allocator, &mut parsed.program, scoping, input, ());
+    assert_eq!(output.metadata.functions[0].name, helper);
+}
+
+#[test]
 fn coverage_json_survives_the_template_literal() {
     let json = r#"{"path":"C:\\src\\a`b.js","name":"${x}\r\n</script>"}"#;
     let allocator = Allocator::default();

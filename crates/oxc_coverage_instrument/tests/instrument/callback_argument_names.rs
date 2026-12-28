@@ -147,3 +147,39 @@ fn iife_with_parenthesized_callee_stays_anonymous() {
     assert_eq!(got.len(), 1);
     assert!(got[0].starts_with("(anonymous_"), "IIFE must stay anonymous, got {}", got[0]);
 }
+
+/// The names with each branch option of the default profile off and on. A name
+/// must not depend on a branch option.
+fn names_by_branch_option(source: &str) -> [Vec<String>; 3] {
+    let named = InstrumentOptions::default().with_name_callback_arguments(true);
+    [
+        named.clone().with_track_optional_chain(false),
+        named.clone().with_track_optional_chain(true),
+        named.with_report_logic(true),
+    ]
+    .map(|options| {
+        let result = instrument(source, "t.js", &options).unwrap();
+        result.coverage_map.fn_map.values().map(|entry| entry.name.clone()).collect()
+    })
+}
+
+#[test]
+fn branch_helpers_do_not_change_the_callback_name() {
+    // The optional-chain helper wraps the callee of `foo?.()`, and the
+    // truthy-value helper wraps each operand of a logical expression.
+    for (source, expected) in [
+        ("foo?.(() => 1);", "foo"),
+        ("(foo)?.(function () {});", "foo"),
+        ("a?.b(() => 1);", "b"),
+        ("a?.b?.(() => 1);", "b"),
+        ("foo(1)?.(() => 1);", "(anonymous_0)"),
+        ("(() => 1)?.();", "(anonymous_0)"),
+        ("(function () {})?.name;", "(anonymous_0)"),
+        ("foo(a || (() => 1));", "(anonymous_0)"),
+        ("foo(a || bar(() => 1));", "bar"),
+    ] {
+        for names in names_by_branch_option(source) {
+            assert_eq!(names, vec![expected], "{source}");
+        }
+    }
+}
