@@ -15,12 +15,16 @@ use oxc_traverse::TraverseCtx;
 
 use crate::coverage_builder::{build_file_coverage, keyed_by_id};
 use crate::extension::InstrumentExtension;
+use crate::instrument::CounterSet;
 use crate::source_text::LineIndex;
 
-/// The hooks of this crate: the eager gate, which owns each admission
-/// decision, and the extension of the caller, which gets the function bodies.
-/// The compiler builds the transform one time for each extension type.
+/// The hooks of this crate: the counter set and the eager gate, which own each
+/// admission decision, and the extension of the caller, which gets the function
+/// bodies. The compiler builds the transform one time for each extension type.
 pub struct SatelliteHooks<'s, E> {
+    /// The counters of the run. A statement or a branch outside the set gets no
+    /// record and no counter.
+    pub counters: CounterSet,
     /// Present when the input source map is composed during instrumentation.
     pub eager: Option<EagerGate<'s>>,
     /// The extension of the run. `()` when there is none.
@@ -30,6 +34,9 @@ pub struct SatelliteHooks<'s, E> {
 impl<'a, E: InstrumentExtension<'a>> TransformHooks<'a> for SatelliteHooks<'_, E> {
     #[inline]
     fn statement(&mut self, span: Span, next_id: usize) -> Admission {
+        if self.counters == CounterSet::Functions {
+            return Admission::Skip;
+        }
         match &mut self.eager {
             Some(eager) => eager.statement(span, next_id),
             None => Admission::New,
@@ -51,12 +58,12 @@ impl<'a, E: InstrumentExtension<'a>> TransformHooks<'a> for SatelliteHooks<'_, E
 
     #[inline]
     fn gates_branches(&self) -> bool {
-        self.eager.is_some()
+        self.counters == CounterSet::Functions || self.eager.is_some()
     }
 
     #[inline]
     fn admits_branch_span(&self, span: Span) -> bool {
-        self.eager.as_ref().is_none_or(|eager| eager.maps(span))
+        self.counters == CounterSet::All && self.eager.as_ref().is_none_or(|eager| eager.maps(span))
     }
 
     #[inline]

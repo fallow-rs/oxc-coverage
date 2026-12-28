@@ -90,6 +90,13 @@ function createOxcInstrumenter(options) {
       `oxc-coverage-instrument: createOxcInstrumenter({ compat }) must be 'istanbul' or undefined, got ${JSON.stringify(compat)}`,
     );
   }
+  // Vitest, vite-plugin-istanbul and karma-coverage report statements and
+  // branches too, so a run without these counters gives an empty report.
+  if (options.counters !== undefined && options.counters !== 'all') {
+    throw new TypeError(
+      `oxc-coverage-instrument: createOxcInstrumenter({ counters }) must be 'all' or undefined, got ${JSON.stringify(options.counters)}`,
+    );
+  }
   const coverageVariable = options.coverageVariable || '__coverage__';
   const ignoreClassMethods = options.ignoreClassMethods || [];
   const reportLogic = options.reportLogic || false;

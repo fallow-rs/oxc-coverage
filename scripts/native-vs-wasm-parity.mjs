@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Parity check between the native and currently-built WASM napi binding. It
-// compares the JSON text of the parsed coverage maps.
+// compares the JSON text of the parsed coverage maps, and the full result of
+// `instrument` for each option set in `OPTION_SETS`.
 //
 // Runs on every PR so drift between the two backends (e.g. a
 // `cfg(target_arch = "wasm32")` branch that silently changes output shape)
@@ -8,7 +9,7 @@
 //
 // Modes:
 //   --dump        : instrument every `.js` conformance fixture, print a single JSON
-//                   object `{ fixturePath: coverageMap }` to stdout. The mode
+//                   object `{ fixturePath: { coverageMap, results } }` to stdout. The mode
 //                   of the loaded binding is determined by whether the
 //                   NAPI_RS_FORCE_WASI env var is set in the parent.
 //   (no argument) : spawn this script twice (once forcing the wasi binding,
@@ -31,6 +32,8 @@ const fixturesDir = join(repoRoot, 'crates', 'oxc_coverage_instrument', 'tests',
 const isDumpMode = process.argv.includes('--dump');
 const wasmVariant = process.env.OXC_COVERAGE_WASM_VARIANT || 'wasm';
 
+const OPTION_SETS = [{ counters: 'functions' }];
+
 const listFixtures = () =>
   readdirSync(fixturesDir)
     .filter((name) => name.endsWith('.js'))
@@ -40,13 +43,17 @@ const dump = async () => {
   const { createOxcInstrumenter } = await import(
     '../crates/oxc_coverage_instrument_napi/vitest.js'
   );
+  const { instrument } = await import('../crates/oxc_coverage_instrument_napi/index.js');
   const instrumenter = createOxcInstrumenter({ coverageVariable: '__coverage__' });
   const out = {};
   for (const fixture of listFixtures()) {
     const path = join(fixturesDir, fixture);
     const source = readFileSync(path, 'utf8');
     instrumenter.instrumentSync(source, path);
-    out[fixture] = instrumenter.lastFileCoverage();
+    out[fixture] = {
+      coverageMap: instrumenter.lastFileCoverage(),
+      results: OPTION_SETS.map((options) => instrument(source, path, options)),
+    };
   }
   process.stdout.write(JSON.stringify(out));
 };
@@ -99,7 +106,7 @@ const diff = () => {
     process.exit(1);
   }
 
-  console.log(`native vs ${wasmVariant} parity OK: ${fixtures.size} fixtures with equal coverage maps across both bindings`);
+  console.log(`native vs ${wasmVariant} parity OK: ${fixtures.size} fixtures with equal output across both bindings`);
 };
 
 if (isDumpMode) {

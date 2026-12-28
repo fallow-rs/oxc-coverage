@@ -70,6 +70,18 @@ pub enum CompatProfile {
     Istanbul,
 }
 
+/// The counters that the instrumenter adds to the code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CounterSet {
+    /// Statement, function and branch counters.
+    #[default]
+    All,
+    /// Function counters only. `statementMap`, `branchMap`, `s` and `b` of the
+    /// coverage map are empty.
+    Functions,
+}
+
 /// Options for the `instrument` function.
 ///
 /// Start from [`InstrumentOptions::default`] and chain the `with_*` methods,
@@ -151,6 +163,14 @@ pub struct InstrumentOptions {
     /// The strict Istanbul profile ignores this option. Defaults to `false`,
     /// which keeps the `istanbul-lib-instrument` shape.
     pub if_consequent_location: bool,
+    /// The counters to add. [`CounterSet::Functions`] adds function counters
+    /// only.
+    ///
+    /// See [Function counters only](crate#function-counters-only) for the
+    /// coverage map and for the options that have no effect.
+    ///
+    /// Defaults to [`CounterSet::All`].
+    pub counters: CounterSet,
 }
 
 impl Default for InstrumentOptions {
@@ -168,6 +188,7 @@ impl Default for InstrumentOptions {
             typescript: None,
             name_callback_arguments: false,
             if_consequent_location: false,
+            counters: CounterSet::All,
         }
     }
 }
@@ -262,6 +283,13 @@ impl InstrumentOptions {
     #[must_use]
     pub fn with_if_consequent_location(mut self, if_consequent_location: bool) -> Self {
         self.if_consequent_location = if_consequent_location;
+        self
+    }
+
+    /// Set [`InstrumentOptions::counters`].
+    #[must_use]
+    pub const fn with_counters(mut self, counters: CounterSet) -> Self {
+        self.counters = counters;
         self
     }
 }
@@ -465,6 +493,9 @@ fn may_need_template_escape(coverage: &FileCoverage) -> bool {
 /// - [`InstrumentError::InvalidCoverageVariable`] if
 ///   [`InstrumentOptions::coverage_variable`] is not a safe standalone
 ///   JavaScript identifier
+/// - [`InstrumentError::IncompatibleOptions`] if [`InstrumentOptions::counters`]
+///   is [`CounterSet::Functions`] and [`InstrumentOptions::report_logic`] is
+///   true
 /// - [`InstrumentError::ParseError`] if `source` cannot be parsed
 /// - [`InstrumentError::TransformError`] (`typescript` feature) if
 ///   `InstrumentOptions::typescript` is set and the strip pass reports an
@@ -536,7 +567,7 @@ pub fn instrument_with<'a, E: InstrumentExtension<'a>>(
     options: &InstrumentOptions,
     extension: E,
 ) -> Result<InstrumentResult, InstrumentError> {
-    validate_coverage_variable(options)?;
+    validate_options(options)?;
     let mut parsed = parse_program(allocator, source, filename, options.source_type)?;
     let prepared_input_source_map = prepare_input_source_map(options);
 
@@ -685,7 +716,7 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
         mut extension,
         host_owns_scoping,
     } = input;
-    validate_coverage_variable(options)?;
+    validate_options(options)?;
     if pragmas.ignore_file {
         // This return skips the traverse, and the traverse is what turns a
         // wrapped concise arrow body back into a `return`. Any caller that
@@ -725,6 +756,7 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
     let eager_remapper =
         prepared_input_source_map.filter(|_| composed_range_ends(options).is_some());
     let hooks = SatelliteHooks {
+        counters: options.counters,
         eager: eager_remapper.map(|remapper| EagerGate::new(remapper, &lines)),
         extension,
     };
@@ -797,13 +829,18 @@ fn instrument_program_with_pragmas<'arena, E: InstrumentExtension<'arena>>(
 /// The transform semantics that `options` select for instrumentation.
 fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
     let istanbul_compat = options.compat == Some(CompatProfile::Istanbul);
+    // The kernel adds a branch helper for its option, not for an admitted
+    // branch, so a run without branch counters turns these options off.
+    let tracks_branches = options.counters == CounterSet::All;
     // `record_private_methods` stays off, because Istanbul gives a private
     // method no fnMap entry. `record_arm_bodies` stays off, because only the
     // V8 path reads the arm bodies.
     kernel::TransformOptions::default()
-        .with_report_logic(options.report_logic)
-        .with_track_optional_chain(options.track_optional_chain && !istanbul_compat)
-        .with_track_logical_assignment(!istanbul_compat)
+        .with_report_logic(options.report_logic && tracks_branches)
+        .with_track_optional_chain(
+            options.track_optional_chain && tracks_branches && !istanbul_compat,
+        )
+        .with_track_logical_assignment(tracks_branches && !istanbul_compat)
         .with_istanbul_compat(istanbul_compat)
         .with_ignore_class_methods(options.ignore_class_methods.clone())
         .with_name_callback_arguments(options.name_callback_arguments)
@@ -828,6 +865,9 @@ fn kernel_options(options: &InstrumentOptions) -> kernel::TransformOptions {
 ///
 /// - [`InstrumentError::InvalidCoverageVariable`] when the configured
 ///   coverage variable is not a safe standalone JavaScript identifier
+/// - [`InstrumentError::IncompatibleOptions`] when
+///   [`InstrumentOptions::counters`] is [`CounterSet::Functions`] and
+///   [`InstrumentOptions::report_logic`] is true
 ///
 /// # Example
 ///
@@ -918,11 +958,17 @@ pub fn instrument_program_with<'arena, E: InstrumentExtension<'arena>>(
     })
 }
 
-fn validate_coverage_variable(options: &InstrumentOptions) -> Result<(), InstrumentError> {
-    if is_safe_coverage_variable(&options.coverage_variable) {
-        return Ok(());
+fn validate_options(options: &InstrumentOptions) -> Result<(), InstrumentError> {
+    if !is_safe_coverage_variable(&options.coverage_variable) {
+        return Err(InstrumentError::InvalidCoverageVariable(options.coverage_variable.clone()));
     }
-    Err(InstrumentError::InvalidCoverageVariable(options.coverage_variable.clone()))
+    if options.counters == CounterSet::Functions && options.report_logic {
+        return Err(InstrumentError::IncompatibleOptions(
+            "logic tracking needs the branch counters, and the counter set has function counters only"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// The scopes, symbols and references of `program`.
@@ -1136,7 +1182,7 @@ pub fn collect_for_v8_to_istanbul(
         // between, so no arrow body is wrapped ahead of the traverse.
         TransformInput::new(pragmas, &bindings).with_options(transform_options),
         // V8-collect composes no input source map and emits no code.
-        SatelliteHooks { eager: None, extension: () },
+        SatelliteHooks { counters: CounterSet::All, eager: None, extension: () },
     );
 
     // A branch with no arm gets no entry in the coverage map, but keeps its
@@ -1313,6 +1359,8 @@ pub enum InstrumentError {
     PreambleError(String),
     /// The coverage variable is not a standalone safe JavaScript identifier.
     InvalidCoverageVariable(String),
+    /// Two options cannot apply to one run. The text names the conflict.
+    IncompatibleOptions(String),
     /// The TypeScript strip pass produced diagnostics. Only emitted when
     /// `InstrumentOptions::typescript` is set, which needs the `typescript`
     /// feature. The variant is in every build. The vector
@@ -1329,6 +1377,7 @@ impl std::fmt::Display for InstrumentError {
             #[expect(deprecated, reason = "the variant stays printable until it is removed")]
             Self::PreambleError(msg) => write!(f, "coverage preamble error: {msg}"),
             Self::TransformError(msgs) => write!(f, "transform error: {}", msgs.join("; ")),
+            Self::IncompatibleOptions(msg) => write!(f, "incompatible options: {msg}"),
             Self::InvalidCoverageVariable(name) => {
                 write!(
                     f,

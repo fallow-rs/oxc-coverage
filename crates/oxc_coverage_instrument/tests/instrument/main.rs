@@ -11,6 +11,7 @@ mod compat_profile;
 mod concise_arrow;
 mod conformance;
 mod conformance_suite;
+mod counter_set;
 #[cfg(feature = "ast-api")]
 mod extension;
 mod fixture_validation;

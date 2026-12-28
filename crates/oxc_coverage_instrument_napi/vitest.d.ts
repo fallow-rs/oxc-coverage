@@ -35,6 +35,11 @@ export interface OxcInstrumenterOptions {
    */
   ifConsequentLocation?: boolean;
   /**
+   * The counters to add. Only `'all'` is accepted, because the report has
+   * statements and branches too. Another value throws `TypeError`.
+   */
+  counters?: 'all';
+  /**
    * Run the TypeScript-strip pass before instrumentation. When omitted
    * (default), the adapter auto-detects: it strips when the filename matches
    * `/\.([mc]ts|tsx?)$/i` AND no `inputSourceMap` was supplied (i.e., the

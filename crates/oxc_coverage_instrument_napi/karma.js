@@ -45,6 +45,8 @@ const FORWARDED_OPTIONS = [
   'experimentalDecorators',
   'emitDecoratorMetadata',
   'strictNullChecks',
+  // `createOxcInstrumenter` rejects each value other than the default.
+  'counters',
 ];
 
 const pickForwardedOptions = (options) => {
