@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798473315224,
+  "lastUpdate": 1798473794641,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "14e67fa18b470ad8c8a0eab1910e2a9d5dcb5ff1",
-          "message": "fix(v8): record private class methods in the V8 fnMap (#305)\n\nThe V8 collect path now gives each private class method its own FnEntry (#name, get #a, set #a) with the key span as decl and the body as loc. Ordinary Istanbul-compatible instrumentation output does not change. On the V8 path, function ids after a private method shift by one.\n\nFixes #303",
-          "timestamp": "2026-10-23T14:02:19+02:00",
-          "tree_id": "1954e4c8c80ee1ad4a472a2d624a09e57e9bcc8f",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/14e67fa18b470ad8c8a0eab1910e2a9d5dcb5ff1"
-        },
-        "date": 1792757058151,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 103358496,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3399,6 +3370,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
             "value": 53542728,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4bd993bdd288ee35521b6449ea4521deb7a2f583",
+          "message": "feat(instrument): add a function-only counter set (#503)\n\n`CounterSet::Functions` (npm: `counters: 'functions'`) adds a counter to each\nfunction of `fnMap` and no statement or branch counter. Code that runs in\nproduction is then smaller, and function coverage stays complete.\n\n`fnMap` and the function ids are equal to those of the default. The default\noutput does not change. `report_logic` with this set is an error, because it\nneeds branch counters. The Vitest, Karma and Babel integrations accept only\nthe default, because their reports have statements and branches.",
+          "timestamp": "2026-12-28T17:00:47+01:00",
+          "tree_id": "2a8033617f51a20ca733042baeeab4cacd1e3d37",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/4bd993bdd288ee35521b6449ea4521deb7a2f583"
+        },
+        "date": 1798473793515,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125217200,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53551864,
             "unit": "bytes"
           }
         ]
