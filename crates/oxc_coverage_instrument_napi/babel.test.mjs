@@ -305,6 +305,7 @@ test('invalid options throw a TypeError when Babel loads the plugin', () => {
     { onCover: 'x' },
     { onlyWithIstanbul: 'yes' },
     { coverageGlobalScope: 'window' },
+    { counters: 'functions' },
   ]) {
     assert.throws(() => transform(SAMPLE, { plugins: [[oxcPlugin, options]] }), TypeError, JSON.stringify(options));
   }
@@ -320,6 +321,10 @@ test('NYC_CONFIG is read when the Babel config sets no options', () => {
     // A new options object, so that Babel does not reuse the cached plugin.
     const second = transform(SAMPLE, { plugins: [[oxcPlugin, {}]] });
     assert.match(second.code, /cov_/);
+    // An option of this plugin only does not turn NYC_CONFIG off.
+    process.env.NYC_CONFIG = JSON.stringify({ cwd: project, exclude: ['src/**'] });
+    const third = transform(SAMPLE, { plugins: [[oxcPlugin, { counters: 'all' }]] });
+    assert.doesNotMatch(third.code, /cov_/);
   } finally {
     if (previous === undefined) delete process.env.NYC_CONFIG;
     else process.env.NYC_CONFIG = previous;

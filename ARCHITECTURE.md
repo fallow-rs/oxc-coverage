@@ -68,12 +68,13 @@ original position in its source map.
 | Scopes, symbols, references of generated code | yes | no |
 | Source maps: output map, input-map composition | no | yes |
 | Eager input-map gate (`InputMapCoverage::Compose`) | hook calls only | hook implementation |
+| Counter set (`CounterSet`) | hook calls only | hook implementation |
 | Extension API (`InstrumentExtension`) | hook calls only | yes |
 | V8-to-Istanbul conversion | records only | yes |
 
 The kernel is generic over a `TransformHooks` type. With `()`, the compiler
-removes each hook call. The adapter passes one hooks type that holds the eager
-input-map gate and the extension of the run. The adapter is generic over the
+removes each hook call. The adapter passes one hooks type that holds the counter
+set, the eager input-map gate, and the extension of the run. The adapter is generic over the
 extension, and `()` is the run without one.
 
 The kernel is a published crate, so a bundler or a test runner can be its host

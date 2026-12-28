@@ -17,6 +17,7 @@ const EXPORTS = [
   '__napiBindingTarget',
   'CoverageCollector',
   'CompatProfile',
+  'CounterSet',
   'createReport',
   'instrument',
   'InstrumentSourceType',

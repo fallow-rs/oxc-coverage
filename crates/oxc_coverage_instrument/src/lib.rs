@@ -162,6 +162,25 @@
 //! no counter and no other entry of the coverage map. The strict Istanbul
 //! profile ignores it.
 //!
+//! ### Function counters only
+//!
+//! [`CounterSet::Functions`] in [`InstrumentOptions::counters`] adds a counter
+//! to each function of `fnMap` and to nothing else. The code is smaller and runs fewer
+//! increments. Use it when function coverage is sufficient, for example for code
+//! that runs in production.
+//!
+//! The result is a valid Istanbul [`FileCoverage`]. Its `statementMap`,
+//! `branchMap`, `s` and `b` are empty. With equal options, `fnMap` and the
+//! function ids are equal to those of [`CounterSet::All`], with one exception.
+//! [`InputMapCoverage::Compose`] composes an input map with several sources only
+//! when all counters of the file lead to one of them. When only statements or
+//! branches lead to a second source, [`CounterSet::Functions`] composes the map
+//! and [`CounterSet::All`] embeds it. The function positions then differ.
+//!
+//! [`InstrumentOptions::track_optional_chain`] and
+//! [`InstrumentOptions::if_consequent_location`] describe branches, so they have
+//! no effect. [`InstrumentOptions::report_logic`] is an error.
+//!
 //! ## References
 //!
 //! - <https://github.com/istanbuljs/istanbuljs/tree/istanbul-lib-instrument-v6.0.3/packages/istanbul-lib-instrument>
@@ -182,8 +201,8 @@ mod vite_code;
 pub use extension::{InstrumentExtension, SetupSite, TransformSite};
 pub use input_source_map::{InputMapCoverage, InputSourceMap};
 pub use instrument::{
-    CompatProfile, InstrumentError, InstrumentOptions, InstrumentResult, InstrumentSourceType,
-    instrument,
+    CompatProfile, CounterSet, InstrumentError, InstrumentOptions, InstrumentResult,
+    InstrumentSourceType, instrument,
 };
 #[cfg(feature = "ast-api")]
 pub use instrument::{

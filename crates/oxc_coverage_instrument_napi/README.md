@@ -443,6 +443,23 @@ export function coveragePlugin() {
 }
 ```
 
+### Function counters only
+
+Set `counters: 'functions'` to add a counter to each function of `fnMap` and to
+nothing else. The code is smaller and runs fewer increments:
+
+```js
+const result = instrument(source, 'file.js', { counters: 'functions' });
+```
+
+The coverage map is a valid Istanbul map with an empty `statementMap` and
+`branchMap`. Its `fnMap` is equal to the `fnMap` of the default, `'all'`. The
+[Rust README](https://github.com/fallow-rs/oxc-coverage/blob/main/crates/oxc_coverage_instrument/README.md#function-counters-only)
+gives the one exception. `reportLogic: true` and
+`trackOptionalChainBranches: true` need branch counters, so `instrument` throws
+an error for them. The Vitest, Karma, and Babel integrations accept only
+`'all'`.
+
 ### Remapping coverage
 
 `remapCoverageMap` walks a coverage map through its embedded `inputSourceMap`.

@@ -23,6 +23,7 @@ import { existsSync, statSync, readFileSync, realpathSync, writeFileSync, rmSync
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import vm from 'node:vm';
 import * as vitestCoverage from '@vitest/istanbul-lib-coverage';
 import { writeReports } from './vitest-provider/reports.mjs';
 import { linkedSourceMap, moduleSourceMap } from './vitest-provider/source-map.mjs';
@@ -2117,6 +2118,67 @@ globalThis.__result = {
   assert.deepEqual(span(strict.locations[0]), span(strict.loc), 'istanbul compat wins');
 
   console.log('  [PASS] ifConsequentLocation records the consequent for arm 0');
+}
+
+// Test: counters: 'functions' counts each call and gives an Istanbul map
+{
+  // The program records its own calls, so the expected hits do not come from
+  // another instrumenter mode.
+  const source = `
+    globalThis.calls = {};
+    const record = (name) => { calls[name] = (calls[name] || 0) + 1; };
+    const pick = (flag = true) => { record('pick'); return flag ? list?.length ?? 0 : -1; };
+    const list = [3, 1, 2];
+    class Store {
+      get size() { record('get size'); return list.length; }
+      static make() { record('make'); return new Store(); }
+    }
+    function never() { record('never'); }
+    pick(); pick(false);
+    Store.make().size;
+    list.map((value) => { record('map'); return value; });
+    try { list.forEach(function stop(value) { record('stop'); if (value === 1) throw value; }); } catch {}
+  `;
+  const options = { counters: 'functions', nameCallbackArguments: true };
+  const result = instrument(source, 'calls.js', options);
+  const context = vm.createContext({});
+  vm.runInContext(result.code, context);
+  const coverage = JSON.parse(JSON.stringify(context.__coverage__['calls.js']));
+  const hits = Object.fromEntries(
+    Object.entries(coverage.fnMap).map(([id, { name }]) => [name, coverage.f[id]]),
+  );
+  const { record: records, never, ...called } = hits;
+  assert.deepEqual(called, { ...context.calls }, 'each function has the count of its calls');
+  assert.equal(never, 0, 'a function that did not run has the count 0');
+  assert.equal(records, Object.values(called).reduce((sum, count) => sum + count, 0));
+
+  assert.deepEqual([coverage.statementMap, coverage.branchMap, coverage.s, coverage.b], [{}, {}, {}, {}]);
+  const all = JSON.parse(instrument(source, 'calls.js', { nameCallbackArguments: true }).coverageMap);
+  assert.deepEqual(coverage.fnMap, all.fnMap, 'fnMap is equal in both counter sets');
+  const summary = createCoverageMap({ 'calls.js': coverage }).getCoverageSummary();
+  assert.equal(summary.functions.covered, summary.functions.total - 1, 'Istanbul reads the map');
+  assert.equal(summary.statements.total, 0);
+  console.log("  [PASS] counters: 'functions' counts each call");
+}
+
+// Test: counters rejects options that need branch counters, and adapters
+// reject every value other than the default
+{
+  const functions = (options) => () => instrument('a || b;', 'a.js', { counters: 'functions', ...options });
+  assert.throws(functions({ reportLogic: true }), /incompatible options/);
+  assert.throws(functions({ trackOptionalChainBranches: true }), /trackOptionalChainBranches/);
+  assert.doesNotThrow(functions({ trackOptionalChainBranches: false }));
+  assert.throws(() => instrument('a;', 'a.js', { counters: 'none' }), /invalid instrument options/);
+  assert.equal(
+    instrument('a || b;', 'a.js', { counters: 'all' }).code,
+    instrument('a || b;', 'a.js').code,
+    'all is the default',
+  );
+  for (const create of [createOxcInstrumenter, createKarmaInstrumenter]) {
+    assert.throws(() => create({ counters: 'functions' }), /counters.* must be 'all'/);
+    assert.doesNotThrow(() => create({ counters: 'all' }));
+  }
+  console.log('  [PASS] counters rejects incompatible options and adapters');
 }
 
 // Test: createOxcInstrumenter forwards ifConsequentLocation and validates it

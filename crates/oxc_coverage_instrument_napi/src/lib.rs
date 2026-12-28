@@ -25,9 +25,9 @@ use std::{collections::HashMap, fmt};
 
 use napi_derive::napi;
 use oxc_coverage_instrument::{
-    CompatProfile as CoreCompatProfile, DecoratorMode, InputMapCoverage, InputSourceMap,
-    InstrumentSourceType as CoreInstrumentSourceType, RangeEnds, RemapOptions as CoreRemapOptions,
-    SourceMaps, TypeScriptOptions,
+    CompatProfile as CoreCompatProfile, CounterSet as CoreCounterSet, DecoratorMode,
+    InputMapCoverage, InputSourceMap, InstrumentSourceType as CoreInstrumentSourceType, RangeEnds,
+    RemapOptions as CoreRemapOptions, SourceMaps, TypeScriptOptions,
 };
 
 /// Compatibility preset for the generated coverage shape.
@@ -75,6 +75,26 @@ impl From<InstrumentSourceType> for CoreInstrumentSourceType {
             InstrumentSourceType::Jsx => Self::Jsx,
             InstrumentSourceType::Ts => Self::Ts,
             InstrumentSourceType::Tsx => Self::Tsx,
+        }
+    }
+}
+
+/// The counters that the instrumenter adds to the code.
+#[napi(string_enum = "lowercase")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CounterSet {
+    /// Statement, function and branch counters.
+    All,
+    /// Function counters only.
+    Functions,
+}
+
+impl From<CounterSet> for CoreCounterSet {
+    fn from(counters: CounterSet) -> Self {
+        match counters {
+            CounterSet::All => Self::All,
+            CounterSet::Functions => Self::Functions,
         }
     }
 }
@@ -210,6 +230,21 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `false`.
     pub if_consequent_location: Option<bool>,
+    /// The counters to add.
+    ///
+    /// - `'all'`: statement, function and branch counters.
+    /// - `'functions'`: function counters only. `statementMap`, `branchMap`, `s`
+    ///   and `b` of the coverage map are empty. `fnMap` is equal to that of
+    ///   `'all'`, except for some input source maps with several sources that
+    ///   `composeInputSourceMap` composes.
+    ///
+    /// `'functions'` with `reportLogic: true` or
+    /// `trackOptionalChainBranches: true` is an error, because these options
+    /// need branch counters.
+    ///
+    /// Defaults to `'all'`.
+    #[napi(ts_type = "CounterSet | `${CounterSet}`")]
+    pub counters: Option<CounterSet>,
 }
 
 /// Options for `remapCoverageMap` and `remapCoverageMapWithLoader`.
@@ -267,6 +302,8 @@ pub struct InstrumentResult {
 /// Returns an error if:
 ///   * `emitDecoratorMetadata` is `true` while `experimentalDecorators` is not
 ///   * `coverageVariable` is not a safe standalone JavaScript identifier
+///   * `counters` is `'functions'` and `reportLogic` or
+///     `trackOptionalChainBranches` is `true`
 ///   * `source` fails to parse
 ///   * the TypeScript-strip pass reports a diagnostic
 #[napi(
@@ -586,6 +623,16 @@ fn core_instrument_options_from(
         metadata,
         options.strict_null_checks.unwrap_or(true),
     )?;
+    let counters = options.counters.map_or_default(CoreCounterSet::from);
+    // The Rust option is `true` by default, so only this layer sees whether the
+    // caller asked for these branches.
+    if counters == CoreCounterSet::Functions && options.track_optional_chain_branches == Some(true)
+    {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            "trackOptionalChainBranches: true needs branch counters, and counters: 'functions' has none",
+        ));
+    }
     let typescript = options
         .strip_typescript
         .unwrap_or(false)
@@ -612,7 +659,8 @@ fn core_instrument_options_from(
         .with_ignore_class_methods(options.ignore_class_methods.unwrap_or_default())
         .with_typescript(typescript)
         .with_name_callback_arguments(options.name_callback_arguments.unwrap_or(false))
-        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false)))
+        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false))
+        .with_counters(counters))
 }
 
 #[cfg(test)]
@@ -668,6 +716,7 @@ mod tests {
             strict_null_checks: None,
             name_callback_arguments: None,
             if_consequent_location: None,
+            counters: None,
         }
     }
 

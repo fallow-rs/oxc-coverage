@@ -154,6 +154,37 @@ Version `0.22` also had two options for data that Istanbul does not define:
 | `WallTimeOptions`, `WALL_TIME_VARIABLE` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
 | `InstrumentError::InvalidWallTimeSampleRate` | Removed. `@fallow-cli/instrument` has wall-time sampling. |
 
+### Function counters only
+
+`with_counters(CounterSet::Functions)` adds a counter to each function of `fnMap`
+and to nothing else. The instrumented code is smaller and runs fewer increments.
+Use it when function coverage is sufficient, for example for code that runs in
+production.
+
+```rust
+use oxc_coverage_instrument::{CounterSet, InstrumentOptions, instrument};
+
+let options = InstrumentOptions::default().with_counters(CounterSet::Functions);
+let result = instrument("function f(a) { return a || 1; }", "f.js", &options).unwrap();
+
+assert_eq!(result.coverage_map.fn_map["0"].name, "f");
+assert!(result.coverage_map.statement_map.is_empty());
+```
+
+The result is a valid Istanbul `FileCoverage`. Its `statementMap`, `branchMap`,
+`s`, and `b` are empty. With equal options, `fnMap` and the function ids are equal
+to those of the default, `CounterSet::All`. There is one exception. The eager
+composition of an input source map keeps an input map with two sources for a
+later remap. When only statements or branches lead to the second source,
+`CounterSet::Functions` composes the map and `CounterSet::All` does not. The
+function positions then differ.
+
+`track_optional_chain` and `if_consequent_location` describe branches, so they
+have no effect. `report_logic` is an error, because it needs branch counters.
+`CompatProfile::Istanbul` applies to the function entries.
+
+Pinned by `counter_set.rs`.
+
 ### Experimental AST API
 
 Enable the `ast-api` crate feature to instrument a `Program` and `Scoping`

@@ -80,6 +80,11 @@ declare namespace babelPluginOxcCoverage {
     /** Count truthy values of logical expression operands (`bT`). */
     reportLogic?: boolean;
     /**
+     * The counters to add. Only `'all'` is accepted, because the report has
+     * statements and branches too. Another value throws `TypeError`.
+     */
+    counters?: 'all';
+    /**
      * Only `'this'` is accepted. The coverage object is always on
      * `globalThis`.
      */
