@@ -219,6 +219,23 @@ impl<'a> TransformBindings<'a> {
         self.optional_chain
     }
 
+    /// Whether `callee` reads the optional-chain helper. The symbol decides,
+    /// because [`CoverageBindings::unchecked`] permits a program that uses the
+    /// name of the helper.
+    pub(super) fn is_optional_chain_helper(
+        &self,
+        callee: &Expression<'_>,
+        scoping: &Scoping,
+    ) -> bool {
+        let (Some(helper), Expression::Identifier(identifier)) = (self.optional_chain, callee)
+        else {
+            return false;
+        };
+        identifier.reference_id.get().is_some_and(|reference| {
+            scoping.get_reference(reference).symbol_id() == Some(helper.symbol)
+        })
+    }
+
     pub(super) fn into_setup(self) -> SetupBindings<'a> {
         SetupBindings {
             coverage_function: self.coverage_function,

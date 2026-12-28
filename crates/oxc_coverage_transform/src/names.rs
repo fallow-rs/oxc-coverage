@@ -5,6 +5,7 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use oxc_traverse::TraverseCtx;
 
+use super::bindings::TransformBindings;
 use super::hooks::TransformHooks;
 use super::{CoverageState, CoverageTransform};
 
@@ -50,7 +51,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
         }
         if !self.options.istanbul_compat
             && self.options.name_callback_arguments
-            && let Some(name) = callback_argument_name(ctx)
+            && let Some(name) = callback_argument_name(ctx, &self.bindings)
         {
             return name;
         }
@@ -69,7 +70,14 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
 /// stays anonymous. Only the callee is read: the argument-position ancestor
 /// exposes no sibling arguments, so a leading string literal (route path, test
 /// name) is not reachable from here.
-pub fn callback_argument_name(ctx: &TraverseCtx<'_, CoverageState>) -> Option<String> {
+///
+/// The optional-chain helper wraps the callee of `foo?.(cb)` before the traverse
+/// visits `cb`. The name comes from the wrapped callee, so it does not depend on
+/// `track_optional_chain`.
+pub fn callback_argument_name(
+    ctx: &TraverseCtx<'_, CoverageState>,
+    bindings: &TransformBindings<'_>,
+) -> Option<String> {
     use oxc_traverse::Ancestor;
     // Oxc keeps `ParenthesizedExpression` as a real node, so `foo((cb))` nests
     // the callback inside a paren whose parent is the arguments position. Any
@@ -84,6 +92,16 @@ pub fn callback_argument_name(ctx: &TraverseCtx<'_, CoverageState>) -> Option<St
             _ => return None,
         }
     };
+    // The function is the wrapped value of `cov_fn_oc(value, id)`. In the
+    // source it is the callee or the object of a `?.` link, not an argument.
+    if bindings.is_optional_chain_helper(callee, ctx.scoping()) {
+        return None;
+    }
+    if let Expression::CallExpression(call) = callee
+        && bindings.is_optional_chain_helper(&call.callee, ctx.scoping())
+    {
+        return callee_name(call.arguments.first()?.as_expression()?);
+    }
     callee_name(callee)
 }
 

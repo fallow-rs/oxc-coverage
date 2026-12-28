@@ -180,7 +180,7 @@ impl<'arena, H: TransformHooks<'arena>> CoverageTransform<'arena, H> {
                 .or_else(|| {
                     self.options
                         .name_callback_arguments
-                        .then(|| callback_argument_name(ctx))
+                        .then(|| callback_argument_name(ctx, &self.bindings))
                         .flatten()
                 })
                 .unwrap_or_else(|| format!("(anonymous_{})", self.function_count))
