@@ -1,5 +1,6 @@
 // Quick test for the napi bindings
 import {
+  applyCounters,
   instrument,
   remapCoverageMap,
   remapCoverageMapWithLoader,
@@ -2210,6 +2211,22 @@ globalThis.__result = {
     'both options work together',
   );
   console.log("  [PASS] coverageMapStorage: 'external' keeps the maps out of the code");
+
+  const apply = (runtime, hash = external.result.coverageHash) =>
+    JSON.parse(applyCounters(external.result.coverageMap, hash, JSON.stringify(runtime)));
+  const { hash, ...expected } = inline.runtime;
+  assert.deepEqual(apply(external.runtime), expected);
+  const page = JSON.stringify({ [external.runtime.path]: apply(external.runtime) });
+  const total = JSON.parse(mergeCoverageMaps([page, page]));
+  assert.deepEqual(total['src/f.js'].f, { 0: 6 }, 'the results of two pages merge');
+  const invalid = { code: 'InvalidArg' };
+  assert.throws(() => apply(external.runtime, 'other'), invalid);
+  assert.throws(() => apply({ ...external.runtime, path: 'src/g.js' }), invalid);
+  assert.throws(() => apply({ ...external.runtime, f: undefined }), invalid);
+  assert.throws(() => apply({ ...external.runtime, f: [3, 1] }), invalid);
+  assert.throws(() => apply({ ...external.runtime, b: [[2]] }), invalid);
+  assert.throws(() => apply(inline.runtime, inline.result.coverageHash), invalid);
+  console.log('  [PASS] applyCounters gives the coverage of the inline mode');
 }
 
 // Test: createOxcInstrumenter forwards ifConsequentLocation and validates it

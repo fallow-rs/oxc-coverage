@@ -31,6 +31,8 @@ no conversion step.
   `Position` reads as `0`. The `UnknownColumns` argument says how the inputs
   carry such a column: `Null` for JSON read from a report (the usual case),
   `Infinity` only for maps that mirror `istanbul-lib-coverage` in memory.
+- `FileCoverage::set_hit_counts` to set the counts of a map from slices with the
+  counter id as the index. It checks each id and each branch arm first.
 
 ```rust
 use oxc_coverage_types::parse_coverage_map;
