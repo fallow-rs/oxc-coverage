@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798474368382,
+  "lastUpdate": 1798474720168,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bartwaardenburg@gmail.com",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "c65db188886a4658a8ecdd3959ba0ccf139be6ba",
-          "message": "Merge pull request #308 from fallow-rs/docs/rename-framing\n\ndocs: reframe as unofficial Oxc coverage toolchain",
-          "timestamp": "2026-10-23T19:39:31+02:00",
-          "tree_id": "d2ffc269b80beace5d7539969a81fcbcb95edac7",
-          "url": "https://github.com/fallow-rs/oxc-coverage/commit/c65db188886a4658a8ecdd3959ba0ccf139be6ba"
-        },
-        "date": 1792777351310,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 103354592,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3409,6 +3380,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
             "value": 53689960,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "091700a5c06130f4c99678f08265a6e6dd90f3ef",
+          "message": "feat(instrument): apply external counters to a coverage map (#505)\n\n`apply_external_counters` (npm: `applyCounters`) sets the counts of a runtime\nobject on the coverage map of the same instrumentation run. The result is an\nIstanbul `FileCoverage` that each reporter can read.\n\nThe function checks the hash, the path, each id and each branch arm before it\nchanges a count. `FileCoverage::set_hit_counts` has the part that does not\ndepend on the runtime format.",
+          "timestamp": "2026-12-28T17:15:58+01:00",
+          "tree_id": "75293b76141b4e4a0dc9da3775603515ec54484c",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/091700a5c06130f4c99678f08265a6e6dd90f3ef"
+        },
+        "date": 1798474719474,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125339288,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53684728,
             "unit": "bytes"
           }
         ]
