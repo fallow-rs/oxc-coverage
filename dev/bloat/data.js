@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798265010822,
+  "lastUpdate": 1798472669595,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bartwaardenburg@gmail.com",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "78e826bd936f8abf2ee085e47e54f456368e14c2",
-          "message": "Merge pull request #302 from fallow-rs/chore/release-v0.16.0\n\nchore: release v0.16.0",
-          "timestamp": "2026-10-22T23:22:12+02:00",
-          "tree_id": "524de713072ad1d4d37c992ce228581364d653f1",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/78e826bd936f8abf2ee085e47e54f456368e14c2"
-        },
-        "date": 1792704249295,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 99693784,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3389,6 +3360,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
             "value": 53485976,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6e44ae2d38e22c299d6d1c4753428891fd6237f6",
+          "message": "fix(transform): keep callback names behind optional-chain helpers (#501)\n\nWith `name_callback_arguments`, `foo?.(() => 1)` lost the name `foo` when\noptional-chain branches were on. The transform wraps the callee in the\noptional-chain helper before it visits the callback, so the name code read\nthe helper call. A function that is itself the callee or the object of `?.`\ngot the internal name of the helper.\n\nThe name code now finds the helper by its symbol and reads the wrapped\ncallee. A callback name no longer depends on a branch option.",
+          "timestamp": "2026-12-28T16:42:00+01:00",
+          "tree_id": "78007d5b365803ff7948e51c9e0032db0ce5a4b9",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/6e44ae2d38e22c299d6d1c4753428891fd6237f6"
+        },
+        "date": 1798472668775,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125162128,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53492672,
             "unit": "bytes"
           }
         ]
