@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798473794641,
+  "lastUpdate": 1798474368382,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bartwaardenburg@gmail.com",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "32ea653d5a1b0457fb4be93374cbe39506611127",
-          "message": "Merge pull request #306 from fallow-rs/chore/release-v0.17.0\n\nchore: release v0.17.0",
-          "timestamp": "2026-10-23T14:20:36+02:00",
-          "tree_id": "d461238e1e8e6cc116ac5f655341daea14d5b42d",
-          "url": "https://github.com/fallow-rs/oxc-coverage-instrument/commit/32ea653d5a1b0457fb4be93374cbe39506611127"
-        },
-        "date": 1792758150100,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 103354616,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3404,6 +3375,40 @@ window.BENCHMARK_DATA = {
           {
             "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
             "value": 53551864,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "bart@waardenburg.dev",
+            "name": "Bart Waardenburg",
+            "username": "BartWaardenburg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f8ec79041a56e71bbbb3149a4024fdb331c416b4",
+          "message": "feat(instrument): keep the coverage map out of the code (#504)\n\n`CoverageMapStorage::External` (npm: `coverageMapStorage: 'external'`) adds\nonly the counters to the code. They are arrays whose index is the counter id.\nThe caller keeps the coverage map of the result, so a page does not download\nit.\n\nThe hash and the name of the coverage function differ from those of the\ndefault, so the code of both modes can run in one page. The npm result has the\nhash as `coverageHash`. The default output does not change. The Vitest, Karma\nand Babel integrations accept only the default, because they read the map from\nthe runtime coverage object.",
+          "timestamp": "2026-12-28T17:10:24+01:00",
+          "tree_id": "e3c8837b6fe726cd0464c6c55f5f3632fc736982",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/f8ec79041a56e71bbbb3149a4024fdb331c416b4"
+        },
+        "date": 1798474367883,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125342520,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53689960,
             "unit": "bytes"
           }
         ]
