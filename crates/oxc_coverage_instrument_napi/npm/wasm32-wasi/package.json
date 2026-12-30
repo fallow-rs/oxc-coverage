@@ -37,8 +37,8 @@
   },
   "bugs": "https://github.com/fallow-rs/oxc-coverage/issues",
   "dependencies": {
-    "@emnapi/core": "2.0.0-beta.6",
-    "@emnapi/runtime": "2.0.0-beta.6",
+    "@emnapi/core": "2.0.0-rc.1",
+    "@emnapi/runtime": "2.0.0-rc.1",
     "@napi-rs/wasm-runtime": "^1.3.0"
   }
 }
