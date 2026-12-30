@@ -1,37 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798604932952,
+  "lastUpdate": 1798615456848,
   "repoUrl": "https://github.com/fallow-rs/oxc-coverage",
   "entries": {
     "oxc-coverage-instrument Binary Size": [
-      {
-        "commit": {
-          "author": {
-            "email": "bart@waardenburg.dev",
-            "name": "Bart Waardenburg",
-            "username": "BartWaardenburg"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "bd871ef2f2fb304cdcdb0356499d6d2115b7bf6d",
-          "message": "docs: list the replaced packages and benchmark each one on real builds (#310)\n\n* perf(source-maps): index the original columns of a source in one pass\n\nThe least-upper-bound lookup for the end of a remapped range built its\ncolumn index per original line, and each new line scanned every mapping of\nthe source map. The cost grew with lines times mappings: remapping the\ncoverage of a three.js build took 1.5 s, against 77 ms in\nistanbul-lib-source-maps.\n\nThe first lookup for a source now indexes the columns of all its lines in\none pass. The same remap takes 68 ms, and the output is byte for byte the\nsame on the five real-world builds, with and without `dropUnmapped`.\n\nThe remap benchmark gets a 10,000-line case. At 1,000 lines the per-line\nscan cost too little to show.\n\n* docs: list the replaced packages and benchmark each one on real builds\n\nThe README now has a table of each Istanbul package, its Vitest fork from\nvitest-dev/istanbuljs, and the npm and Rust replacement, with the scope of\neach replacement. A benchmark table gives the time of every stage of a\ncoverage run on the five pinned library builds: instrumentation, V8\nconversion, source-map remapping, summaries, and each reporter, against\nthe Istanbul package and the Vitest fork. The slower rows say why.\n\nscripts/replacement-benchmarks.mjs produces these numbers. It installs\nexact package versions, uses real V8 inspector coverage and real\n@babel/core source maps, and prints the output size of each tool next to\nits time. ARCHITECTURE.md explains how to regenerate the tables. The\nREADME compatibility line now names Oxc 0.155.\n\n* perf(source-maps): bucket original positions by source in one pass\n\nThe per-line index from the previous commit made a single lookup on a\nsparse 10,000-line map 24 times slower, because it allocated one list per\nline of the source. A bundle map with many sources also still scanned all\nmappings once per source.\n\nThe first lookup now puts every mapping in the bucket of its source in one\npass, and a bucket is sorted when its source is first read. The column\nlookup is a binary search over that bucket, and the end-of-line cache for\nmaps without `sourcesContent` reads the same buckets.\n\nRemap time against 0.17.0, with byte-equal output in every case:\n\n- one lookup in a sparse 10,000-line map: 0.33 ms, now 0.35 ms;\n- a dense map of 10,000 lines: 833 ms, now 19 ms;\n- 10,000 statements over 1 to 2,000 sources: about 14 ms at every source\n  count.\n\n* docs: compare lcov with lcovonly and give each harness its own table\n\nIstanbul's `lcov` report also writes an HTML tree, so the `lcov` row now\ntimes Istanbul's `lcovonly`, which writes the same `lcov.info` as the oxc\n`lcov` format. The ratio is 2.9x, not 5.1x. The README scope row says that\noxc `lcov` is the `lcovonly` output.\n\nThe `babel-plugin-istanbul` and `swc-plugin-coverage-instrument` numbers\ncome from `benchmark-comparison.sh`, which runs one process per tool and\nfile, so they move to their own table with that method. The script now\nalso prints the entry counts of the Vitest fork output for instrumentation\nand remapping.\n\nThe summaries are in `oxc_coverage_report`, and only the Vitest\ninstrumenter fork replaced Babel. Both sentences now say so. All numbers\ncome from one run on the final code.",
-          "timestamp": "2026-10-24T06:53:27Z",
-          "tree_id": "91a329598beaae571ee196267246e1846cba3602",
-          "url": "https://github.com/fallow-rs/oxc-coverage/commit/bd871ef2f2fb304cdcdb0356499d6d2115b7bf6d"
-        },
-        "date": 1792824926816,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "Binary Size (oxc-coverage-instrument CLI)",
-            "value": 103231568,
-            "unit": "bytes"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3414,6 +3385,40 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/fallow-rs/oxc-coverage/commit/de6f4885386d8c62b6bae868f1b95a6e2bf323b8"
         },
         "date": 1798604932115,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Binary Size (oxc-coverage-instrument CLI)",
+            "value": 125393928,
+            "unit": "bytes"
+          },
+          {
+            "name": "Binary Size (instrumenter example, core coverage, no TypeScript pass)",
+            "value": 53687848,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a66a406bf35abb95dccb70a7ec6c36327571c16f",
+          "message": "chore(deps): bump the emnapi group in /crates/oxc_coverage_instrument_napi with 3 updates (#512)\n\n* chore(deps): bump the emnapi group\n\nBumps the emnapi group in /crates/oxc_coverage_instrument_napi with 3 updates: [@emnapi/core](https://github.com/toyobayashi/emnapi), [@emnapi/runtime](https://github.com/toyobayashi/emnapi) and [emnapi](https://github.com/toyobayashi/emnapi).\n\n\nUpdates `@emnapi/core` from 2.0.0-beta.6 to 2.0.0-rc.1\n- [Release notes](https://github.com/toyobayashi/emnapi/releases)\n- [Commits](https://github.com/toyobayashi/emnapi/compare/v2.0.0-beta.6...v2.0.0-rc.1)\n\nUpdates `@emnapi/runtime` from 2.0.0-beta.6 to 2.0.0-rc.1\n- [Release notes](https://github.com/toyobayashi/emnapi/releases)\n- [Commits](https://github.com/toyobayashi/emnapi/compare/v2.0.0-beta.6...v2.0.0-rc.1)\n\nUpdates `emnapi` from 2.0.0-beta.6 to 2.0.0-rc.1\n- [Release notes](https://github.com/toyobayashi/emnapi/releases)\n- [Commits](https://github.com/toyobayashi/emnapi/compare/v2.0.0-beta.6...v2.0.0-rc.1)\n\n---\nupdated-dependencies:\n- dependency-name: \"@emnapi/core\"\n  dependency-version: 2.0.0-rc.1\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: emnapi\n- dependency-name: \"@emnapi/runtime\"\n  dependency-version: 2.0.0-rc.1\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: emnapi\n- dependency-name: emnapi\n  dependency-version: 2.0.0-rc.1\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: emnapi\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\n\n* chore(deps): sync emnapi version in WASI platform manifests\n\nThe two WASI platform manifests must have the same `@emnapi/core` and\n`@emnapi/runtime` version as the published manifest. Set both to\n`2.0.0-rc.1`.\n\n---------\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: fallow-dependabot[bot] <345233803+fallow-dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Bart Waardenburg <bart@waardenburg.dev>",
+          "timestamp": "2026-12-30T08:20:28+01:00",
+          "tree_id": "5236bb522b19e8313a29e4b4e70bd4dabd1ce6a1",
+          "url": "https://github.com/fallow-rs/oxc-coverage/commit/a66a406bf35abb95dccb70a7ec6c36327571c16f"
+        },
+        "date": 1798615456277,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
